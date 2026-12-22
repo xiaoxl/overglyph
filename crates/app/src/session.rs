@@ -1,6 +1,7 @@
 //! 整个程序共用的东西：程序状态、崩溃恢复、打开着的窗口。
 
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -8,10 +9,15 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use host::state::State;
+use latexmd_core::project::Project;
 use latexmd_core::recovery::{Draft, Orphan, Recovery};
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::workspace::Workspace;
+
+/// 记住多少个项目。
+const MAX_PROJECTS: usize = 50;
 
 /// 整个程序共用的东西。
 pub struct Session {
@@ -22,6 +28,8 @@ pub struct Session {
     pub windows: Vec<(AnyWindowHandle, WeakEntity<Workspace>)>,
     /// 是否自动换行。
     pub wrap: bool,
+    /// 打开过的项目，最近的在前。
+    projects: Vec<Project>,
     next_id: u64,
 }
 
@@ -31,7 +39,10 @@ impl Session {
     /// `state` 和 `recovery` 可以没有，那时不记住状态、不能恢复。
     pub fn new(state: Option<State>, recovery: Option<Recovery>) -> Session {
         let wrap = state.as_ref().and_then(|s| s.get("wrap")?.as_bool()).unwrap_or(true);
-        Session { state, recovery: recovery.map(Drafts::start), windows: vec![], wrap, next_id: 0 }
+        // 有一条读不懂，不影响其他的
+        let projects = state.as_ref().and_then(|s| s.get("projects")?.as_array()).into_iter().flatten();
+        let projects = projects.filter_map(|p| serde_json::from_value(p.clone()).ok()).collect();
+        Session { projects, state, recovery: recovery.map(Drafts::start), windows: vec![], wrap, next_id: 0 }
     }
 
     /// 文档的编号，一次运行内不重复。
@@ -46,8 +57,32 @@ impl Session {
     }
 
     /// 记住一项状态。
-    pub fn set(&mut self, key: &str, value: Value) -> std::io::Result<()> {
+    pub fn set(&mut self, key: &str, value: impl Serialize) -> io::Result<()> {
+        // 不是 UTF-8 的路径存不进 JSON
+        let value = serde_json::to_value(value).map_err(io::Error::other)?;
         self.state.as_mut().map_or(Ok(()), |s| s.set(key, value))
+    }
+
+    /// 打开过的项目，最近的在前。
+    pub fn projects(&self) -> &[Project] {
+        &self.projects
+    }
+
+    /// 以前记住的一个项目。
+    pub fn project(&self, path: &Path) -> Option<&Project> {
+        self.projects.iter().find(|p| p.path == path)
+    }
+
+    /// 记住一个项目；`opened` 表示刚打开，排到最前面。
+    pub fn remember_project(&mut self, project: Project, opened: bool) -> io::Result<()> {
+        let at = self.projects.iter().position(|p| p.path == project.path);
+        if let Some(at) = at {
+            self.projects.remove(at);
+        }
+        self.projects.insert(at.filter(|_| !opened).unwrap_or(0), project);
+        self.projects.truncate(MAX_PROJECTS);
+        let projects = self.projects.clone();
+        self.set("projects", projects)
     }
 
     /// 恢复功能现在是不是好的。

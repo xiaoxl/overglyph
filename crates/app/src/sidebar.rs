@@ -3,8 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::list::ListItem;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,10 +15,12 @@ use i18n::{Msg, t};
 use latexmd_core::folder::{self, Entry};
 use latexmd_core::outline::Heading;
 
-/// 文件树。
+/// 文件树：当前项目，或者参考。
 pub struct Files {
     focus: FocusHandle,
-    root: Option<PathBuf>,
+    /// 是不是参考。参考可以有几个文件夹，每个是一个可以折叠的节点。
+    references: bool,
+    roots: Vec<PathBuf>,
     tree: Entity<TreeState>,
     /// 读过的文件夹。
     listed: HashMap<PathBuf, Vec<Entry>>,
@@ -26,15 +30,33 @@ pub struct Files {
     _subscription: Subscription,
 }
 
-/// 用户点了一个文件。
-pub struct OpenPath(pub PathBuf);
+/// 用户在文件树里做的事。
+pub enum FilesEvent {
+    /// 打开文件。
+    Open(PathBuf),
+    /// 在旁边打开文件。
+    OpenBeside(PathBuf),
+    /// 把文件复制到当前项目。
+    CopyToProject(PathBuf),
+    /// 在新窗口把文件夹作为项目打开。
+    OpenAsProject(PathBuf),
+    /// 选择文件夹，加进参考。
+    AskReference,
+    /// 把拖进来的加进参考。
+    AddReferences(Vec<PathBuf>),
+    /// 不再参考这个文件夹。
+    RemoveReference(PathBuf),
+}
 
-impl EventEmitter<OpenPath> for Files {}
+/// 点菜单时才造出事件。
+type MakeEvent = Box<dyn Fn() -> FilesEvent>;
+
+impl EventEmitter<FilesEvent> for Files {}
 impl EventEmitter<PanelEvent> for Files {}
 
 impl Files {
-    /// 还没有打开文件夹的文件树。
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    /// 还没有文件夹的文件树。
+    pub fn new(references: bool, cx: &mut Context<Self>) -> Self {
         let tree = cx.new(|cx| TreeState::new(cx));
         let subscription = cx.subscribe(&tree, |this, _, event, cx| match event {
             TreeEvent::Expanded(id) => {
@@ -51,7 +73,8 @@ impl Files {
         });
         Files {
             focus: cx.focus_handle(),
-            root: None,
+            references,
+            roots: vec![],
             tree,
             listed: HashMap::new(),
             expanded: HashSet::new(),
@@ -61,22 +84,25 @@ impl Files {
     }
 
     /// 打开着的文件夹。
-    pub fn root(&self) -> Option<&Path> {
-        self.root.as_deref()
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
     }
 
-    /// 换成另一个文件夹。
-    pub fn set_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        self.listed.clear();
-        self.expanded.clear();
-        self.root = Some(root);
+    /// 换成另一些文件夹。
+    pub fn set_roots(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let kept = |path: &PathBuf| roots.iter().any(|r| path.starts_with(r));
+        self.listed.retain(|path, _| kept(path));
+        self.expanded.retain(kept);
+        self.roots = roots;
         self.rebuild(cx);
         self.refresh(cx);
     }
 
     /// 重新读展开着的文件夹。
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let dirs = self.root.iter().chain(&self.expanded).cloned().collect();
+        // 参考的文件夹展开了才读
+        let shown = if self.references { &[][..] } else { &self.roots[..] };
+        let dirs = shown.iter().chain(&self.expanded).cloned().collect();
         self.list(dirs, cx);
     }
 
@@ -91,8 +117,7 @@ impl Files {
                 let mut changed = false;
                 for (entries, dir) in found {
                     // 等的时候可能已经换了文件夹
-                    if this.root.as_ref().is_some_and(|r| dir.starts_with(r)) && this.listed.get(&dir) != Some(&entries)
-                    {
+                    if this.roots.iter().any(|r| dir.starts_with(r)) && this.listed.get(&dir) != Some(&entries) {
                         this.listed.insert(dir, entries);
                         changed = true;
                     }
@@ -107,13 +132,22 @@ impl Files {
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.paths.clear();
-        let items = self.root.clone().map_or_else(Vec::new, |root| self.items(&root));
+        let items = if self.references {
+            let entry = |path: &PathBuf| Entry { name: display_name(path), path: path.clone(), is_dir: true };
+            let roots = self.roots.iter().map(entry).collect();
+            self.nodes(roots)
+        } else {
+            self.roots.clone().iter().flat_map(|root| self.items(root)).collect()
+        };
         self.tree.update(cx, |tree, cx| tree.set_items(items, cx));
         cx.notify();
     }
 
     fn items(&mut self, dir: &Path) -> Vec<TreeItem> {
-        let entries = self.listed.get(dir).cloned().unwrap_or_default();
+        self.nodes(self.listed.get(dir).cloned().unwrap_or_default())
+    }
+
+    fn nodes(&mut self, entries: Vec<Entry>) -> Vec<TreeItem> {
         entries
             .into_iter()
             .map(|e| {
@@ -130,11 +164,40 @@ impl Files {
             .collect()
     }
 
+    /// 右键菜单里的命令。
+    fn commands(&self, path: &Path, is_dir: bool) -> Vec<(Msg, MakeEvent)> {
+        let command = |msg: Msg, make: fn(PathBuf) -> FilesEvent| -> (Msg, MakeEvent) {
+            let path = path.to_owned();
+            (msg, Box::new(move || make(path.clone())))
+        };
+        let mut found = vec![];
+        if !is_dir {
+            found.push(command(Msg::FilesOpen, FilesEvent::Open));
+            found.push(command(Msg::FilesOpenBeside, FilesEvent::OpenBeside));
+        }
+        if self.references {
+            if is_dir {
+                found.push(command(Msg::FilesOpenAsProject, FilesEvent::OpenAsProject));
+            } else {
+                found.push(command(Msg::FilesCopyToProject, FilesEvent::CopyToProject));
+            }
+            if self.roots.iter().any(|r| r == path) {
+                found.push(command(Msg::FilesRemoveReference, FilesEvent::RemoveReference));
+            }
+        }
+        found
+    }
+
     fn open(&mut self, id: &SharedString, cx: &mut Context<Self>) {
         if let Some(path) = self.paths.get(id) {
-            cx.emit(OpenPath(path.clone()));
+            cx.emit(FilesEvent::Open(path.clone()));
         }
     }
+}
+
+/// 显示给用户的名字；没有文件名的（例如 `C:\\`）显示整个路径。
+pub fn display_name(path: &Path) -> String {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
 /// 侧栏里还没有内容时的一行说明。
@@ -182,18 +245,35 @@ macro_rules! side_panel {
 }
 
 side_panel!(Files, "Files", |this: &Files| {
-    let name = this.root.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
-    name.map_or(SharedString::from(t(Msg::PanelFiles)), SharedString::from)
+    match &this.roots[..] {
+        _ if this.references => SharedString::from(t(Msg::PanelReferences)),
+        [root, ..] => display_name(root).into(),
+        [] => t(Msg::PanelFiles).into(),
+    }
 });
 side_panel!(Outline, "Outline", |_: &Outline| t(Msg::PanelOutline));
 
 impl Render for Files {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
-        let base = div().size_full().track_focus(&self.focus);
-        if self.root.is_none() {
-            return base.child(hint(t(Msg::FilesEmpty), cx));
+        let base = v_flex().size_full().track_focus(&self.focus);
+        let base = if self.references {
+            // 拖到这里的文件夹是参考，拖到别处的才是换项目
+            base.on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| {
+                cx.emit(FilesEvent::AddReferences(paths.paths().to_vec()));
+            }))
+        } else {
+            base
+        };
+        if self.roots.is_empty() {
+            if !self.references {
+                return base.child(hint(t(Msg::FilesEmpty), cx));
+            }
+            let add = Button::new("add-reference").small().label(t(Msg::CommandAddReference));
+            let add = add.on_click(cx.listener(|_, _, _, cx| cx.emit(FilesEvent::AskReference)));
+            return base.child(hint(t(Msg::FilesNoReferences), cx)).child(h_flex().px_3().child(add));
         }
+        let menu_owner = this.clone();
         base.child(
             tree(&self.tree, move |ix, entry, _, _, _| {
                 let item = entry.item().clone();
@@ -218,6 +298,17 @@ impl Render for Files {
                             let _ = this.update(cx, |this, cx| this.open(&item.id, cx));
                         })
                     })
+            })
+            .context_menu(move |_, entry, menu, _, cx| {
+                let Some(files) = menu_owner.upgrade() else { return menu };
+                let this = files.read(cx);
+                let Some(path) = this.paths.get(&entry.item().id) else { return menu };
+                this.commands(path, entry.is_folder()).into_iter().fold(menu, |menu, (msg, event)| {
+                    let files = menu_owner.clone();
+                    menu.item(PopupMenuItem::new(t(msg)).on_click(move |_, _, cx| {
+                        let _ = files.update(cx, |_, cx| cx.emit(event()));
+                    }))
+                })
             })
             .size_full(),
         )

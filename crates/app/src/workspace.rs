@@ -5,29 +5,40 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
     DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId, PaneRef, PanelId, PanelStyle,
     panel_handle,
 };
 use gpui_kit::component::input::{Position, RopeExt as _};
-use gpui_kit::component::menu::AppMenuBar;
+use gpui_kit::component::menu::{AppMenuBar, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::status_bar::StatusBar;
-use gpui_kit::component::{ActiveTheme as _, Placement, Theme, ThemeMode, TitleBar, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Placement, Sizable as _, Theme, ThemeMode, TitleBar, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Lang, Msg, fill, t};
 use latexmd_core::file::{self, Change, LoadError, Loaded};
-use latexmd_core::outline;
+use latexmd_core::project::{self, Kind, Project};
+use latexmd_core::{folder, outline};
 use serde_json::json;
 
 use crate::actions::*;
 use crate::editor::{Source, Tab, TabEvent};
 use crate::session::Session;
-use crate::sidebar::{Files, GoToLine, OpenPath, Outline};
+use crate::sidebar::{Files, FilesEvent, GoToLine, Outline, display_name};
 
 /// 停止输入多久后更新大纲。
 const OUTLINE_DELAY: Duration = Duration::from_millis(200);
+
+/// 要记住的东西：打开着什么。
+struct Memory {
+    files: Vec<PathBuf>,
+    folder: Option<PathBuf>,
+    project: Option<Project>,
+}
 
 /// 一个窗口。
 pub struct Workspace {
@@ -36,11 +47,18 @@ pub struct Workspace {
     _skin: Rc<DockSkin>,
     menu_bar: Entity<AppMenuBar>,
     files: Entity<Files>,
+    references: Entity<Files>,
+    /// 用户指定的项目类型。
+    kind: Option<Kind>,
+    /// 检测到的项目类型。
+    detected: Kind,
     outline: Entity<Outline>,
     tabs: Vec<Entity<Tab>>,
     active: Option<Entity<Tab>>,
     /// 每个标签上次在哪一组，用来发现用户把它拖到了别处。
     groups: HashMap<EntityId, NodeId>,
+    /// “在旁边打开”用的标签：再打开别的就换掉它。
+    side: Option<Entity<Tab>>,
     untitled: usize,
     /// 正在问要不要保存，不要再问一遍。
     closing: bool,
@@ -54,20 +72,21 @@ impl Workspace {
         let (dock, skin) = DockSkin::dock_area("main", None, window, cx);
         skin.set_panel_style(PanelStyle::TabBar, cx);
         skin.set_toggle_button_visible(false, cx);
-        let files = cx.new(Files::new);
+        let files = cx.new(|cx| Files::new(false, cx));
+        let references = cx.new(|cx| Files::new(true, cx));
         let outline = cx.new(Outline::new);
-        let (files_panel, outline_panel) = (panel_handle(files.clone()), panel_handle(outline.clone()));
+        let (files_panel, references_panel) = (panel_handle(files.clone()), panel_handle(references.clone()));
+        let outline_panel = panel_handle(outline.clone());
         let layout = DockLayout::v_split()
-            .child(DockLayout::tabs().panel_view(files_panel, cx), None)
+            .child(DockLayout::tabs().panel_view(files_panel, cx).panel_view(references_panel, cx), None)
             .child(DockLayout::tabs().panel_view(outline_panel, cx), Some(px(280.)));
         dock.update(cx, |dock, cx| {
             dock.set_dock(DockPlacement::Left, layout, window, cx);
             dock.set_dock_size(DockPlacement::Left, px(230.), window, cx);
         });
         let subscriptions = vec![
-            cx.subscribe_in(&files, window, |this, _, OpenPath(path), window, cx| {
-                this.open_paths(vec![path.clone()], window, cx);
-            }),
+            cx.subscribe_in(&files, window, Self::on_files),
+            cx.subscribe_in(&references, window, Self::on_files),
             cx.subscribe_in(&outline, window, |this, _, GoToLine(line), window, cx| {
                 if let Some(tab) = &this.active {
                     let editor = tab.read(cx).editor.clone();
@@ -81,7 +100,7 @@ impl Workspace {
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
-                    this.files.update(cx, |files, cx| files.refresh(cx));
+                    this.refresh_files(cx);
                     this.check_disk(window, cx);
                 }
             }),
@@ -100,10 +119,14 @@ impl Workspace {
             _skin: skin,
             menu_bar: AppMenuBar::new(cx),
             files,
+            references,
+            kind: None,
+            detected: Kind::Folder,
             outline,
             tabs: vec![],
             active: None,
             groups: HashMap::new(),
+            side: None,
             untitled: 0,
             closing: false,
             outline_task: None,
@@ -131,6 +154,21 @@ impl Workspace {
         &self.files
     }
 
+    /// 参考面板。
+    pub fn references(&self) -> &Entity<Files> {
+        &self.references
+    }
+
+    /// 当前项目的文件夹。
+    pub fn root<'a>(&self, cx: &'a App) -> Option<&'a Path> {
+        self.files.read(cx).roots().first().map(PathBuf::as_path)
+    }
+
+    /// 当前项目的类型：用户指定的，或者检测到的。
+    pub fn kind(&self) -> Kind {
+        self.kind.unwrap_or(self.detected)
+    }
+
     /// 标签区。
     pub fn dock(&self) -> &Entity<DockArea> {
         &self.dock
@@ -152,7 +190,7 @@ impl Workspace {
     /// 新建一个空文件。
     pub fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.untitled += 1;
-        self.add_tab(Source::New(self.untitled), window, cx);
+        self.add_tab(Source::New(self.untitled), None, window, cx);
     }
 
     /// 恢复一份上次没保存的内容。
@@ -160,54 +198,109 @@ impl Workspace {
         if draft.path.is_none() {
             self.untitled += 1;
         }
-        self.add_tab(Source::Draft(draft, self.untitled), window, cx);
+        self.add_tab(Source::Draft(draft, self.untitled), None, window, cx);
     }
 
-    /// 打开文件夹。
-    pub fn open_folder(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.files.update(cx, |files, cx| files.set_root(path, cx));
-        self.remember(window, cx);
-    }
-
-    /// 打开一些文件或文件夹。已经打开的只切过去。
-    pub fn open_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        let work = cx.background_spawn(async move {
-            let load = |path: PathBuf| {
-                let path = std::path::absolute(&path).unwrap_or(path);
-                if path.is_dir() {
-                    return (path, None);
-                }
-                let loaded = file::load(&path);
-                (path, Some(loaded))
-            };
-            paths.into_iter().map(load).collect::<Vec<_>>()
-        });
+    /// 打开一个项目，代替现在的。返回有没有打开；用户不想关掉没保存的文件时不打开。
+    pub fn open_folder(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
+        let old = self.root(cx).map(Path::to_owned);
+        if old.as_ref() == Some(&path) {
+            return Task::ready(true);
+        }
+        let before = self.memory(cx);
+        // 还没有项目时打开的文件留着
+        let tabs = if old.is_some() { self.tabs.clone() } else { vec![] };
+        let closed = if tabs.is_empty() { Task::ready(true) } else { self.close(tabs, window, cx) };
         cx.spawn_in(window, async move |this, cx| {
-            let loaded = work.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                for (path, result) in loaded {
-                    match result {
-                        None => this.open_folder(path, window, cx),
-                        Some(result) => this.opened(path, result, window, cx),
-                    }
-                }
-                this.remember(window, cx);
+            if !closed.await {
+                return false;
+            }
+            let files = this.update_in(cx, |this, window, cx| {
+                // 关标签时会记成一个都没打开
+                this.store(before, window, cx);
+                this.enter(path, window, cx)
             });
+            let Ok(files) = files else { return false };
+            let files =
+                cx.background_spawn(async move { files.into_iter().filter(|p| p.is_file()).collect::<Vec<_>>() }).await;
+            let Ok(opened) = this.update_in(cx, |this, window, cx| this.open(files, false, window, cx)) else {
+                return false;
+            };
+            opened.await;
+            true
         })
-        .detach();
+    }
+
+    /// 换成这个项目，返回它上次打开着的文件。
+    fn enter(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Vec<PathBuf> {
+        let project = cx.global::<Session>().project(&path).cloned().unwrap_or_else(|| Project::new(path.clone()));
+        self.kind = project.kind;
+        self.detected = Kind::Folder;
+        self.files.update(cx, |files, cx| files.set_roots(vec![path.clone()], cx));
+        self.references.update(cx, |files, cx| files.set_roots(project.references.clone(), cx));
+        for tab in self.tabs.clone() {
+            self.classify(&tab, cx);
+        }
+        self.detect(cx);
+        let files = project.files.clone();
+        let result = cx.global_mut::<Session>().remember_project(project, true);
+        self.report_state(result, window, cx);
+        self.refresh_menus(cx);
+        files
+    }
+
+    /// 打开一些文件或文件夹。已经打开的文件只切过去；第一个文件夹是项目，其余的是参考。
+    pub fn open_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(paths, false, window, cx).detach();
+    }
+
+    /// `beside`：在旁边打开，当前标签不变。
+    fn open(&mut self, paths: Vec<PathBuf>, beside: bool, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            let mut project = false;
+            for path in paths {
+                let work = cx.background_spawn(async move {
+                    let path = std::path::absolute(&path).unwrap_or(path);
+                    let loaded = (!path.is_dir()).then(|| file::load(&path));
+                    (path, loaded)
+                });
+                let (path, loaded) = work.await;
+                let step = this.update_in(cx, |this, window, cx| match loaded {
+                    Some(loaded) => {
+                        this.opened(path, loaded, beside, window, cx);
+                        Task::ready(true)
+                    }
+                    None if project => {
+                        this.add_references(vec![path], window, cx);
+                        Task::ready(true)
+                    }
+                    None => {
+                        project = true;
+                        this.open_folder(path, window, cx)
+                    }
+                });
+                let Ok(step) = step else { return };
+                if !step.await {
+                    return;
+                }
+            }
+            let _ = this.update_in(cx, |this, window, cx| this.remember(window, cx));
+        })
     }
 
     fn opened(
         &mut self,
         path: PathBuf,
         result: Result<Loaded, LoadError>,
+        beside: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(tab) = self.find(&path, cx) {
-            return self.show(&tab, window, cx);
+            return if beside { self.show_beside(&tab, window, cx) } else { self.show(&tab, window, cx) };
         }
-        if focus_in_other_window(&path, window, cx) {
+        // 参考文件只读，别的窗口里打开着也没关系
+        if !self.is_reference(&path, cx) && focus_in_other_window(&path, window, cx) {
             return;
         }
         let name = display_name(&path);
@@ -217,7 +310,12 @@ impl Workspace {
                     let text = fill(t(Msg::NoticeMixedNewlines), &[("name", &name)]);
                     self.notify_user(NotificationType::Info, text, window, cx);
                 }
-                self.add_tab(Source::File(path, loaded), window, cx);
+                let source = Source::File(path, loaded);
+                if beside {
+                    self.open_beside(source, window, cx);
+                } else {
+                    self.add_tab(source, None, window, cx);
+                }
             }
             Err(e) => {
                 let error = match e {
@@ -246,13 +344,21 @@ impl Workspace {
         self.activate(tab.clone(), cx);
     }
 
-    fn add_tab(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+    /// 建一个标签，放在 `after` 后面；没有给就放在当前标签后面。
+    fn add_tab(
+        &mut self,
+        source: Source,
+        after: Option<&Entity<Tab>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Tab> {
         let tab = cx.new(|cx| Tab::new(source, window, cx));
+        self.classify(&tab, cx);
         self._subscriptions.push(cx.subscribe_in(&tab, window, |this, tab, event, window, cx| match event {
             TabEvent::Focused => this.activate(tab.clone(), cx),
             // 别的组里露出一个标签（例如拆分以后），不影响当前标签
             TabEvent::Shown => {
-                let group = |tab| this.group_of(tab, cx).map(|(node, ..)| node);
+                let group = |tab| this.node_of(tab, cx);
                 if this.active.as_ref().and_then(group).is_none_or(|node| group(tab) == Some(node)) {
                     this.activate(tab.clone(), cx);
                 }
@@ -264,11 +370,12 @@ impl Workspace {
                 cx.notify();
             }
             TabEvent::Close => this.close(vec![tab.clone()], window, cx).detach(),
+            TabEvent::AllowEdit => this.allow_edit(tab, window, cx),
         }));
         // 状态栏的行列；光标闪烁也会触发，但那时窗口本来就要重画
         self._subscriptions.push(cx.observe(&tab.read(cx).editor.clone(), |_, _, cx| cx.notify()));
 
-        let group = self.active.as_ref().and_then(|tab| self.group_of(tab, cx));
+        let group = after.or(self.active.as_ref()).and_then(|tab| self.group_of(tab, cx));
         let id = PanelId::from(tab.entity_id());
         self.tabs.push(tab.clone());
         self.dock.update(cx, |dock, cx| {
@@ -280,6 +387,201 @@ impl Workspace {
             }
         });
         self.show(&tab, window, cx);
+        tab
+    }
+
+    // ---- 在旁边打开 ----
+
+    fn node_of(&self, tab: &Entity<Tab>, cx: &App) -> Option<NodeId> {
+        self.group_of(tab, cx).map(|(node, ..)| node)
+    }
+
+    /// 旁边那个标签；它已经关掉，或者和正在编辑的合到一组时没有。
+    fn side(&self, cx: &App) -> Option<Entity<Tab>> {
+        let side = self.side.as_ref().filter(|side| self.tabs.contains(side))?;
+        let apart = self.active.as_ref().is_none_or(|a| a == side || self.node_of(a, cx) != self.node_of(side, cx));
+        apart.then(|| side.clone())
+    }
+
+    fn open_beside(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        let (writing, old) = (self.active.clone(), self.side(cx));
+        let tab = self.add_tab(source, old.as_ref(), window, cx);
+        if let Some(writing) = writing {
+            self.place_beside(&tab, old, &writing, window, cx);
+        }
+    }
+
+    /// 已经打开的标签改到旁边显示；本来就在另一组的，留在原处。
+    fn show_beside(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(writing) = self.active.clone() else { return self.show(tab, window, cx) };
+        if *tab == writing {
+            // 这一组只有它自己时，已经没有别的可以并排看
+            if self.group_of(tab, cx).is_some_and(|(_, panels, _)| panels.len() > 1) {
+                self.split(Placement::Right, window, cx);
+            }
+        } else if self.node_of(tab, cx) != self.node_of(&writing, cx) {
+            self.dock.update(cx, |dock, cx| dock.select_panel(PanelId::from(tab.entity_id()), window, cx));
+        } else {
+            let old = self.side(cx);
+            self.place_beside(tab, old, &writing, window, cx);
+        }
+    }
+
+    /// 把标签放到旁边，换掉那里原来的（改过的留着），再回到正在写的标签。
+    fn place_beside(
+        &mut self,
+        tab: &Entity<Tab>,
+        old: Option<Entity<Tab>>,
+        writing: &Entity<Tab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let old = old.filter(|old| old != tab);
+        let target = match old.as_ref().and_then(|old| self.group_of(old, cx)) {
+            Some((node, _, at)) => Some(InsertTarget::Tabs { node, ix: Some(at + 1), activate: true }),
+            None => {
+                self.node_of(tab, cx).map(|node| InsertTarget::Split { node, placement: Placement::Right, size: None })
+            }
+        };
+        let moved = old.as_ref().is_none_or(|old| self.node_of(old, cx) != self.node_of(tab, cx));
+        if let Some(target) = target.filter(|_| moved) {
+            self.dock.update(cx, |dock, cx| dock.move_panel(PanelId::from(tab.entity_id()), target, window, cx));
+        }
+        self.side = Some(tab.clone());
+        let old = old.filter(|old| !old.read(cx).dirty() && !old.read(cx).allowed);
+        // 正在看的就是旁边那个：焦点跟到新的标签
+        let stay = old.as_ref() != Some(writing) && self.node_of(tab, cx) != self.node_of(writing, cx);
+        self.show(if stay { writing } else { tab }, window, cx);
+        if let Some(old) = old {
+            self.remove(&[old], window, cx);
+        }
+    }
+
+    // ---- 项目和参考 ----
+
+    fn on_files(&mut self, from: &Entity<Files>, event: &FilesEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            FilesEvent::Open(path) => {
+                // 旁边已经开着参考时，接着在那里看
+                let beside = *from == self.references && self.side(cx).is_some();
+                self.open(vec![path.clone()], beside, window, cx).detach();
+            }
+            FilesEvent::OpenBeside(path) => self.open(vec![path.clone()], true, window, cx).detach(),
+            FilesEvent::CopyToProject(path) => self.copy_to_project(path.clone(), window, cx),
+            FilesEvent::OpenAsProject(path) => {
+                let path = path.clone();
+                crate::open_window(cx, move |w, window, cx| w.open_paths(vec![path], window, cx));
+            }
+            FilesEvent::AskReference => self.ask_open(Ask::Reference, window, cx),
+            FilesEvent::AddReferences(paths) => self.add_references(paths.clone(), window, cx),
+            FilesEvent::RemoveReference(path) => {
+                let roots = self.references.read(cx).roots().iter().filter(|r| *r != path).cloned().collect();
+                self.references.update(cx, |files, cx| files.set_roots(roots, cx));
+                self.remember(window, cx);
+            }
+        }
+    }
+
+    /// 把文件夹加进参考；混在里面的文件直接打开。
+    pub fn add_references(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.root(cx).map(Path::to_owned) else {
+            return self.notify_user(NotificationType::Info, t(Msg::NoticeNoProject).to_owned(), window, cx);
+        };
+        let mut roots = self.references.read(cx).roots().to_vec();
+        let mut files = vec![];
+        for path in paths {
+            let path = std::path::absolute(&path).unwrap_or(path);
+            if !path.is_dir() {
+                files.push(path);
+            } else if project::contains(&root, &path) {
+                let text = fill(t(Msg::NoticeAlreadyInProject), &[("name", &display_name(&path))]);
+                self.notify_user(NotificationType::Info, text, window, cx);
+            } else if !roots.contains(&path) {
+                roots.push(path);
+            }
+        }
+        self.references.update(cx, |files, cx| files.set_roots(roots, cx));
+        let panel = PanelId::from(self.references.entity_id());
+        self.dock.update(cx, |dock, cx| dock.select_panel(panel, window, cx));
+        self.remember(window, cx);
+        if !files.is_empty() {
+            self.open_paths(files, window, cx);
+        }
+    }
+
+    fn copy_to_project(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.root(cx).map(Path::to_owned) else { return };
+        let name = display_name(&path);
+        let work = cx.background_spawn(async move { folder::copy_into(&path, &root) });
+        cx.spawn_in(window, async move |this, cx| {
+            let copied = work.await;
+            let _ = this.update_in(cx, |this, window, cx| match copied {
+                Ok(path) => {
+                    this.refresh_files(cx);
+                    this.open_paths(vec![path], window, cx);
+                }
+                Err(e) => {
+                    let text = fill(t(Msg::NoticeCopyFailed), &[("name", &name), ("error", &e)]);
+                    this.notify_user(NotificationType::Error, text, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 有项目时，项目以外的文件都是参考。
+    fn is_reference(&self, path: &Path, cx: &App) -> bool {
+        self.root(cx).is_some_and(|root| !project::contains(root, path))
+    }
+
+    fn classify(&self, tab: &Entity<Tab>, cx: &mut Context<Self>) {
+        let reference = tab.read(cx).path.as_deref().is_some_and(|path| self.is_reference(path, cx));
+        tab.update(cx, |tab, cx| tab.set_reference(reference, cx));
+    }
+
+    fn allow_edit(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
+        // 别的窗口里已经能改，就到那里去改，免得两边互相覆盖
+        if tab.read(cx).path.clone().is_some_and(|path| focus_in_other_window(&path, window, cx)) {
+            return;
+        }
+        tab.update(cx, |tab, cx| {
+            tab.allowed = true;
+            cx.notify();
+        });
+        self.show(tab, window, cx);
+    }
+
+    fn refresh_files(&mut self, cx: &mut Context<Self>) {
+        self.files.update(cx, |files, cx| files.refresh(cx));
+        self.references.update(cx, |files, cx| files.refresh(cx));
+        self.detect(cx);
+    }
+
+    /// 重新看看是什么项目。
+    fn detect(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.root(cx).map(Path::to_owned) else { return };
+        let work = cx.background_spawn({
+            let root = root.clone();
+            async move { project::detect(&root) }
+        });
+        cx.spawn(async move |this, cx| {
+            let kind = work.await;
+            let _ = this.update(cx, |this, cx| {
+                // 等的时候可能已经换了项目
+                if this.root(cx) == Some(&root) && this.detected != kind {
+                    this.detected = kind;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 指定项目类型；`None` 是自动检测。
+    pub fn set_kind(&mut self, kind: Option<Kind>, window: &mut Window, cx: &mut Context<Self>) {
+        self.kind = kind;
+        self.remember(window, cx);
+        cx.notify();
     }
 
     /// 标签所在的那一组：组的编号、组里的标签、它是第几个。
@@ -330,13 +632,34 @@ impl Workspace {
         }));
     }
 
-    /// 记住打开着的文件夹和文件，下次启动时恢复。
+    /// 记住打开着的项目和文件，下次启动时恢复。
     fn remember(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let memory = self.memory(cx);
+        self.store(memory, window, cx);
+    }
+
+    fn memory(&self, cx: &App) -> Memory {
         let files: Vec<_> = self.tabs.iter().filter_map(|tab| tab.read(cx).path.clone()).collect();
-        let folder = self.files.read(cx).root().map(Path::to_owned);
+        let folder = self.root(cx).map(Path::to_owned);
+        let project = folder.clone().map(|path| Project {
+            path,
+            kind: self.kind,
+            references: self.references.read(cx).roots().to_vec(),
+            files: files.clone(),
+        });
+        Memory { files, folder, project }
+    }
+
+    fn store(&mut self, memory: Memory, window: &mut Window, cx: &mut Context<Self>) {
         let session = cx.global_mut::<Session>();
-        // 不是 UTF-8 的路径存不进 JSON，那就这一次不记
-        let result = session.set("files", json!(files)).and_then(|()| session.set("folder", json!(folder)));
+        let result = session
+            .set("files", memory.files)
+            .and_then(|()| session.set("folder", memory.folder))
+            .and_then(|()| memory.project.map_or(Ok(()), |project| session.remember_project(project, false)));
+        self.report_state(result, window, cx);
+    }
+
+    fn report_state(&self, result: std::io::Result<()>, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(e) = result {
             let text = fill(t(Msg::NoticeStateFailed), &[("error", &e)]);
             self.notify_user(NotificationType::Warning, text, window, cx);
@@ -359,7 +682,7 @@ impl Workspace {
         save_as: bool,
         cx: &mut AsyncWindowContext,
     ) -> Result<bool> {
-        if tab.read_with(cx, |tab, _| tab.saving) {
+        if tab.read_with(cx, |tab, _| tab.saving || (tab.locked() && !save_as)) {
             return Ok(false);
         }
         let (old, stamp, name) = tab.read_with(cx, |tab, _| (tab.path.clone(), tab.stamp, tab.name()));
@@ -413,8 +736,13 @@ impl Workspace {
                 Ok(stamp) => {
                     tab.update(cx, |tab, cx| tab.saved(path.clone(), text, stamp, cx));
                     if old.as_ref() != Some(&path) {
-                        this.files.update(cx, |files, cx| files.refresh(cx));
+                        // 用户自己选的位置，在项目以外也接着改
+                        tab.update(cx, |tab, _| tab.allowed = true);
+                        this.classify(tab, cx);
+                        this.refresh_files(cx);
                         this.remember(window, cx);
+                    } else {
+                        this.detect(cx);
                     }
                     true
                 }
@@ -435,7 +763,7 @@ impl Workspace {
     ) -> Result<Option<PathBuf>> {
         let answer = this.update_in(cx, |this, _, cx| {
             let tab = tab.read(cx);
-            let parent = tab.path.as_deref().and_then(Path::parent).or(this.files.read(cx).root());
+            let parent = tab.path.as_deref().and_then(Path::parent).or(this.root(cx));
             let dir = parent.map(Path::to_owned).or_else(std::env::home_dir).unwrap_or_default();
             let name = if tab.path.is_some() { tab.name().to_string() } else { format!("{}.md", tab.name()) };
             cx.prompt_for_new_path(&dir, Some(&name))
@@ -501,13 +829,22 @@ impl Workspace {
                     if current != Some(stamp) || saving || !this.tabs.contains(&tab) {
                         continue;
                     }
+                    let locked = tab.read(cx).locked();
                     let msg = match loaded {
+                        // 只是参考，不用我们替它存回去
+                        None if locked => {
+                            tab.update(cx, |tab, _| tab.stamp = None);
+                            Msg::NoticeReferenceDeleted
+                        }
                         None => {
                             tab.update(cx, |tab, cx| tab.deleted(cx));
                             Msg::NoticeDeleted
                         }
                         Some(loaded) if !dirty => {
                             tab.update(cx, |tab, cx| tab.reload(loaded, window, cx));
+                            if locked {
+                                continue;
+                            }
                             Msg::NoticeReloaded
                         }
                         Some(_) if !conflict => {
@@ -615,11 +952,15 @@ impl Workspace {
     pub fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         // 只处理没保存的：其他标签留着，下次启动时还要打开
         let dirty = self.tabs.iter().filter(|tab| tab.read(cx).dirty()).cloned().collect();
+        let before = self.memory(cx);
         let closed = self.close(dirty, window, cx);
-        cx.spawn_in(window, async move |_, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let closed = closed.await;
             if closed {
-                let _ = cx.update(|window, _| window.remove_window());
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.store(before, window, cx);
+                    window.remove_window();
+                });
             }
             closed
         })
@@ -627,12 +968,14 @@ impl Workspace {
 
     // ---- 命令 ----
 
-    fn ask_open(&mut self, directories: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_open(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
+        let directories = ask != Ask::Files;
         let options = PathPromptOptions { files: !directories, directories, multiple: !directories, prompt: None };
         let answer = cx.prompt_for_paths(options);
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let _ = this.update_in(cx, |this, window, cx| match answer {
+                Ok(Ok(Some(paths))) if ask == Ask::Reference => this.add_references(paths, window, cx),
                 Ok(Ok(Some(paths))) => this.open_paths(paths, window, cx),
                 Ok(Err(e)) => this.dialog_failed(&e, window, cx),
                 _ => {}
@@ -698,12 +1041,14 @@ impl Workspace {
 
     /// 记住一项设置，并让所有窗口的菜单跟上。
     fn set_state(&mut self, key: &str, value: serde_json::Value, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(e) = cx.global_mut::<Session>().set(key, value) {
-            let text = fill(t(Msg::NoticeStateFailed), &[("error", &e)]);
-            self.notify_user(NotificationType::Warning, text, window, cx);
-        }
-        let wrap = cx.global::<Session>().wrap;
-        set_menus(wrap, cx);
+        let result = cx.global_mut::<Session>().set(key, value);
+        self.report_state(result, window, cx);
+        self.refresh_menus(cx);
+    }
+
+    /// 重建菜单，让所有窗口跟上。
+    fn refresh_menus(&self, cx: &mut Context<Self>) {
+        set_menus(cx);
         // 更新途中不能再更新自己，等这一步做完
         cx.defer(|cx| {
             for (_, workspace) in cx.global::<Session>().windows.clone() {
@@ -713,15 +1058,41 @@ impl Workspace {
         });
     }
 
-    fn status(&self, cx: &App) -> StatusBar {
+    fn status(&self, cx: &mut Context<Self>) -> StatusBar {
         let bar = StatusBar::new();
         let bar = if cx.global::<Session>().recovery_works() {
             bar
         } else {
             bar.left(div().text_color(cx.theme().warning).child(t(Msg::StatusRecoveryOff)))
         };
-        let Some(tab) = &self.active else { return bar };
-        let tab = tab.read(cx);
+        let bar = match &self.active {
+            Some(tab) => Self::document_status(bar, tab.read(cx), cx),
+            None => bar,
+        };
+        bar.when(self.root(cx).is_some(), |bar| bar.right(self.kind_button(cx)))
+    }
+
+    /// 右下角的项目类型，点开可以改。
+    fn kind_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (chosen, detected, this) = (self.kind, self.detected, cx.weak_entity());
+        Button::new("project-kind")
+            .ghost()
+            .xsmall()
+            .label(fill(t(Msg::ProjectLabel), &[("kind", &kind_name(self.kind()))]))
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                let item = |label: String, kind: Option<Kind>| {
+                    let this = this.clone();
+                    PopupMenuItem::new(label).checked(chosen == kind).on_click(move |_, window, cx| {
+                        let _ = this.update(cx, |this, cx| this.set_kind(kind, window, cx));
+                    })
+                };
+                let auto = fill(t(Msg::ProjectAuto), &[("kind", &kind_name(detected))]);
+                let kinds = Kind::ALL.map(|kind| item(kind_name(kind).to_owned(), Some(kind)));
+                kinds.into_iter().fold(menu.item(item(auto, None)).separator(), |menu, item| menu.item(item))
+            })
+    }
+
+    fn document_status(bar: StatusBar, tab: &Tab, cx: &App) -> StatusBar {
         let editor = tab.editor.read(cx);
         let at = editor.cursor_position();
         // 按字数算列：一个汉字是一列
@@ -736,8 +1107,20 @@ impl Workspace {
     }
 }
 
-fn display_name(path: &Path) -> String {
-    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+/// 要用户选什么。
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    Files,
+    Project,
+    Reference,
+}
+
+fn kind_name(kind: Kind) -> &'static str {
+    t(match kind {
+        Kind::Quarto => Msg::ProjectQuarto,
+        Kind::Latex => Msg::ProjectLatex,
+        Kind::Folder => Msg::ProjectFolder,
+    })
 }
 
 /// 文件在另一个窗口里打开着的话，是哪个窗口、哪个标签。
@@ -745,7 +1128,8 @@ fn other_window(path: &Path, window: &Window, cx: &App) -> Option<(AnyWindowHand
     cx.global::<Session>().windows.iter().filter(|(handle, _)| *handle != window.window_handle()).find_map(
         |(handle, workspace)| {
             let workspace = workspace.upgrade()?;
-            let tab = workspace.read(cx).find(path, cx)?;
+            // 只读的不算
+            let tab = workspace.read(cx).find(path, cx).filter(|tab| !tab.read(cx).locked())?;
             Some((*handle, workspace, tab))
         },
     )
@@ -795,8 +1179,12 @@ impl Render for Workspace {
             .size_full()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &NewFile, window, cx| this.new_file(window, cx)))
-            .on_action(cx.listener(|this, _: &OpenFile, window, cx| this.ask_open(false, window, cx)))
-            .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.ask_open(true, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenFile, window, cx| this.ask_open(Ask::Files, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.ask_open(Ask::Project, window, cx)))
+            .on_action(cx.listener(|this, _: &AddReference, window, cx| this.ask_open(Ask::Reference, window, cx)))
+            .on_action(cx.listener(|this, OpenRecent(path): &OpenRecent, window, cx| {
+                this.open_paths(vec![path.clone()], window, cx);
+            }))
             .on_action(cx.listener(|this, _: &Save, window, cx| this.save_active(false, window, cx)))
             .on_action(cx.listener(|this, _: &SaveAs, window, cx| this.save_active(true, window, cx)))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {

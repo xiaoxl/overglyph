@@ -10,7 +10,9 @@ use i18n::{Lang, Msg, t};
 use latexmd::actions::*;
 use latexmd::editor::Tab;
 use latexmd::session::Session;
+use latexmd::sidebar::FilesEvent;
 use latexmd::workspace::Workspace;
+use latexmd_core::project::Kind;
 use latexmd_core::recovery::Recovery;
 use tempfile::TempDir;
 
@@ -105,6 +107,48 @@ impl App0 {
             });
             found
         })
+    }
+}
+
+/// 两个项目 a、b 和一个资料文件夹。
+struct Projects {
+    a: PathBuf,
+    b: PathBuf,
+    notes: PathBuf,
+}
+
+impl App0 {
+    fn projects(&self) -> Projects {
+        for dir in ["a", "b", "notes"] {
+            std::fs::create_dir(self.dir.path().join(dir)).unwrap();
+        }
+        self.file("a/main.tex", "\\documentclass{article}");
+        self.file("a/x.md", "x");
+        self.file("b/_quarto.yml", "");
+        self.file("b/main.tex", "\\documentclass{article}");
+        for name in ["n1", "n2", "n3"] {
+            self.file(&format!("notes/{name}.md"), name);
+        }
+        let path = |name: &str| self.dir.path().join(name);
+        Projects { a: path("a"), b: path("b"), notes: path("notes") }
+    }
+
+    fn click(&self, cx: &mut TestAppContext, event: FilesEvent) {
+        let references = self.workspace.read_with(cx, |w, _| w.references().clone());
+        references.update(cx, |_, cx| cx.emit(event));
+        cx.run_until_parked();
+    }
+
+    fn locked(&self, cx: &mut TestAppContext) -> bool {
+        self.active(cx).read_with(cx, |tab, _| tab.locked())
+    }
+
+    fn kind(&self, cx: &mut TestAppContext) -> Kind {
+        self.workspace.read_with(cx, |w, _| w.kind())
+    }
+
+    fn references(&self, cx: &mut TestAppContext) -> Vec<PathBuf> {
+        self.workspace.read_with(cx, |w, cx| w.references().read(cx).roots().to_vec())
     }
 }
 
@@ -380,4 +424,173 @@ async fn view_options_are_remembered(cx: &mut TestAppContext) {
     assert!(state.get("files").unwrap().to_string().contains("a.md"));
     let left_open = app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_dock_open(DockPlacement::Left));
     assert!(!left_open);
+}
+
+#[gpui_kit::test]
+async fn files_outside_the_project_are_read_only(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let p = app.projects();
+    let note = p.notes.join("n1.md");
+    app.open(cx, &[&p.a, &p.a.join("x.md")]);
+    app.type_text(cx, "1");
+    assert_eq!(app.text(cx), "1x", "项目里的文件直接能改");
+    app.act(cx, Save);
+
+    app.open(cx, &[&note]);
+    assert!(app.locked(cx));
+    app.type_text(cx, "1");
+    app.act(cx, Save);
+    assert_eq!(app.text(cx), "n1");
+
+    let tab = app.active(cx);
+    tab.update(cx, |_, cx| cx.emit(latexmd::editor::TabEvent::AllowEdit));
+    cx.run_until_parked();
+    app.type_text(cx, "1");
+    app.act(cx, Save);
+    assert_eq!(read(&note), "1n1");
+
+    // 只对这一个文件生效；另存到项目里以后就是项目的文件
+    app.open(cx, &[&p.notes.join("n2.md")]);
+    assert!(app.locked(cx));
+    let copy = p.a.join("n2.md");
+    app.act(cx, SaveAs);
+    cx.simulate_new_path_selection(|_| Some(copy.clone()));
+    cx.run_until_parked();
+    assert!(!app.locked(cx));
+    assert_eq!(read(&copy), "n2");
+
+    // 新文件存到项目外面，还要接着写
+    app.act(cx, NewFile);
+    app.type_text(cx, "新");
+    app.act(cx, Save);
+    cx.simulate_new_path_selection(|_| Some(p.notes.join("新.md")));
+    cx.run_until_parked();
+    assert!(!app.locked(cx));
+}
+
+#[gpui_kit::test]
+async fn references_open_beside_the_writing(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let p = app.projects();
+    let note = |n: &str| p.notes.join(n);
+    app.open(cx, &[&p.a, &p.a.join("x.md")]);
+    app.click(cx, FilesEvent::AddReferences(vec![p.notes.clone(), p.a.clone(), p.notes.clone()]));
+    assert_eq!(app.references(cx), std::slice::from_ref(&p.notes), "项目自己和重复的不加");
+
+    app.click(cx, FilesEvent::OpenBeside(note("n1.md")));
+    assert_eq!(app.groups(cx), [1, 1]);
+    assert_eq!(app.text(cx), "x", "焦点还在正在写的文件");
+    app.type_text(cx, "1");
+    assert_eq!(app.text(cx), "1x");
+
+    // 旁边已经有参考，再点就在那里换
+    app.click(cx, FilesEvent::Open(note("n2.md")));
+    assert_eq!(app.groups(cx), [1, 1]);
+    assert_eq!(app.names(cx), ["x.md", "n2.md"]);
+    assert_eq!(app.text(cx), "1x");
+
+    // 正在看旁边那个时也一样，焦点留在旁边
+    app.open(cx, &[&note("n2.md")]);
+    app.click(cx, FilesEvent::Open(note("n3.md")));
+    assert_eq!(app.names(cx), ["x.md", "n3.md"]);
+    assert_eq!(app.text(cx), "n3");
+
+    // 允许编辑过的不会被换掉
+    app.active(cx).update(cx, |_, cx| cx.emit(latexmd::editor::TabEvent::AllowEdit));
+    cx.run_until_parked();
+    app.open(cx, &[&p.a.join("x.md")]);
+    app.click(cx, FilesEvent::Open(note("n1.md")));
+    assert_eq!(app.names(cx), ["x.md", "n3.md", "n1.md"]);
+    assert_eq!(app.groups(cx), [1, 2]);
+    assert_eq!(app.text(cx), "1x");
+
+    app.click(cx, FilesEvent::CopyToProject(note("n1.md")));
+    assert_eq!(read(&p.a.join("n1.md")), "n1");
+    assert!(!app.locked(cx));
+    app.click(cx, FilesEvent::RemoveReference(p.notes.clone()));
+    assert!(app.references(cx).is_empty());
+    assert!(note("n1.md").exists());
+}
+
+#[gpui_kit::test]
+async fn projects_remember_what_was_open(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let p = app.projects();
+    app.open(cx, &[&p.a, &p.a.join("x.md"), &p.a.join("main.tex")]);
+    app.click(cx, FilesEvent::AddReferences(vec![p.notes.clone()]));
+    app.type_text(cx, "改");
+
+    app.open(cx, &[&p.b]);
+    cx.simulate_prompt_answer(t(Msg::PromptCancel));
+    cx.run_until_parked();
+    let root = |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, cx| w.root(cx).unwrap().to_owned());
+    assert_eq!(root(cx), p.a, "取消就留在原来的项目");
+    assert_eq!(app.names(cx).len(), 2);
+
+    app.open(cx, &[&p.b]);
+    cx.simulate_prompt_answer(t(Msg::PromptSave));
+    cx.run_until_parked();
+    assert_eq!(root(cx), p.b);
+    assert!(app.names(cx).is_empty() && app.references(cx).is_empty());
+
+    app.act(cx, OpenRecent(p.a.clone()));
+    assert_eq!(root(cx), p.a);
+    assert_eq!(app.names(cx), ["x.md", "main.tex"]);
+    assert_eq!(app.references(cx), std::slice::from_ref(&p.notes));
+    let recent = cx.update(|cx| cx.global::<Session>().projects().iter().map(|p| p.path.clone()).collect::<Vec<_>>());
+    assert_eq!(recent, [p.a.clone(), p.b.clone()]);
+
+    // 关窗口时存好的文件，下次也要打开
+    app.type_text(cx, "改");
+    let closed = app.update(cx, |w, window, cx| w.close_window(window, cx));
+    cx.simulate_prompt_answer(t(Msg::PromptSave));
+    assert!(closed.await);
+    let state = host::state::State::load(app.dir.path().join("state.json")).unwrap().state;
+    let session = Session::new(Some(state), None);
+    assert_eq!(session.project(&p.a).unwrap().files.len(), 2);
+}
+
+#[gpui_kit::test]
+async fn the_project_kind_can_be_changed(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let p = app.projects();
+    app.open(cx, &[&p.a]);
+    assert_eq!(app.kind(cx), Kind::Latex);
+    app.open(cx, &[&p.b]);
+    assert_eq!(app.kind(cx), Kind::Quarto, "两种都有时取 Quarto");
+    app.update(cx, |w, window, cx| w.set_kind(Some(Kind::Latex), window, cx));
+    app.open(cx, &[&p.notes]);
+    assert_eq!(app.kind(cx), Kind::Folder);
+    app.open(cx, &[&p.b]);
+    assert_eq!(app.kind(cx), Kind::Latex, "记得用户的选择");
+    app.update(cx, |w, window, cx| w.set_kind(None, window, cx));
+    assert_eq!(app.kind(cx), Kind::Quarto);
+
+    // 新写的文件让它变成 LaTeX 项目
+    app.open(cx, &[&p.notes, &p.notes.join("n1.md")]);
+    app.act(cx, NewFile);
+    app.type_text(cx, "\\documentclass{article}");
+    app.act(cx, Save);
+    cx.simulate_new_path_selection(|_| Some(p.notes.join("主.tex")));
+    cx.run_until_parked();
+    assert_eq!(app.kind(cx), Kind::Latex);
+}
+
+#[gpui_kit::test]
+async fn a_reference_may_be_open_in_another_window(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let p = app.projects();
+    let shared = p.b.join("main.tex");
+    app.open(cx, &[&p.a, &shared]);
+    assert!(app.locked(cx));
+
+    let (window, workspace) = new_window(cx);
+    let second = App0 { dir: tempfile::tempdir().unwrap(), window, workspace };
+    second.open(cx, &[&p.b, &shared]);
+    assert_eq!(second.names(cx), ["main.tex"], "别处只读地开着，不妨碍在自己的项目里改");
+    assert!(!second.locked(cx));
+
+    app.active(cx).update(cx, |_, cx| cx.emit(latexmd::editor::TabEvent::AllowEdit));
+    cx.run_until_parked();
+    assert!(app.locked(cx), "不能两边同时改");
 }

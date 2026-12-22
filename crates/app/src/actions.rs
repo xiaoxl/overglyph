@@ -1,9 +1,13 @@
 //! 所有命令，以及它们的快捷键和菜单。快捷键与 VS Code 一致。
 
+use std::path::PathBuf;
+
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, Replace, Search, SelectAll, Undo};
 use gpui_kit::component::{ActiveTheme as _, GlobalState};
 use gpui_kit::*;
 use i18n::{Msg, t};
+
+use crate::session::Session;
 
 actions!(
     latexmd,
@@ -16,6 +20,8 @@ actions!(
         OpenFile,
         /// 选择文件夹并打开。
         OpenFolder,
+        /// 选择文件夹，加进参考。
+        AddReference,
         /// 保存当前文件。
         Save,
         /// 换个名字保存当前文件。
@@ -42,6 +48,14 @@ actions!(
         Quit,
     ]
 );
+
+/// 打开一个最近的项目。
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = latexmd, no_json)]
+pub struct OpenRecent(pub PathBuf);
+
+/// 菜单里列出几个最近的项目。
+const RECENT: usize = 10;
 
 /// 主修饰键：macOS 上是 Cmd，别的系统上是 Ctrl。
 #[cfg(target_os = "macos")]
@@ -79,7 +93,10 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// 按现在的语言和主题重建菜单。之后各窗口的菜单栏还要 `reload`。
-pub fn set_menus(wrap: bool, cx: &mut App) {
+pub fn set_menus(cx: &mut App) {
+    let session = cx.global::<Session>();
+    let wrap = session.wrap;
+    let recent: Vec<_> = session.projects().iter().take(RECENT).map(|p| p.path.clone()).collect();
     let menus = || {
         let item = |msg, action: &dyn Action| {
             let mut item = MenuItem::action(t(msg), NewFile);
@@ -96,6 +113,12 @@ pub fn set_menus(wrap: bool, cx: &mut App) {
                 sep(),
                 item(Msg::CommandOpenFile, &OpenFile),
                 item(Msg::CommandOpenFolder, &OpenFolder),
+                MenuItem::submenu(
+                    Menu::new(t(Msg::CommandRecentProjects))
+                        .items(recent.iter().map(|p| MenuItem::action(p.display().to_string(), OpenRecent(p.clone()))))
+                        .disabled(recent.is_empty()),
+                ),
+                item(Msg::CommandAddReference, &AddReference),
                 sep(),
                 item(Msg::CommandSave, &Save),
                 item(Msg::CommandSaveAs, &SaveAs),

@@ -32,10 +32,9 @@ pub fn init(session: Session, cx: &mut App) {
     if let Some(dark) = session.get("dark").and_then(serde_json::Value::as_bool) {
         Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     }
-    let wrap = session.wrap;
     cx.set_global(session);
     actions::bind_keys(cx);
-    actions::set_menus(wrap, cx);
+    actions::set_menus(cx);
 
     cx.on_action(|_: &actions::NewWindow, cx| open_window(cx, |_, _, _| {}));
     cx.on_action(|_: &actions::Quit, cx| quit(cx));
@@ -120,10 +119,11 @@ pub fn start(paths: Vec<PathBuf>, orphans: Vec<Orphan>, errors: Vec<String>, cx:
         }
         let mut paths = paths;
         if paths.is_empty() {
+            // 上次的文件可能已经删了，那就不提了。项目自己记得打开过哪些文件
+            let folder = session.get("folder").and_then(path_from).filter(|p| p.is_dir());
             let files = session.get("files").and_then(|v| v.as_array()).into_iter().flatten();
-            // 上次的文件可能已经删了，那就不提了
-            paths =
-                session.get("folder").into_iter().chain(files).filter_map(path_from).filter(|p| p.exists()).collect();
+            let files = || files.filter_map(path_from).filter(|p| p.exists()).collect();
+            paths = folder.map_or_else(files, |folder| vec![folder]);
         }
         workspace.open_paths(paths, window, cx);
     });

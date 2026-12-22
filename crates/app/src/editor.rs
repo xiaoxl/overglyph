@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, Rope};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
@@ -39,6 +39,8 @@ pub enum TabEvent {
     Changed,
     /// 用户点了关闭。
     Close,
+    /// 用户要改这个参考文件。
+    AllowEdit,
 }
 
 /// 一个标签。
@@ -59,6 +61,10 @@ pub struct Tab {
     pub saving: bool,
     /// 已经提醒过文件被别的程序改了。
     pub conflict: bool,
+    /// 在当前项目以外。
+    pub reference: bool,
+    /// 是参考文件，但用户说了要改。
+    pub allowed: bool,
     /// 磁盘上的内容；`None` 表示磁盘上没有或已经不同，一定要保存。
     saved: Option<Rope>,
     number: usize,
@@ -105,6 +111,8 @@ impl Tab {
             language,
             saving: false,
             conflict: false,
+            reference: false,
+            allowed: false,
             saved,
             number,
             dirty: false,
@@ -129,6 +137,18 @@ impl Tab {
     /// 有没有没保存的修改。
     pub fn dirty(&self) -> bool {
         self.dirty
+    }
+
+    /// 只读：参考文件，用户还没有说要改。
+    pub fn locked(&self) -> bool {
+        self.reference && !self.allowed
+    }
+
+    /// 设定是不是参考文件。已经改过的不能锁上，否则没法继续改。
+    pub fn set_reference(&mut self, reference: bool, cx: &mut Context<Self>) {
+        self.reference = reference;
+        self.allowed |= self.dirty;
+        cx.notify();
     }
 
     /// 现在的内容。
@@ -259,7 +279,8 @@ impl Panel for Tab {
             .on_click(cx.listener(|_, _, _, cx| cx.emit(TabEvent::Close)));
         // 没保存时显示圆点，鼠标移上去变成关闭按钮
         let dot = div().size_2().rounded_full().bg(cx.theme().foreground);
-        h_flex().group(group.clone()).gap_1().child(self.name()).child(
+        let mark = div().text_xs().text_color(cx.theme().muted_foreground).child(t(Msg::ReferenceMark));
+        h_flex().group(group.clone()).gap_1().child(self.name()).when(self.reference, |d| d.child(mark)).child(
             div()
                 .relative()
                 .size_5()
@@ -295,12 +316,33 @@ impl Panel for Tab {
 
 impl Render for Tab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().bg(cx.theme().background).child(
+        let bar = self.locked().then(|| {
+            h_flex()
+                .flex_none()
+                .justify_between()
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().muted)
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(t(Msg::ReferenceReadOnly))
+                .child(
+                    Button::new(("allow-edit", self.id))
+                        .small()
+                        .label(t(Msg::ReferenceAllowEdit))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(TabEvent::AllowEdit))),
+                )
+        });
+        let editor = div().flex_1().min_h_0().child(
             Editor::new(&self.editor)
                 .bordered(false)
+                .readonly(self.locked())
                 .h(relative(1.))
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_size(px(14.)),
-        )
+        );
+        v_flex().size_full().bg(cx.theme().background).children(bar).child(editor)
     }
 }

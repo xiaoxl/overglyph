@@ -4813,6 +4813,7 @@ dependencies = [
  "host",
  "i18n",
  "latexmd-core",
+ "serde",
  "serde_json",
  "sys-locale",
  "tempfile",

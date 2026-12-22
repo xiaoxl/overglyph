@@ -4,4 +4,5 @@ pub mod file;
 pub mod folder;
 pub mod language;
 pub mod outline;
+pub mod project;
 pub mod recovery;
