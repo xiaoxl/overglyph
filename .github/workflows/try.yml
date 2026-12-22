@@ -1,0 +1,36 @@
+# 在真的 Windows 上用键盘鼠标操作已经构建好的程序，截图放在日志里
+name: Try
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/try.yml", ".github/try/**"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Triscript-windows-x64
+          path: app
+          run-id: 51171829336
+          github-token: ${{ github.token }}
+      - name: 安装 TeX
+        shell: pwsh
+        run: |
+          curl.exe -fsSL -o tex.zip https://github.com/rstudio/tinytex-releases/releases/download/daily/TinyTeX-1.zip
+          if ($LASTEXITCODE) { throw "下载失败" }
+          Expand-Archive tex.zip C:/tex
+          $bin = (Get-ChildItem C:/tex -Recurse -Filter lualatex.exe | Select-Object -First 1).DirectoryName
+          $bin >> $env:GITHUB_PATH
+          & "$bin/latexmk.exe" --version
+      - name: 操作
+        shell: pwsh
+        run: .github/try/run.ps1
