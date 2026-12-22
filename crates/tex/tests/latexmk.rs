@@ -30,6 +30,8 @@ fn compiles_reports_and_locates() {
     let (main, one) = (dir.join("main.tex"), dir.join("ch/one.tex"));
     let text = "\\documentclass{article}\n\\begin{document}\nFirst line.\n\n\\include{ch/one}\n\\end{document}\n";
     std::fs::write(&main, text).unwrap();
+    // 以前编译在旁边的，不能当成这次的结果
+    std::fs::write(dir.join("main.pdf"), "旧的").unwrap();
     std::fs::write(&one, "Chapter \\oops\n\nSecond \\ref{no}.\n").unwrap();
 
     let out = run(&main, Some(Engine::LuaLatex), &Cancel::default()).unwrap();
@@ -52,7 +54,7 @@ fn compiles_reports_and_locates() {
     assert_eq!(pdf, dir.join("out").join("main.pdf"));
     let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
     names.sort();
-    assert_eq!(names, ["ch", "main.tex", "out"], "别的地方不留文件");
+    assert_eq!(names, ["ch", "main.pdf", "main.tex", "out"], "别的地方不留文件");
 
     let sync = SyncTex::open(&pdf).unwrap().unwrap();
     let spot = |file: &Path, line| sync.lines(file, line..=line)[0];

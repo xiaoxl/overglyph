@@ -104,7 +104,8 @@ pub fn find(folder: &Path) -> Option<Repo> {
 /// 在这个文件夹里新建仓库，没有 `.gitignore` 时按项目类型写一个。
 pub fn init(folder: &Path, kind: Kind, cancel: &Cancel) -> Result<Repo> {
     let repo = Repo { root: folder.to_owned() };
-    let named = repo.config("init.defaultBranch", cancel)?.is_some();
+    // 只看用户自己设的：Git for Windows 安装时会在系统设置里写上 master
+    let named = repo.raw(&["config", "--global", "--get", "init.defaultBranch"], b"", cancel)?.ok;
     // 和 GitHub 的默认名字一致，第一次推送时才对得上
     repo.git(if named { &["init"][..] } else { &["init", "-b", "main"] }, cancel)?;
     let ignore = folder.join(".gitignore");

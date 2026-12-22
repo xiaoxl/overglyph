@@ -76,17 +76,19 @@ pub fn run(main: &Path, engine: Option<Engine>, cancel: &Cancel) -> Result<Outpu
     }
 
     let existing = |path: PathBuf| Some(path).filter(|p| p.is_file());
-    let named = |before: &str, after: &str| {
+    let named = |before: &str, after: &[char]| {
         let from = console.rfind(before)? + before.len();
         let name = console[from..].lines().next()?.split(after).next()?;
         existing(crate::tidy(dir, name))
     };
-    let pdf = named("Log file says output to '", "'")
-        .or_else(|| named("All targets (", ")"))
-        // Windows 上从它的话里不一定找得到
-        .or_else(|| existing(dir.join(OUT).join(name).with_extension("pdf")).filter(|_| !own))
+    // Windows 上的 LuaLaTeX 在日志里只写 `main.pdf`，不说在 `out` 里；旁边要是还有以前的 PDF，就会认错。
+    // 所以自己定的位置最先看
+    let pdf = existing(dir.join(OUT).join(name).with_extension("pdf"))
+        .filter(|_| !own)
+        .or_else(|| named("All targets (", &[')', ',']))
+        .or_else(|| named("Log file says output to '", &['\'']))
         .or_else(|| existing(main.with_extension("pdf")));
-    let log = named("Getting log file '", "'")
+    let log = named("Getting log file '", &['\''])
         .or_else(|| existing(pdf.as_ref()?.with_extension("log")))
         .or_else(|| existing(main.with_extension("log")));
     let text = log.as_ref().and_then(|log| std::fs::read(log).ok()).unwrap_or_default();
