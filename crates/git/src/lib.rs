@@ -11,8 +11,8 @@ use std::process::Command;
 
 pub use host::process::Cancel;
 use host::process::{Failure, Output, output};
-use yantai_core::file;
-use yantai_core::project::{self, Kind};
+use overglyph_core::file;
+use overglyph_core::project::{self, Kind};
 
 /// 没有做成的原因。
 #[derive(Debug)]

@@ -12,9 +12,9 @@ use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, h_fle
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, t};
-use yantai_core::language::Language;
-use yantai_core::render::{self, Prepared, Words};
-use yantai_math::Macros;
+use overglyph_core::language::Language;
+use overglyph_core::render::{self, Prepared, Words};
+use overglyph_math::Macros;
 
 use crate::actions::{Build, ToggleSync};
 use crate::math::{self, MathPlugin, SharedMacros};

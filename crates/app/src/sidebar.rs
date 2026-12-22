@@ -13,8 +13,8 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, t};
-use yantai_core::folder::{self, Entry};
-use yantai_core::outline::Heading;
+use overglyph_core::folder::{self, Entry};
+use overglyph_core::outline::Heading;
 
 /// 文件树：当前项目，或者参考。
 pub struct Files {

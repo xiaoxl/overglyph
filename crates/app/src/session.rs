@@ -9,10 +9,10 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use host::state::State;
+use overglyph_core::project::{self, Project};
+use overglyph_core::recovery::{Draft, Orphan, Recovery};
 use serde::Serialize;
 use serde_json::Value;
-use yantai_core::project::{self, Project};
-use yantai_core::recovery::{Draft, Orphan, Recovery};
 
 use crate::workspace::Workspace;
 

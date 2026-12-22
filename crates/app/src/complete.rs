@@ -8,8 +8,8 @@ use std::sync::Arc;
 use gpui_kit::component::input::{CompletionProvider, Position, Rope, RopeExt as _};
 use gpui_kit::{App, AppContext as _, Task, Window};
 use lsp_types::{CompletionContext, CompletionItem, CompletionResponse, CompletionTextEdit, Range, TextEdit};
-use yantai_core::complete::{Document, Index, Suggestion, complete, worth_asking};
-use yantai_core::language::Language;
+use overglyph_core::complete::{Document, Index, Suggestion, complete, worth_asking};
+use overglyph_core::language::Language;
 
 /// 一个窗口的标签共用的：项目里有哪些名字和文件。
 #[derive(Default)]

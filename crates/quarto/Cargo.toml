@@ -1,5 +1,5 @@
 [package]
-name = "yantai-quarto"
+name = "overglyph-quarto"
 description = "调用本机的 q2 或 Quarto 1 渲染，不依赖界面"
 version.workspace = true
 edition.workspace = true
@@ -9,8 +9,8 @@ publish.workspace = true
 
 [dependencies]
 host = { path = "../host" }
-yantai-core = { path = "../core" }
-yantai-tex = { path = "../tex" }
+overglyph-core = { path = "../core" }
+overglyph-tex = { path = "../tex" }
 
 [dev-dependencies]
 tempfile = "3"

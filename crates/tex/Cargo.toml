@@ -1,5 +1,5 @@
 [package]
-name = "yantai-tex"
+name = "overglyph-tex"
 description = "LaTeX 编译、日志解析和 SyncTeX，不依赖界面"
 version.workspace = true
 edition.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 flate2 = "1"
 host = { path = "../host" }
-yantai-core = { path = "../core" }
+overglyph-core = { path = "../core" }
 
 [dev-dependencies]
 tempfile = "3"

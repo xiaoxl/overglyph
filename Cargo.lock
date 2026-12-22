@@ -5949,6 +5949,99 @@ dependencies = [
 ]
 
 [[package]]
+name = "overglyph"
+version = "0.1.1"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "codebook-tree-sitter-latex",
+ "gpui-kit",
+ "gpui-webview",
+ "host",
+ "i18n",
+ "image",
+ "lsp-types",
+ "notify",
+ "overglyph-core",
+ "overglyph-git",
+ "overglyph-math",
+ "overglyph-pdf",
+ "overglyph-quarto",
+ "overglyph-tex",
+ "ratex-font",
+ "ratex-katex-fonts",
+ "ratex-types",
+ "serde",
+ "serde_json",
+ "sys-locale",
+ "tempfile",
+ "trash",
+ "tree-sitter",
+ "ttf-parser",
+ "wry",
+]
+
+[[package]]
+name = "overglyph-core"
+version = "0.1.1"
+dependencies = [
+ "encoding_rs",
+ "host",
+ "ignore",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "overglyph-git"
+version = "0.1.1"
+dependencies = [
+ "host",
+ "overglyph-core",
+ "similar",
+ "tempfile",
+]
+
+[[package]]
+name = "overglyph-math"
+version = "0.1.1"
+dependencies = [
+ "ratex-layout",
+ "ratex-parser",
+ "ratex-types",
+]
+
+[[package]]
+name = "overglyph-pdf"
+version = "0.1.1"
+dependencies = [
+ "hayro",
+ "tempfile",
+]
+
+[[package]]
+name = "overglyph-quarto"
+version = "0.1.1"
+dependencies = [
+ "host",
+ "overglyph-core",
+ "overglyph-tex",
+ "tempfile",
+]
+
+[[package]]
+name = "overglyph-tex"
+version = "0.1.1"
+dependencies = [
+ "flate2",
+ "host",
+ "overglyph-core",
+ "tempfile",
+]
+
+[[package]]
 name = "page_size"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10394,99 +10487,6 @@ name = "y4m"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a5a4b21e1a62b67a2970e6831bc091d7b87e119e7f9791aef9702e3bef04448"
-
-[[package]]
-name = "yantai"
-version = "0.1.1"
-dependencies = [
- "anyhow",
- "async-channel",
- "codebook-tree-sitter-latex",
- "gpui-kit",
- "gpui-webview",
- "host",
- "i18n",
- "image",
- "lsp-types",
- "notify",
- "ratex-font",
- "ratex-katex-fonts",
- "ratex-types",
- "serde",
- "serde_json",
- "sys-locale",
- "tempfile",
- "trash",
- "tree-sitter",
- "ttf-parser",
- "wry",
- "yantai-core",
- "yantai-git",
- "yantai-math",
- "yantai-pdf",
- "yantai-quarto",
- "yantai-tex",
-]
-
-[[package]]
-name = "yantai-core"
-version = "0.1.1"
-dependencies = [
- "encoding_rs",
- "host",
- "ignore",
- "regex",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "yantai-git"
-version = "0.1.1"
-dependencies = [
- "host",
- "similar",
- "tempfile",
- "yantai-core",
-]
-
-[[package]]
-name = "yantai-math"
-version = "0.1.1"
-dependencies = [
- "ratex-layout",
- "ratex-parser",
- "ratex-types",
-]
-
-[[package]]
-name = "yantai-pdf"
-version = "0.1.1"
-dependencies = [
- "hayro",
- "tempfile",
-]
-
-[[package]]
-name = "yantai-quarto"
-version = "0.1.1"
-dependencies = [
- "host",
- "tempfile",
- "yantai-core",
- "yantai-tex",
-]
-
-[[package]]
-name = "yantai-tex"
-version = "0.1.1"
-dependencies = [
- "flate2",
- "host",
- "tempfile",
- "yantai-core",
-]
 
 [[package]]
 name = "yazi"

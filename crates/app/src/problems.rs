@@ -8,7 +8,7 @@ use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
-use yantai_tex::log::{Level, Problem};
+use overglyph_tex::log::{Level, Problem};
 
 use crate::sidebar::display_name;
 

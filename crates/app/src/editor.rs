@@ -15,9 +15,9 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_fl
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
-use yantai_core::file::{Format, Loaded, Stamp};
-use yantai_core::language::Language;
-use yantai_core::recovery::Draft;
+use overglyph_core::file::{Format, Loaded, Stamp};
+use overglyph_core::language::Language;
+use overglyph_core::recovery::Draft;
 
 use crate::complete::{Completer, Library, Place};
 use crate::preview::mark_color;

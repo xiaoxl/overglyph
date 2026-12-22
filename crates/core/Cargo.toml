@@ -1,5 +1,5 @@
 [package]
-name = "yantai-core"
+name = "overglyph-core"
 description = "文档的读写、语言识别、大纲和崩溃恢复，不依赖界面"
 version.workspace = true
 edition.workspace = true

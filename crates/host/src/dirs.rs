@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-const APP: &str = "yantai";
-/// 0.1.0 时的名字。
-const OLD: &str = "triscript";
+const APP: &str = "overglyph";
+/// 以前用过的名字，新的在前。
+const OLD: [&str; 2] = ["yantai", "triscript"];
 /// 程序状态的文件名，在 [`AppDirs::data`] 里。
 pub const STATE: &str = "state.json";
 
@@ -33,7 +33,8 @@ pub fn app_dirs() -> Option<AppDirs> {
 
 /// 程序改过名：把旧名字的文件夹搬过来，已经有新的就不动。要在用到这些文件夹以前调用。
 pub fn adopt_old() {
-    if let (Some(old), Some(new)) = (dirs_named(OLD), dirs_named(APP)) {
+    let Some(new) = dirs_named(APP) else { return };
+    for old in OLD.into_iter().filter_map(dirs_named) {
         adopt(&old.config, &new.config);
         adopt(&old.data, &new.data);
     }
@@ -118,9 +119,9 @@ mod tests {
             _ => None,
         };
         let d = app_dirs_in(Os::Unix, APP, env).unwrap();
-        assert_eq!(d.config, PathBuf::from("/home/me/.config/yantai"));
-        assert_eq!(d.cache, PathBuf::from("/home/me/.cache/yantai"));
-        assert_eq!(d.data, PathBuf::from("/state/yantai"));
+        assert_eq!(d.config, PathBuf::from("/home/me/.config/overglyph"));
+        assert_eq!(d.cache, PathBuf::from("/home/me/.cache/overglyph"));
+        assert_eq!(d.data, PathBuf::from("/state/overglyph"));
     }
 
     #[test]

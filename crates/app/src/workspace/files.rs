@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use yantai_core::folder;
+use overglyph_core::folder;
 
 use super::*;
 use crate::watch::Watch;

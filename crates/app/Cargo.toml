@@ -1,5 +1,5 @@
 [package]
-name = "yantai"
+name = "overglyph"
 description = "LaTeX、Markdown、Quarto 编辑器"
 version.workspace = true
 edition.workspace = true
@@ -24,12 +24,12 @@ lsp-types = "0.97"
 notify = "9.0"
 trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
 image = { version = "0.25", default-features = false }
-yantai-core = { path = "../core" }
-yantai-git = { path = "../git" }
-yantai-math = { path = "../math" }
-yantai-pdf = { path = "../pdf" }
-yantai-quarto = { path = "../quarto" }
-yantai-tex = { path = "../tex" }
+overglyph-core = { path = "../core" }
+overglyph-git = { path = "../git" }
+overglyph-math = { path = "../math" }
+overglyph-pdf = { path = "../pdf" }
+overglyph-quarto = { path = "../quarto" }
+overglyph-tex = { path = "../tex" }
 serde = "1"
 serde_json = "1"
 sys-locale = "0.3"

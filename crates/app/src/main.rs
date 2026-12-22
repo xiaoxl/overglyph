@@ -1,4 +1,4 @@
-//! 启动 YanTai。命令行参数是要打开的文件或文件夹。
+//! 启动 Overglyph。命令行参数是要打开的文件或文件夹。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
@@ -9,10 +9,10 @@ fn main() {
         journal.record_panics();
     }
     let paths = std::env::args_os().skip(1).map(Into::into).collect();
-    gpui_kit::application().with_assets(yantai::Icons).run(move |cx| {
+    gpui_kit::application().with_assets(overglyph::Icons).run(move |cx| {
         gpui_kit::init(cx);
-        let (session, orphans, errors) = yantai::load_session();
-        yantai::init(session, cx);
-        yantai::start(paths, orphans, errors, cx);
+        let (session, orphans, errors) = overglyph::load_session();
+        overglyph::init(session, cx);
+        overglyph::start(paths, orphans, errors, cx);
     });
 }

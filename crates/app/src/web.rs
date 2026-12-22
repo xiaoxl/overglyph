@@ -17,7 +17,7 @@ use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebViewBuilder};
 use crate::sidebar::display_name;
 
 /// 本地文件的网址开头。Windows 的内核只认 http 形式的。
-const LOCAL: &str = if cfg!(windows) { "http://yantai.localhost/" } else { "yantai://localhost/" };
+const LOCAL: &str = if cfg!(windows) { "http://overglyph.localhost/" } else { "overglyph://localhost/" };
 
 /// 网页里发生的事。
 enum Page {
@@ -238,7 +238,7 @@ fn build(
     let builder = context
         .map_or_else(WebViewBuilder::new, WebViewBuilder::new_with_web_context)
         .with_focused(false)
-        .with_custom_protocol("yantai".to_owned(), move |_, request| {
+        .with_custom_protocol("overglyph".to_owned(), move |_, request| {
             let root = root.read().unwrap().clone();
             serve(root.as_deref(), &request)
         })

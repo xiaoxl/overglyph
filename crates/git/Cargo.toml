@@ -1,5 +1,5 @@
 [package]
-name = "yantai-git"
+name = "overglyph-git"
 description = "调用本机的 Git，不依赖界面"
 version.workspace = true
 edition.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 host = { path = "../host" }
 similar = "2.7"
-yantai-core = { path = "../core" }
+overglyph-core = { path = "../core" }
 
 [dev-dependencies]
 tempfile = "3"

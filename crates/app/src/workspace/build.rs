@@ -2,10 +2,10 @@
 
 use std::time::Instant;
 
-use yantai_core::language::Language;
-use yantai_quarto as quarto;
-use yantai_tex::build;
-use yantai_tex::log::Problem;
+use overglyph_core::language::Language;
+use overglyph_quarto as quarto;
+use overglyph_tex::build;
+use overglyph_tex::log::Problem;
 
 use super::*;
 

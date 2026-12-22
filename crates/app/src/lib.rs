@@ -1,4 +1,4 @@
-//! YanTai 的界面。
+//! Overglyph 的界面。
 
 pub mod actions;
 pub mod complete;
@@ -22,7 +22,7 @@ use gpui_kit::component::notification::NotificationType;
 use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use gpui_kit::*;
 use i18n::{Lang, Msg, fill, t};
-use yantai_core::recovery::{Orphan, Recovery};
+use overglyph_core::recovery::{Orphan, Recovery};
 
 use session::{Session, path_from};
 use workspace::Workspace;

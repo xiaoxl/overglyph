@@ -9,10 +9,10 @@ use gpui_kit::component::text::{
     InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast,
 };
 use gpui_kit::*;
+use overglyph_math::{Color, DisplayItem, DisplayList, Macros};
 use ratex_font::FontId as MathFont;
 use ratex_types::path_command::PathCommand;
 use ttf_parser::Face;
-use yantai_math::{Color, DisplayItem, DisplayList, Macros};
 
 const FONT_FILES: [&str; 20] = [
     "AMS-Regular",
@@ -45,7 +45,7 @@ pub fn load_fonts(cx: &App) -> Result<()> {
 /// 只用一个字母区分：Windows 会把名字里的 Italic、Bold 当成样式拆掉，再按全名就找不到了。
 fn family(name: &str) -> String {
     let i = FONT_FILES.iter().position(|f| *f == name).expect("FONT_FILES 里有") as u8;
-    format!("YanTai Math {}", char::from(b'A' + i))
+    format!("Overglyph Math {}", char::from(b'A' + i))
 }
 
 fn bytes(name: &str) -> &'static [u8] {
@@ -139,7 +139,7 @@ pub struct MathPlugin {
 impl MathPlugin {
     fn node(&self, value: &str, source: &str, display: bool) -> MarkdownNode {
         let macros = self.macros.read().unwrap().clone();
-        let formula = Formula { source: source.to_owned(), result: yantai_math::typeset(value, &macros, display) };
+        let formula = Formula { source: source.to_owned(), result: overglyph_math::typeset(value, &macros, display) };
         MarkdownNode::new(self.name().to_owned(), formula).text(source.to_owned()).markdown(source.to_owned())
     }
 }

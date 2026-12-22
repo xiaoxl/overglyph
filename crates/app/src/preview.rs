@@ -13,9 +13,9 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, Sizable a
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
-use yantai_pdf::text::{Area, PageText, Target};
-use yantai_pdf::{Bitmap, Document, Ready};
-use yantai_tex::synctex::{Spot, SyncTex};
+use overglyph_pdf::text::{Area, PageText, Target};
+use overglyph_pdf::{Bitmap, Document, Ready};
+use overglyph_tex::synctex::{Spot, SyncTex};
 
 use crate::actions::{CopyPdf, FindPdf, ToggleSync};
 use crate::session::Session;

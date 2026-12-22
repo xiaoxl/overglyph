@@ -1,9 +1,9 @@
-//! 量 SyncTeX 的读取和查询时间：`cargo run --release -p yantai-tex --example synctex_speed -- 文件.pdf 文件.tex`
+//! 量 SyncTeX 的读取和查询时间：`cargo run --release -p overglyph-tex --example synctex_speed -- 文件.pdf 文件.tex`
 
 use std::path::PathBuf;
 use std::time::Instant;
 
-use yantai_tex::synctex::{Spot, SyncTex};
+use overglyph_tex::synctex::{Spot, SyncTex};
 
 fn main() {
     let mut args = std::env::args_os().skip(1).map(PathBuf::from);

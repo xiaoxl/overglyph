@@ -1,5 +1,5 @@
 [package]
-name = "yantai-math"
+name = "overglyph-math"
 description = "数学公式：收集宏、预处理、用 RaTeX 排版，不依赖界面"
 version.workspace = true
 edition.workspace = true

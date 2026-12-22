@@ -1,6 +1,6 @@
 //! 放在正文旁边的面板：PDF 和 Markdown 预览。
 
-use yantai_core::language::Language;
+use overglyph_core::language::Language;
 
 use super::*;
 

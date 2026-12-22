@@ -5,10 +5,10 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use host::process::Cancel;
-use yantai_core::project::Engine;
-use yantai_tex::build::{Failure, run};
-use yantai_tex::log::Level;
-use yantai_tex::synctex::SyncTex;
+use overglyph_core::project::Engine;
+use overglyph_tex::build::{Failure, run};
+use overglyph_tex::log::Level;
+use overglyph_tex::synctex::SyncTex;
 
 fn has_tex() -> bool {
     let found = ["latexmk", "lualatex"].iter().all(|c| Command::new(c).arg("--version").output().is_ok());

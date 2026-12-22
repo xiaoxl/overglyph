@@ -14,7 +14,7 @@ use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
-use yantai_core::search::{self, FileHits, Query};
+use overglyph_core::search::{self, FileHits, Query};
 
 use crate::sidebar::display_name;
 

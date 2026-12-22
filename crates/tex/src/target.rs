@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 
-use yantai_core::project::{self, Engine};
+use overglyph_core::project::{self, Engine};
 
 /// 特殊注释只在开头这么多行里找。
 const MAGIC_LINES: usize = 20;
