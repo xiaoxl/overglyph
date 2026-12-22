@@ -28,7 +28,7 @@ New-Item -ItemType Directory -Force C:\work\warm | Out-Null
 Push-Location C:\work\warm; latexmk -lualatex -outdir=out -synctex=1 -interaction=nonstopmode -pvc- -pv- ./a.tex > said.txt 2> err.txt; Get-Content said.txt | Select-String "Latexmk|targets|output|log"; Get-Content err.txt; Pop-Location
 New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\triscript\data" | Out-Null
 [IO.File]::WriteAllText("$env:LOCALAPPDATA\triscript\data\state.json", '{"lang":"zh"}')
-$app = Start-Process app/YanTai.exe -ArgumentList "`"$dir`"", "`"$tex`"" -PassThru
+$app = Start-Process app/Overglyph.exe -ArgumentList "`"$dir`"", "`"$tex`"" -PassThru
 Start-Sleep 7
 Keys "^{HOME}"; Keys "{DOWN}{DOWN}{END}" 300; Keys "{ENTER}" 300
 Keys "\begin{{}center{}}" 800; Keys "Inside" 3500
@@ -67,4 +67,4 @@ Click 420 128; Keys "^+g" 3000
 Click 199 86; Start-Sleep 5; Shot "10push"
 git -C C:\work\r.git log --oneline --all; git -C C:\work\r.git branch
 Stop-Process -Id $app.Id
-"旧文件夹还在: " + (Test-Path "$env:LOCALAPPDATA\triscript\data"); Get-ChildItem "$env:LOCALAPPDATA\yantai\data" | ForEach-Object { $_.Name }
+"旧文件夹还在: " + (Test-Path "$env:LOCALAPPDATA\triscript\data"); Get-ChildItem "$env:LOCALAPPDATA\overglyph\data" | ForEach-Object { $_.Name }
