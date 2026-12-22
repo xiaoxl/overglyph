@@ -20,13 +20,13 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Lang, Msg, fill, t};
-use latexmd_core::file::{self, Change, LoadError, Loaded};
-use latexmd_core::project::{self, Engine, Kind, Project};
-use latexmd_core::{folder, outline};
-use latexmd_tex::build::{self, Cancel, Failure, Output};
-use latexmd_tex::log::Level;
-use latexmd_tex::target;
 use serde_json::json;
+use triscript_core::file::{self, Change, LoadError, Loaded};
+use triscript_core::project::{self, Engine, Kind, Project};
+use triscript_core::{folder, outline};
+use triscript_tex::build::{self, Cancel, Failure, Output};
+use triscript_tex::log::Level;
+use triscript_tex::target;
 
 use crate::actions::*;
 use crate::editor::{Source, Tab, TabEvent};
@@ -242,7 +242,7 @@ impl Workspace {
     }
 
     /// 恢复一份上次没保存的内容。
-    pub fn restore(&mut self, draft: latexmd_core::recovery::Draft, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn restore(&mut self, draft: triscript_core::recovery::Draft, window: &mut Window, cx: &mut Context<Self>) {
         if draft.path.is_none() {
             self.untitled += 1;
         }
@@ -1643,7 +1643,7 @@ impl Render for Workspace {
             let tab = tab.read(cx);
             format!("{}{}", if tab.dirty() { "● " } else { "" }, tab.name())
         });
-        let title = name.map_or_else(|| "latexmd".to_owned(), |name| format!("{name} — latexmd"));
+        let title = name.map_or_else(|| "Triscript".to_owned(), |name| format!("{name} — Triscript"));
         window.set_window_title(&title);
 
         let weak = cx.weak_entity();

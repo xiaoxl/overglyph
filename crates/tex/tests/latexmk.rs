@@ -4,10 +4,10 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use latexmd_core::project::Engine;
-use latexmd_tex::build::{Cancel, Failure, run};
-use latexmd_tex::log::Level;
-use latexmd_tex::synctex::SyncTex;
+use triscript_core::project::Engine;
+use triscript_tex::build::{Cancel, Failure, run};
+use triscript_tex::log::Level;
+use triscript_tex::synctex::SyncTex;
 
 fn has_tex() -> bool {
     let found = ["latexmk", "lualatex"].iter().all(|c| Command::new(c).arg("--version").output().is_ok());

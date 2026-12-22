@@ -1,5 +1,5 @@
 [package]
-name = "latexmd"
+name = "triscript"
 description = "LaTeX、Markdown、Quarto 编辑器"
 version.workspace = true
 edition.workspace = true
@@ -14,9 +14,9 @@ gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fas
 host = { path = "../host" }
 i18n = { path = "../i18n" }
 image = { version = "0.25", default-features = false }
-latexmd-core = { path = "../core" }
-latexmd-pdf = { path = "../pdf" }
-latexmd-tex = { path = "../tex" }
+triscript-core = { path = "../core" }
+triscript-pdf = { path = "../pdf" }
+triscript-tex = { path = "../tex" }
 serde = "1"
 serde_json = "1"
 sys-locale = "0.3"

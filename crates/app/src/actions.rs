@@ -10,7 +10,7 @@ use i18n::{Msg, t};
 use crate::session::Session;
 
 actions!(
-    latexmd,
+    triscript,
     [
         /// 新建文件。
         NewFile,
@@ -63,7 +63,7 @@ actions!(
 
 /// 打开一个最近的项目。
 #[derive(Clone, PartialEq, Action)]
-#[action(namespace = latexmd, no_json)]
+#[action(namespace = triscript, no_json)]
 pub struct OpenRecent(pub PathBuf);
 
 /// 菜单里列出几个最近的项目。

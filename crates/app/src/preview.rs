@@ -12,8 +12,8 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, Sizable a
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
-use latexmd_pdf::{Bitmap, Document};
-use latexmd_tex::synctex::{Spot, SyncTex};
+use triscript_pdf::{Bitmap, Document};
+use triscript_tex::synctex::{Spot, SyncTex};
 
 use crate::actions::ToggleSync;
 use crate::session::Session;

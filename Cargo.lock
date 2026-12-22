@@ -4805,53 +4805,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "latexmd"
-version = "0.0.1"
-dependencies = [
- "async-channel",
- "codebook-tree-sitter-latex",
- "gpui-kit",
- "host",
- "i18n",
- "image",
- "latexmd-core",
- "latexmd-pdf",
- "latexmd-tex",
- "serde",
- "serde_json",
- "sys-locale",
- "tempfile",
- "tree-sitter",
-]
-
-[[package]]
-name = "latexmd-core"
-version = "0.0.1"
-dependencies = [
- "encoding_rs",
- "host",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "latexmd-pdf"
-version = "0.0.1"
-dependencies = [
- "hayro",
-]
-
-[[package]]
-name = "latexmd-tex"
-version = "0.0.1"
-dependencies = [
- "flate2",
- "latexmd-core",
- "tempfile",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8807,6 +8760,53 @@ dependencies = [
  "arc-swap",
  "serde",
  "stable_deref_trait",
+]
+
+[[package]]
+name = "triscript"
+version = "0.0.1"
+dependencies = [
+ "async-channel",
+ "codebook-tree-sitter-latex",
+ "gpui-kit",
+ "host",
+ "i18n",
+ "image",
+ "serde",
+ "serde_json",
+ "sys-locale",
+ "tempfile",
+ "tree-sitter",
+ "triscript-core",
+ "triscript-pdf",
+ "triscript-tex",
+]
+
+[[package]]
+name = "triscript-core"
+version = "0.0.1"
+dependencies = [
+ "encoding_rs",
+ "host",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "triscript-pdf"
+version = "0.0.1"
+dependencies = [
+ "hayro",
+]
+
+[[package]]
+name = "triscript-tex"
+version = "0.0.1"
+dependencies = [
+ "flate2",
+ "tempfile",
+ "triscript-core",
 ]
 
 [[package]]

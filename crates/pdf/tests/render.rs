@@ -3,7 +3,7 @@
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use latexmd_pdf::Document;
+use triscript_pdf::Document;
 
 /// 两页：第一页 200×100，左半边红色；第二页 100×100，空白。
 fn sample() -> Vec<u8> {

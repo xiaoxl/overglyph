@@ -12,8 +12,8 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, t};
-use latexmd_core::folder::{self, Entry};
-use latexmd_core::outline::Heading;
+use triscript_core::folder::{self, Entry};
+use triscript_core::outline::Heading;
 
 /// 文件树：当前项目，或者参考。
 pub struct Files {

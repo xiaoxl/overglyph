@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use latexmd_core::project::Engine;
+use triscript_core::project::Engine;
 
 use crate::log::{self, Level, Problem};
 

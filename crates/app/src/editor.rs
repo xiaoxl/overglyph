@@ -15,9 +15,9 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_fl
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
-use latexmd_core::file::{Format, Loaded, Stamp};
-use latexmd_core::language::Language;
-use latexmd_core::recovery::Draft;
+use triscript_core::file::{Format, Loaded, Stamp};
+use triscript_core::language::Language;
+use triscript_core::recovery::Draft;
 
 use crate::preview::mark_color;
 use crate::session::Session;

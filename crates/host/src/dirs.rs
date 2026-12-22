@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-const APP: &str = "latexmd";
+const APP: &str = "triscript";
 
 /// 程序的文件夹。不保证已经存在。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,9 +89,9 @@ mod tests {
             _ => None,
         };
         let d = app_dirs_in(Os::Unix, env).unwrap();
-        assert_eq!(d.config, PathBuf::from("/home/me/.config/latexmd"));
-        assert_eq!(d.cache, PathBuf::from("/home/me/.cache/latexmd"));
-        assert_eq!(d.data, PathBuf::from("/state/latexmd"));
+        assert_eq!(d.config, PathBuf::from("/home/me/.config/triscript"));
+        assert_eq!(d.cache, PathBuf::from("/home/me/.cache/triscript"));
+        assert_eq!(d.data, PathBuf::from("/state/triscript"));
     }
 
     #[test]

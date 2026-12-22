@@ -7,14 +7,14 @@ use gpui_kit::component::Placement;
 use gpui_kit::component::dock::{DockPlacement, PaneRef, PanelId};
 use gpui_kit::{Action, AnyWindowHandle, AppContext as _, Context, Entity, TestAppContext, Window, px, size};
 use i18n::{Lang, Msg, t};
-use latexmd::actions::*;
-use latexmd::editor::Tab;
-use latexmd::session::Session;
-use latexmd::sidebar::FilesEvent;
-use latexmd::workspace::Workspace;
-use latexmd_core::project::Kind;
-use latexmd_core::recovery::Recovery;
 use tempfile::TempDir;
+use triscript::actions::*;
+use triscript::editor::Tab;
+use triscript::session::Session;
+use triscript::sidebar::FilesEvent;
+use triscript::workspace::Workspace;
+use triscript_core::project::Kind;
+use triscript_core::recovery::Recovery;
 
 struct App0 {
     dir: TempDir,
@@ -42,9 +42,9 @@ impl App0 {
         let state = host::state::State::load(dir.path().join("state.json")).unwrap().state;
         cx.update(|cx| {
             gpui_kit::init(cx);
-            latexmd::init(Session::new(Some(state), Some(recovery)), cx);
+            triscript::init(Session::new(Some(state), Some(recovery)), cx);
         });
-        latexmd::set_language(Lang::Zh);
+        triscript::set_language(Lang::Zh);
         let (window, workspace) = new_window(cx);
         App0 { dir, window, workspace }
     }
@@ -247,7 +247,7 @@ async fn new_files_ask_where_to_go(cx: &mut TestAppContext) {
     cx.simulate_new_path_selection(|_| Some(path.clone()));
     cx.run_until_parked();
     assert_eq!(read(&path), "$x$");
-    assert_eq!(app.active(cx).read_with(cx, |t, _| t.language), latexmd_core::language::Language::Latex);
+    assert_eq!(app.active(cx).read_with(cx, |t, _| t.language), triscript_core::language::Language::Latex);
 }
 
 #[gpui_kit::test]
@@ -401,7 +401,7 @@ async fn outline_follows_the_active_tab(cx: &mut TestAppContext) {
     assert_eq!(titles(cx), ["新", "甲", "乙"]);
 
     let outline = app.workspace.read_with(cx, |w, _| w.outline().clone());
-    outline.update(cx, |_, cx| cx.emit(latexmd::sidebar::GoToLine(3)));
+    outline.update(cx, |_, cx| cx.emit(triscript::sidebar::GoToLine(3)));
     cx.run_until_parked();
     let line = app.active(cx).read_with(cx, |t, cx| t.editor.read(cx).cursor_position().line);
     assert_eq!(line, 3);
@@ -443,7 +443,7 @@ async fn files_outside_the_project_are_read_only(cx: &mut TestAppContext) {
     assert_eq!(app.text(cx), "n1");
 
     let tab = app.active(cx);
-    tab.update(cx, |_, cx| cx.emit(latexmd::editor::TabEvent::AllowEdit));
+    tab.update(cx, |_, cx| cx.emit(triscript::editor::TabEvent::AllowEdit));
     cx.run_until_parked();
     app.type_text(cx, "1");
     app.act(cx, Save);
@@ -496,7 +496,7 @@ async fn references_open_beside_the_writing(cx: &mut TestAppContext) {
     assert_eq!(app.text(cx), "n3");
 
     // 允许编辑过的不会被换掉
-    app.active(cx).update(cx, |_, cx| cx.emit(latexmd::editor::TabEvent::AllowEdit));
+    app.active(cx).update(cx, |_, cx| cx.emit(triscript::editor::TabEvent::AllowEdit));
     cx.run_until_parked();
     app.open(cx, &[&p.a.join("x.md")]);
     app.click(cx, FilesEvent::Open(note("n1.md")));
@@ -590,7 +590,7 @@ async fn a_reference_may_be_open_in_another_window(cx: &mut TestAppContext) {
     assert_eq!(second.names(cx), ["main.tex"], "别处只读地开着，不妨碍在自己的项目里改");
     assert!(!second.locked(cx));
 
-    app.active(cx).update(cx, |_, cx| cx.emit(latexmd::editor::TabEvent::AllowEdit));
+    app.active(cx).update(cx, |_, cx| cx.emit(triscript::editor::TabEvent::AllowEdit));
     cx.run_until_parked();
     assert!(app.locked(cx), "不能两边同时改");
 }
@@ -635,7 +635,7 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
     cx.run_until_parked();
     let errors = |cx: &mut TestAppContext| {
-        app.workspace.read_with(cx, |w, cx| w.problems().read(cx).count(latexmd_tex::log::Level::Error))
+        app.workspace.read_with(cx, |w, cx| w.problems().read(cx).count(triscript_tex::log::Level::Error))
     };
     let problems_open = |cx: &mut TestAppContext| {
         app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_dock_open(DockPlacement::Bottom))
@@ -645,7 +645,7 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     // 点问题跳到出错的文件
     app.open(cx, &[&main]);
     let problems = app.workspace.read_with(cx, |w, _| w.problems().clone());
-    problems.update(cx, |_, cx| cx.emit(latexmd::problems::ProblemsEvent::Open(one.clone(), Some(3))));
+    problems.update(cx, |_, cx| cx.emit(triscript::problems::ProblemsEvent::Open(one.clone(), Some(3))));
     cx.run_until_parked();
     assert!(app.text(cx).starts_with("\\oops"));
     let line = |cx: &mut TestAppContext| {
@@ -686,7 +686,7 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     let sync = pdf.read_with(cx, |p, _| p.sync().unwrap().clone());
     let (_, files) = sync.within(spot);
     let files: Vec<_> = files.into_iter().map(|(p, l)| (p.to_owned(), l)).collect();
-    pdf.update(cx, |_, cx| cx.emit(latexmd::preview::PdfEvent::Selected(files.clone())));
+    pdf.update(cx, |_, cx| cx.emit(triscript::preview::PdfEvent::Selected(files.clone())));
     cx.run_until_parked();
     let source_marks = |cx: &mut TestAppContext| app.active(cx).read_with(cx, |t, _| t.marks());
     assert_eq!(source_marks(cx), [0]);
@@ -694,14 +694,14 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     assert!(source_marks(cx).is_empty());
     select(cx, 0..3);
     assert!(marks(cx).is_empty(), "关掉以后不标");
-    pdf.update(cx, |_, cx| cx.emit(latexmd::preview::PdfEvent::Selected(files)));
+    pdf.update(cx, |_, cx| cx.emit(triscript::preview::PdfEvent::Selected(files)));
     cx.run_until_parked();
     assert!(source_marks(cx).is_empty());
 
     // 定位不受开关影响，两个方向都行
     app.act(cx, ShowInPdf);
     assert_eq!(marks(cx), second);
-    pdf.update(cx, |_, cx| cx.emit(latexmd::preview::PdfEvent::Jump(main.clone(), 3)));
+    pdf.update(cx, |_, cx| cx.emit(triscript::preview::PdfEvent::Jump(main.clone(), 3)));
     cx.run_until_parked();
     assert_eq!((app.text(cx).starts_with("\\documentclass"), line(cx)), (true, 2));
 

@@ -1,4 +1,4 @@
-//! latexmd 的界面。
+//! Triscript 的界面。
 
 pub mod actions;
 pub mod editor;
@@ -15,7 +15,7 @@ use gpui_kit::component::notification::NotificationType;
 use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use gpui_kit::*;
 use i18n::{Lang, Msg, fill, t};
-use latexmd_core::recovery::{Orphan, Recovery};
+use triscript_core::recovery::{Orphan, Recovery};
 
 use session::{Session, path_from};
 use workspace::Workspace;
