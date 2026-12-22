@@ -1,6 +1,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace U -Name M -MemberDefinition '
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t);
 [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.UIntPtr e);'
 
 function Shot($name) {
@@ -38,7 +39,9 @@ Keys "^/" 3500
 "---- 注释"; Get-Content $tex; Shot "2comment"
 Keys "^/" 3500
 "---- 取消"; Get-Content $tex
-Keys "^%b" 2500; Keys "{ENTER}"
+$watch = [Diagnostics.Stopwatch]::StartNew(); Keys "^%b" 0
+while ([U.M]::FindWindow("#32770", "Warning") -eq [IntPtr]::Zero -and $watch.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 50 }
+"确认框等了 $($watch.ElapsedMilliseconds) 毫秒"; Start-Sleep 1; Keys "{ENTER}"
 foreach ($i in 1..60) { if (Test-Path "$out\main.synctex.gz") { break }; Start-Sleep 1 }
 Start-Sleep 7
 "---- 编译等了 $i 秒"; Get-ChildItem $dir -Recurse -File | ForEach-Object { $_.FullName }
