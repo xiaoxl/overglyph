@@ -36,6 +36,8 @@ actions!(
         SplitRight,
         /// 把当前标签移到下边的新分区。
         SplitDown,
+        /// 给选中的行加上或去掉注释。
+        ToggleComment,
         /// 编译当前项目。
         Build,
         /// 停止编译。
@@ -118,6 +120,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("c"), CopyPdf, Some("Pdf && !Input")),
         KeyBinding::new(main!("alt-j"), ShowInPdf, None),
         KeyBinding::new(main!("shift-m"), ToggleProblems, None),
+        KeyBinding::new(main!("/"), ToggleComment, None),
         KeyBinding::new("alt-z", ToggleWrap, None),
         KeyBinding::new(main!("q"), Quit, None),
     ]);
@@ -167,6 +170,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandCopy, &Copy),
                 item(Msg::CommandPaste, &Paste),
                 item(Msg::CommandSelectAll, &SelectAll),
+                item(Msg::CommandToggleComment, &ToggleComment),
                 sep(),
                 item(Msg::CommandFind, &Search),
                 item(Msg::CommandFindInFiles, &FindInFiles),

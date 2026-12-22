@@ -484,8 +484,7 @@ pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
                     add(name.clone(), String::new(), name, close.to_owned(), start..cursor);
                     continue;
                 }
-                let item = if matches!(&*name, "itemize" | "enumerate") { "\\item " } else { "" };
-                let insert = format!("{name}}}\n{indent}  {item}");
+                let insert = format!("{name}}}\n{indent}{}", body(&name));
                 add(name, String::new(), insert, format!("\n{indent}{closing}"), start..end);
             }
         }
@@ -536,6 +535,35 @@ pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
         }
     }
     rank(found, typed)
+}
+
+/// 环境里第一行的开头。
+fn body(name: &str) -> &'static str {
+    match name {
+        "document" => "",
+        "itemize" | "enumerate" => "  \\item ",
+        _ => "  ",
+    }
+}
+
+/// 刚写完 `\begin{名字}` 时，光标前后还要加上什么；已经有 `\end` 时是 `None`。
+pub fn close_environment(text: &str, cursor: usize, language: Language) -> Option<(String, String)> {
+    static OPENED: LazyLock<Regex> = LazyLock::new(|| regex(r"\\begin\s*\{([^{}\n]+)\}$"));
+    if !matches!(language, Language::Latex | Language::Markdown | Language::Quarto) {
+        return None;
+    }
+    let (before, after) = text.split_at_checked(cursor)?;
+    let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
+    if uncommented(line) != line || !after.lines().next().unwrap_or("").trim().is_empty() {
+        return None;
+    }
+    let name = OPENED.captures(line)?.get(1)?.as_str();
+    let closing = format!("\\end{{{name}}}");
+    if text.matches(&closing).count() >= text.matches(&format!("\\begin{{{name}}}")).count() {
+        return None;
+    }
+    let indent = &line[..line.len() - line.trim_start().len()];
+    Some((format!("\n{indent}{}", body(name)), format!("\n{indent}{closing}")))
 }
 
 /// 还没有写 `\end` 的最里面一层。
@@ -597,6 +625,23 @@ fn relative(from: &Path, to: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closes_environments() {
+        let close = |text: &str| {
+            let at = text.find('|').unwrap();
+            let text = text.replace('|', "");
+            let (a, b) = close_environment(&text, at, Language::Latex)?;
+            Some(format!("{}{a}|{b}{}", &text[..at], &text[at..]))
+        };
+        assert_eq!(close("x\n  \\begin{foo}|\ny").unwrap(), "x\n  \\begin{foo}\n    |\n  \\end{foo}\ny");
+        assert_eq!(close("\\begin{document}|").unwrap(), "\\begin{document}\n|\n\\end{document}");
+        assert_eq!(close("\\begin{itemize}|").unwrap(), "\\begin{itemize}\n  \\item |\n\\end{itemize}");
+        assert!(close("\\begin{a}\\end{a}\n\\begin{a}|").is_some());
+        for no in ["\\begin{a}|\n\\end{a}", "% \\begin{a}|", "\\begin{}|", "\\begin{a}| x", "\\end{a}|", "中}|"] {
+            assert_eq!(close(no), None, "{no}");
+        }
+    }
 
     /// `|` 是光标。返回补全后的样子和所有名字。
     fn run(text: &str, language: Language, index: &Index) -> (String, Vec<String>) {

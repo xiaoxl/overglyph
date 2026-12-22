@@ -923,6 +923,35 @@ async fn finds_and_copies_in_the_pdf(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn closes_environments(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let path = app.file("a.tex", "");
+    app.open(cx, &[&path]);
+    app.type_text(cx, "\\begin{foo}");
+    assert_eq!(app.text(cx), "\\begin{foo}\n  \n\\end{foo}");
+    app.type_text(cx, "x{y}");
+    assert_eq!(app.text(cx), "\\begin{foo}\n  x{y}\n\\end{foo}");
+    app.act(cx, gpui_kit::component::input::Undo);
+    app.act(cx, gpui_kit::component::input::Undo);
+    assert!(app.text(cx).starts_with("\\begin{foo}"));
+}
+
+#[gpui_kit::test]
+async fn toggles_comments(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let path = app.file("a.tex", "one\ntwo\n");
+    app.open(cx, &[&path]);
+    app.act(cx, ToggleComment);
+    assert_eq!((app.text(cx), app.dirty(cx)), ("% one\ntwo\n".into(), true));
+    app.type_text(cx, "X");
+    assert_eq!(app.text(cx), "% Xone\ntwo\n", "光标跟着文字走");
+    app.act(cx, ToggleComment);
+    assert_eq!(app.text(cx), "Xone\ntwo\n");
+    app.act(cx, gpui_kit::component::input::Undo);
+    assert_eq!(app.text(cx), "% Xone\ntwo\n", "一次撤销");
+}
+
+#[gpui_kit::test]
 async fn saves_after_a_pause(cx: &mut TestAppContext) {
     let app = App0::new(cx);
     app.act(cx, ToggleAutoSave);

@@ -4073,7 +4073,7 @@ dependencies = [
 
 [[package]]
 name = "host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -4219,7 +4219,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "toml 1.2.3+spec-1.1.0",
 ]
@@ -6115,7 +6115,7 @@ dependencies = [
 
 [[package]]
 name = "phase0"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "codebook-tree-sitter-latex",
  "gpui-kit",
@@ -8253,7 +8253,7 @@ dependencies = [
 
 [[package]]
 name = "theme"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "thiserror"
@@ -8778,7 +8778,7 @@ dependencies = [
 
 [[package]]
 name = "triscript"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -8810,7 +8810,7 @@ dependencies = [
 
 [[package]]
 name = "triscript-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "encoding_rs",
  "host",
@@ -8823,7 +8823,7 @@ dependencies = [
 
 [[package]]
 name = "triscript-git"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "host",
  "similar",
@@ -8833,7 +8833,7 @@ dependencies = [
 
 [[package]]
 name = "triscript-math"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ratex-layout",
  "ratex-parser",
@@ -8842,7 +8842,7 @@ dependencies = [
 
 [[package]]
 name = "triscript-pdf"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hayro",
  "tempfile",
@@ -8850,7 +8850,7 @@ dependencies = [
 
 [[package]]
 name = "triscript-quarto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "host",
  "tempfile",
@@ -8860,7 +8860,7 @@ dependencies = [
 
 [[package]]
 name = "triscript-tex"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
  "host",

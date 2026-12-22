@@ -25,7 +25,7 @@ use i18n::{Lang, Msg, fill, t};
 use serde_json::json;
 use triscript_core::file::{self, Change, LoadError, Loaded};
 use triscript_core::project::{self, Engine, Kind, Project};
-use triscript_core::{folder, outline};
+use triscript_core::{comment, complete, folder, outline};
 use triscript_tex::log::Level;
 use triscript_tex::target;
 
@@ -107,6 +107,8 @@ pub struct Workspace {
     build_task: Task<()>,
     /// 正在编译时又存了，编译完再来一次。
     build_again: bool,
+    /// 刚按下右花括号，等它写进去。
+    closing_brace: bool,
     /// 说过没有信任所以不自动编译了。
     trust_explained: bool,
     /// 问题面板是我们打开的，改好了就收起来。
@@ -189,6 +191,16 @@ impl Workspace {
                     this.follow_moved_tab(window, cx);
                 }
             }),
+            cx.observe_keystrokes(|this, event, window, cx| {
+                let key = &event.keystroke;
+                this.closing_brace = key.key_char.as_deref() == Some("}")
+                    || key.key == "}"
+                    || (key.key == "]" && key.modifiers.shift && !key.modifiers.control);
+                if this.closing_brace {
+                    // 字可能已经写进去了，也可能还没有；没有的话，编辑器有变化时再看
+                    cx.defer_in(window, |this, window, cx| this.close_environment(window, cx));
+                }
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.refresh_files(cx);
@@ -231,6 +243,7 @@ impl Workspace {
             cancel: Cancel::default(),
             build_task: Task::ready(()),
             build_again: false,
+            closing_brace: false,
             trust_explained: false,
             opened_problems: false,
             render_time: None,
@@ -560,10 +573,11 @@ impl Workspace {
         }));
         // 状态栏的行列；光标闪烁也会触发，但那时窗口本来就要重画
         let editor = tab.read(cx).editor.clone();
-        self._subscriptions.push(cx.observe(&editor, {
+        self._subscriptions.push(cx.observe_in(&editor, window, {
             let tab = tab.downgrade();
-            move |this, _, cx| {
+            move |this, _, window, cx| {
                 if let Some(tab) = tab.upgrade().filter(|tab| this.active.as_ref() == Some(tab)) {
+                    this.close_environment(window, cx);
                     this.sync_selection(&tab, cx);
                     this.sync_markdown(&tab, cx);
                 }
@@ -1425,6 +1439,39 @@ impl Workspace {
         self.show(&tab, window, cx);
     }
 
+    /// 写完 `\begin{…}` 的右括号，补上 `\end`，光标停在中间。右括号可能是编辑器先补好、这时只是跳过去的，
+    /// 所以看按键，不看内容有没有变。
+    fn close_environment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.closing_brace {
+            return;
+        }
+        let Some(tab) = self.active.as_ref().map(|tab| tab.read(cx)).filter(|tab| !tab.locked()) else { return };
+        let language = tab.language;
+        let editor = tab.editor.clone();
+        if !editor.focus_handle(cx).is_focused(window) || !editor.read(cx).selected_range().is_empty() {
+            return;
+        }
+        let (text, cursor) = (editor.read(cx).text().to_string(), editor.read(cx).cursor());
+        let Some((before, after)) = complete::close_environment(&text, cursor, language) else { return };
+        self.closing_brace = false;
+        editor.update(cx, |e, cx| {
+            let at = cursor + before.len();
+            e.replace(before + &after, window, cx);
+            e.set_selected_range(at..at, cx);
+        });
+    }
+
+    fn toggle_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active.as_ref().map(|tab| tab.read(cx)).filter(|tab| !tab.locked()) else { return };
+        let language = tab.language;
+        tab.editor.clone().update(cx, |e, cx| {
+            let Some(edit) = comment::toggle(&e.text().to_string(), e.selected_range(), language) else { return };
+            e.set_selected_range(edit.range, cx);
+            e.replace(edit.text, window, cx);
+            e.set_selected_range(edit.selection, cx);
+        });
+    }
+
     fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wrap = !cx.global::<Session>().wrap;
         cx.global_mut::<Session>().wrap = wrap;
@@ -1683,6 +1730,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
                 this.dock.update(cx, |dock, cx| dock.toggle_dock(DockPlacement::Left, window, cx));
             }))
+            .on_action(cx.listener(|this, _: &ToggleComment, window, cx| this.toggle_comment(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleWrap, window, cx| this.toggle_wrap(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleDark, window, cx| this.toggle_dark(window, cx)))
             .on_action(cx.listener(|this, _: &SwitchLanguage, window, cx| this.switch_language(window, cx)))
