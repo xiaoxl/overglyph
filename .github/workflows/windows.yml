@@ -1,0 +1,78 @@
+# 生成 Windows 程序。结果在这次运行页面下面的 Artifacts 里。
+name: Windows
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths-ignore: ["docs/**", "**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 不需要用户另装 VC++ 运行库
+  RUSTFLAGS: -C target-feature=+crt-static
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: exe-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - run: cargo build --release --locked -p triscript
+      - name: 打开程序并截图
+        shell: pwsh
+        run: |
+          "# 标题`n`n公式 `$x^2$ 和 **重点**`n`n`$`$`n\int_0^1 x\,dx = \frac12`n`$`$" | Set-Content -Encoding utf8 $env:RUNNER_TEMP/demo.md
+          $app = Start-Process target/release/triscript.exe -ArgumentList "$env:RUNNER_TEMP/demo.md" -PassThru
+          Start-Sleep 15
+          $alive = -not $app.HasExited
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+          $image.Save("$PWD/screenshot.png")
+          if (-not $alive) { throw "程序退出了，代码 $($app.ExitCode)" }
+          "内存 {0:N0} MB" -f ((Get-Process -Id $app.Id).WorkingSet64 / 1MB)
+          Stop-Process -Id $app.Id
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshot
+          path: screenshot.png
+          if-no-files-found: ignore
+      - run: |
+          mkdir Triscript
+          cp target/release/triscript.exe Triscript/Triscript.exe
+          cp LICENSE, NOTICE Triscript/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Triscript-windows-x64
+          path: Triscript
+
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - run: cargo test --locked --workspace --exclude phase0
