@@ -1,0 +1,59 @@
+//! 用一份手写的 PDF 检查渲染。
+
+use std::sync::mpsc::channel;
+use std::time::Duration;
+
+use latexmd_pdf::Document;
+
+/// 两页：第一页 200×100，左半边红色；第二页 100×100，空白。
+fn sample() -> Vec<u8> {
+    let objects = [
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 5 0 R>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>",
+        "<</Length 28>>stream\n1 0 0 rg 0 0 100 100 re f   \nendstream",
+    ];
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = vec![];
+    for (i, object) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj{object}endobj\n", i + 1).bytes());
+    }
+    let xref = out.len();
+    out.extend(b"xref\n0 6\n0000000000 65535 f \n");
+    for offset in offsets {
+        out.extend(format!("{offset:010} 00000 n \n").bytes());
+    }
+    out.extend(format!("trailer<</Size 6/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF").bytes());
+    out
+}
+
+#[test]
+fn renders_what_is_wanted() {
+    let (send, pages) = channel();
+    let doc = Document::open(sample(), move |b| send.send(b).unwrap()).unwrap();
+    assert_eq!(doc.pages(), [(200., 100.), (100., 100.)]);
+    doc.want(vec![(0, 400), (7, 100), (1, 50)]);
+    let next = || pages.recv_timeout(Duration::from_secs(20)).unwrap();
+    let first = next();
+    assert_eq!((first.page, first.wanted, first.width, first.height), (0, 400, 400, 200));
+    let pixel = |x: usize, y: usize| &first.bgra[(y * 400 + x) * 4..][..4];
+    assert_eq!(pixel(50, 100), [0, 0, 255, 255], "蓝绿红的顺序");
+    assert_eq!(pixel(350, 100), [255; 4]);
+    let second = next();
+    assert_eq!((second.page, second.width), (1, 50));
+
+    doc.want(vec![(1, 60_000)]);
+    let big = next();
+    assert!(big.wanted == 60_000 && big.width <= 4000, "太大的只渲染到上限");
+    drop(doc);
+    assert!(pages.recv_timeout(Duration::from_secs(20)).is_err(), "关掉以后线程结束");
+}
+
+#[test]
+fn damaged_files_are_errors() {
+    for bytes in [&b""[..], b"%PDF-1.4", b"hello"] {
+        assert!(Document::open(bytes.to_vec(), |_| ()).is_err());
+    }
+}

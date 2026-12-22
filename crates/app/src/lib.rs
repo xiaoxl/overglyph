@@ -2,6 +2,8 @@
 
 pub mod actions;
 pub mod editor;
+pub mod preview;
+pub mod problems;
 pub mod session;
 pub mod sidebar;
 pub mod syntax;

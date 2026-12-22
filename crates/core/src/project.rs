@@ -32,27 +32,33 @@ impl Kind {
 pub fn detect(root: &Path) -> Kind {
     if ["_quarto.yml", "_quarto.yaml"].iter().any(|name| root.join(name).is_file()) {
         Kind::Quarto
-    } else if has_main_tex(root) {
+    } else if tex_files(root).any(|path| is_main_tex(&path)) {
         Kind::Latex
     } else {
         Kind::Folder
     }
 }
 
-/// 文件夹里，或者下一层，有没有主文件。
-fn has_main_tex(root: &Path) -> bool {
+/// 文件夹里和下一层的主文件，也就是有 `\documentclass` 的 `.tex`。最可能要编译的在前。
+pub fn main_files(root: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<_> = tex_files(root).filter(|path| is_main_tex(path)).collect();
+    // 顺序本来就是先外层再内层，各自按名字排
+    found.sort_by_key(|path| path.file_stem().is_none_or(|stem| !stem.eq_ignore_ascii_case("main")));
+    found
+}
+
+fn tex_files(root: &Path) -> impl Iterator<Item = PathBuf> {
     let list = |dir: &Path| crate::folder::list(dir).unwrap_or_default();
     let top = list(root);
     // `_book`、`.git` 这类是工具生成的
     let below = top.iter().filter(|e| e.is_dir && !e.name.starts_with(['.', '_'])).flat_map(|e| list(&e.path));
-    let files = top.iter().filter(|e| !e.is_dir).cloned().chain(below.filter(|e| !e.is_dir));
-    files
-        .filter(|e| e.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("tex")))
-        .take(MAX_FILES)
-        .any(|e| is_main_tex(&e.path))
+    let files: Vec<_> = top.iter().filter(|e| !e.is_dir).cloned().chain(below.filter(|e| !e.is_dir)).collect();
+    let tex = |path: &PathBuf| path.extension().is_some_and(|x| x.eq_ignore_ascii_case("tex"));
+    files.into_iter().map(|e| e.path).filter(tex).take(MAX_FILES)
 }
 
-fn is_main_tex(path: &Path) -> bool {
+/// 这个文件里有没有 `\documentclass`。
+pub fn is_main_tex(path: &Path) -> bool {
     let mut head = vec![];
     let read = File::open(path).and_then(|f| f.take(HEAD).read_to_end(&mut head));
     // 命令都是 ASCII，不用管文件是什么编码
@@ -65,6 +71,33 @@ fn is_main_tex(path: &Path) -> bool {
         })
 }
 
+/// LaTeX 引擎。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    /// LuaLaTeX。
+    #[default]
+    LuaLatex,
+    /// XeLaTeX。
+    XeLatex,
+    /// pdfLaTeX。
+    PdfLatex,
+}
+
+impl Engine {
+    /// 所有引擎。
+    pub const ALL: [Engine; 3] = [Engine::LuaLatex, Engine::XeLatex, Engine::PdfLatex];
+
+    /// 显示给用户的名字。
+    pub fn name(self) -> &'static str {
+        match self {
+            Engine::LuaLatex => "LuaLaTeX",
+            Engine::XeLatex => "XeLaTeX",
+            Engine::PdfLatex => "pdfLaTeX",
+        }
+    }
+}
+
 /// 记住的一个项目。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
@@ -73,6 +106,12 @@ pub struct Project {
     /// 用户指定的类型；没有指定就自动检测。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<Kind>,
+    /// 用户指定的 LaTeX 引擎；没有指定就按文件和 `.latexmkrc`，再没有就用 LuaLaTeX。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<Engine>,
+    /// 上次编译的 LaTeX 主文件。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main: Option<PathBuf>,
     /// 参考目录。
     #[serde(default)]
     pub references: Vec<PathBuf>,
@@ -84,7 +123,7 @@ pub struct Project {
 impl Project {
     /// 第一次打开的项目。
     pub fn new(path: PathBuf) -> Project {
-        Project { path, kind: None, references: vec![], files: vec![] }
+        Project { path, kind: None, engine: None, main: None, references: vec![], files: vec![] }
     }
 }
 

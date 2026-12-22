@@ -1,0 +1,80 @@
+//! 用本机的 TeX 真的编译一遍。没有装 TeX 时跳过。
+
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use latexmd_core::project::Engine;
+use latexmd_tex::build::{Cancel, Failure, run};
+use latexmd_tex::log::Level;
+use latexmd_tex::synctex::SyncTex;
+
+fn has_tex() -> bool {
+    let found = ["latexmk", "lualatex"].iter().all(|c| Command::new(c).arg("--version").output().is_ok());
+    if !found {
+        eprintln!("没有 latexmk 或 lualatex，跳过");
+    }
+    found
+}
+
+#[test]
+fn compiles_reports_and_locates() {
+    if !has_tex() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // 空格和中文都要能用
+    let dir = dir.path().join("我的 论文");
+    std::fs::create_dir_all(dir.join("ch")).unwrap();
+    let (main, one) = (dir.join("main.tex"), dir.join("ch/one.tex"));
+    let text = "\\documentclass{article}\n\\begin{document}\nFirst line.\n\n\\input{ch/one}\n\\end{document}\n";
+    std::fs::write(&main, text).unwrap();
+    std::fs::write(&one, "Chapter \\oops\n\nSecond \\ref{no}.\n").unwrap();
+
+    let out = run(&main, Some(Engine::LuaLatex), &Cancel::default()).unwrap();
+    assert!(!out.ok);
+    let first = &out.problems[0];
+    assert_eq!((first.level, first.file.as_deref(), first.line), (Level::Error, Some(&*one), Some(1)));
+    assert!(first.message.contains("\\oops"), "{first:?}");
+
+    // latexmk 发现文件没变就不再运行，错误仍然要显示
+    let again = run(&main, Some(Engine::LuaLatex), &Cancel::default()).unwrap();
+    assert_eq!((again.ok, &again.problems), (false, &out.problems));
+
+    std::fs::write(&one, "Chapter\n\nSecond \\ref{no}.\n").unwrap();
+    let out = run(&main, Some(Engine::LuaLatex), &Cancel::default()).unwrap();
+    assert!(out.ok, "{:?}", out.problems);
+    assert!(
+        out.problems.iter().any(|p| p.level == Level::Warning && p.line == Some(3) && p.file.as_deref() == Some(&one))
+    );
+    let pdf = out.pdf.unwrap();
+    assert_eq!(pdf, dir.join("main.pdf"));
+
+    let sync = SyncTex::open(&pdf).unwrap().unwrap();
+    let spot = |file: &Path, line| sync.lines(file, line..=line)[0];
+    let (a, b, c) = (spot(&main, 3), spot(&one, 1), spot(&one, 3));
+    assert!(a.y < b.y && b.y < c.y, "{a:?} {b:?} {c:?}");
+    for (file, line, s) in [(&main, 3, a), (&one, 1, b), (&one, 3, c)] {
+        assert_eq!(sync.at(s.page, s.x + 5., s.y + s.h / 2.), Some((&**file, line)));
+    }
+}
+
+#[test]
+fn cancelling_stops_everything() {
+    if !has_tex() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("a.tex");
+    std::fs::write(&main, "\\documentclass{article}\\begin{document}\\loop\\iftrue\\repeat\\end{document}").unwrap();
+    let cancel = Cancel::default();
+    std::thread::scope(|s| {
+        let running = s.spawn(|| run(&main, Some(Engine::LuaLatex), &cancel));
+        std::thread::sleep(Duration::from_secs(2));
+        let t = Instant::now();
+        cancel.cancel();
+        assert!(matches!(running.join().unwrap(), Err(Failure::Cancelled)));
+        assert!(t.elapsed() < Duration::from_secs(5));
+    });
+    assert!(matches!(run(&main, None, &cancel), Err(Failure::Cancelled)), "取消过的不再启动");
+}

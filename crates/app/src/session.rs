@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use host::state::State;
-use latexmd_core::project::Project;
+use latexmd_core::project::{self, Project};
 use latexmd_core::recovery::{Draft, Orphan, Recovery};
 use serde::Serialize;
 use serde_json::Value;
@@ -30,6 +30,10 @@ pub struct Session {
     pub wrap: bool,
     /// 打开过的项目，最近的在前。
     projects: Vec<Project>,
+    /// 保存时自动编译。
+    pub auto_build: bool,
+    /// 选中时标出正文和 PDF 里对应的行。
+    pub sync: bool,
     next_id: u64,
 }
 
@@ -38,11 +42,21 @@ impl Global for Session {}
 impl Session {
     /// `state` 和 `recovery` 可以没有，那时不记住状态、不能恢复。
     pub fn new(state: Option<State>, recovery: Option<Recovery>) -> Session {
-        let wrap = state.as_ref().and_then(|s| s.get("wrap")?.as_bool()).unwrap_or(true);
+        let on = |key: &str| state.as_ref().and_then(|s| s.get(key)?.as_bool()).unwrap_or(true);
+        let (wrap, auto_build, sync) = (on("wrap"), on("auto_build"), on("sync"));
         // 有一条读不懂，不影响其他的
         let projects = state.as_ref().and_then(|s| s.get("projects")?.as_array()).into_iter().flatten();
         let projects = projects.filter_map(|p| serde_json::from_value(p.clone()).ok()).collect();
-        Session { projects, state, recovery: recovery.map(Drafts::start), windows: vec![], wrap, next_id: 0 }
+        Session {
+            auto_build,
+            sync,
+            projects,
+            state,
+            recovery: recovery.map(Drafts::start),
+            windows: vec![],
+            wrap,
+            next_id: 0,
+        }
     }
 
     /// 文档的编号，一次运行内不重复。
@@ -83,6 +97,19 @@ impl Session {
         self.projects.truncate(MAX_PROJECTS);
         let projects = self.projects.clone();
         self.set("projects", projects)
+    }
+
+    /// 用户信任这个文件所在的文件夹，可以编译。
+    pub fn trusts(&self, file: &Path) -> bool {
+        let trusted = self.get("trusted").and_then(Value::as_array).into_iter().flatten().filter_map(path_from);
+        trusted.into_iter().any(|folder| project::contains(&folder, file))
+    }
+
+    /// 记住用户信任这个文件夹。
+    pub fn trust(&mut self, folder: &Path) -> io::Result<()> {
+        let mut trusted = self.get("trusted").and_then(Value::as_array).cloned().unwrap_or_default();
+        trusted.push(serde_json::to_value(folder).map_err(io::Error::other)?);
+        self.set("trusted", trusted)
     }
 
     /// 恢复功能现在是不是好的。

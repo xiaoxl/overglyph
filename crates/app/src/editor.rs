@@ -1,11 +1,16 @@
 //! 一个标签：一份文档和它的编辑器。
 
+use std::cell::RefCell;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
-use gpui_kit::component::input::{Editor, EditorState, InputEvent, Rope};
+use gpui_kit::component::input::{
+    Editor, EditorState, InputEvent, LineDecoration, LineDecorationProvider, Position, Rope,
+};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -14,6 +19,7 @@ use latexmd_core::file::{Format, Loaded, Stamp};
 use latexmd_core::language::Language;
 use latexmd_core::recovery::Draft;
 
+use crate::preview::mark_color;
 use crate::session::Session;
 
 /// 停止输入多久后写恢复文件。
@@ -27,6 +33,17 @@ pub enum Source {
     File(PathBuf, Loaded),
     /// 上次没保存的内容。
     Draft(Draft, usize),
+}
+
+struct Marks(Rc<RefCell<Vec<usize>>>);
+
+impl LineDecorationProvider for Marks {
+    fn line_decorations(&self, rows: Range<usize>, cx: &App) -> Vec<LineDecoration> {
+        let marks = self.0.borrow();
+        let from = marks.partition_point(|row| *row < rows.start);
+        let seen = marks[from..].iter().take_while(|row| **row < rows.end);
+        seen.map(|row| LineDecoration::new(*row).with_background(mark_color(cx))).collect()
+    }
 }
 
 /// 标签向窗口报告的事。
@@ -65,6 +82,8 @@ pub struct Tab {
     pub reference: bool,
     /// 是参考文件，但用户说了要改。
     pub allowed: bool,
+    /// 和 PDF 上选中的内容对应的行，从 0 开始，已排序。
+    marks: Rc<RefCell<Vec<usize>>>,
     /// 磁盘上的内容；`None` 表示磁盘上没有或已经不同，一定要保存。
     saved: Option<Rope>,
     number: usize,
@@ -96,6 +115,9 @@ impl Tab {
                 .searchable(true)
                 .default_value(text)
         });
+        let marks = Rc::new(RefCell::new(vec![]));
+        let provider = Rc::new(Marks(marks.clone()));
+        editor.update(cx, |e, cx| drop(e.create_line_decorations_collection(provider, cx)));
         let subscriptions = vec![cx.subscribe(&editor, |this, _, event, cx| match event {
             InputEvent::Change => this.edited(cx),
             InputEvent::Focus => cx.emit(TabEvent::Focused),
@@ -113,6 +135,7 @@ impl Tab {
             conflict: false,
             reference: false,
             allowed: false,
+            marks,
             saved,
             number,
             dirty: false,
@@ -132,6 +155,27 @@ impl Tab {
             Some(name) => name.to_string_lossy().into_owned().into(),
             None => fill(t(Msg::DocumentUntitled), &[("n", &self.number)]).into(),
         }
+    }
+
+    /// 标出一些行（从 0 开始，已排序），看不到第一行时滚过去。
+    pub fn mark(&mut self, lines: Vec<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let first = lines.first().copied();
+        if self.marks.replace(lines).is_empty() && first.is_none() {
+            return;
+        }
+        self.editor.update(cx, |e, cx| {
+            if let Some(first) = first
+                && e.visible_row_range().is_some_and(|seen| !seen.contains(&first))
+            {
+                e.set_cursor_position(Position::new(first as u32, 0), window, cx);
+            }
+            cx.notify();
+        });
+    }
+
+    /// 标出来的行，从 0 开始。
+    pub fn marks(&self) -> Vec<usize> {
+        self.marks.borrow().clone()
     }
 
     /// 有没有没保存的修改。

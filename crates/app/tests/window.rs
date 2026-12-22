@@ -594,3 +594,124 @@ async fn a_reference_may_be_open_in_another_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(app.locked(cx), "不能两边同时改");
 }
+
+fn has_tex() -> bool {
+    let found = ["latexmk", "lualatex"].iter().all(|c| std::process::Command::new(c).arg("--version").output().is_ok());
+    if !found {
+        eprintln!("没有 latexmk 或 lualatex，跳过");
+    }
+    found
+}
+
+/// 等渲染 PDF 的线程；它不受模拟的时钟控制。
+fn settle(cx: &mut TestAppContext) {
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let text = "\\documentclass{article}\n\\begin{document}\nFirst.\n\n\\input{one}\n\\end{document}\n";
+    let main = app.file("p/main.tex", text);
+    let one = app.file("p/one.tex", "Second.\n\nThird.\n");
+    app.open(cx, &[main.parent().unwrap(), &one]);
+
+    app.type_text(cx, "\\oops ");
+    app.act(cx, Save);
+    assert!(!cx.has_pending_prompt(), "保存时不问要不要信任");
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptCancel));
+    cx.run_until_parked();
+    assert!(!main.with_extension("pdf").exists());
+
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    cx.run_until_parked();
+    let errors = |cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| w.problems().read(cx).count(latexmd_tex::log::Level::Error))
+    };
+    let problems_open = |cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_dock_open(DockPlacement::Bottom))
+    };
+    assert_eq!((errors(cx), problems_open(cx)), (1, true));
+
+    // 点问题跳到出错的文件
+    app.open(cx, &[&main]);
+    let problems = app.workspace.read_with(cx, |w, _| w.problems().clone());
+    problems.update(cx, |_, cx| cx.emit(latexmd::problems::ProblemsEvent::Open(one.clone(), Some(3))));
+    cx.run_until_parked();
+    assert!(app.text(cx).starts_with("\\oops"));
+    let line = |cx: &mut TestAppContext| {
+        app.active(cx).read_with(cx, |t, cx| t.editor.read(cx).cursor_position().line as usize)
+    };
+    assert_eq!(line(cx), 2);
+
+    // 改好后保存，自动编译，问题面板收起来
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    let select = |cx: &mut TestAppContext, range: std::ops::Range<usize>| {
+        editor.update(cx, |e, cx| {
+            e.set_selected_range(range, cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    select(cx, 0..6);
+    app.type_text(cx, "X");
+    app.act(cx, Save);
+    settle(cx);
+    assert_eq!((errors(cx), problems_open(cx)), (0, false));
+    assert_eq!(app.groups(cx), [2, 1], "PDF 在旁边");
+    let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
+    assert_eq!(pdf.read_with(cx, |p, _| p.page_count()), 1);
+
+    // 选中正文，PDF 上标出来；取消选中就没有了
+    let marks = |cx: &mut TestAppContext| pdf.read_with(cx, |p, _| p.marks().to_vec());
+    select(cx, 0..3);
+    let second = marks(cx);
+    assert_eq!(second.len(), 1);
+    select(cx, 0..12);
+    assert_eq!(marks(cx).len(), 2);
+    select(cx, 3..3);
+    assert!(marks(cx).is_empty());
+
+    // 在 PDF 上选中，正文里标出来
+    let spot = second[0];
+    let sync = pdf.read_with(cx, |p, _| p.sync().unwrap().clone());
+    let (_, files) = sync.within(spot);
+    let files: Vec<_> = files.into_iter().map(|(p, l)| (p.to_owned(), l)).collect();
+    pdf.update(cx, |_, cx| cx.emit(latexmd::preview::PdfEvent::Selected(files.clone())));
+    cx.run_until_parked();
+    let source_marks = |cx: &mut TestAppContext| app.active(cx).read_with(cx, |t, _| t.marks());
+    assert_eq!(source_marks(cx), [0]);
+    app.act(cx, ToggleSync);
+    assert!(source_marks(cx).is_empty());
+    select(cx, 0..3);
+    assert!(marks(cx).is_empty(), "关掉以后不标");
+    pdf.update(cx, |_, cx| cx.emit(latexmd::preview::PdfEvent::Selected(files)));
+    cx.run_until_parked();
+    assert!(source_marks(cx).is_empty());
+
+    // 定位不受开关影响，两个方向都行
+    app.act(cx, ShowInPdf);
+    assert_eq!(marks(cx), second);
+    pdf.update(cx, |_, cx| cx.emit(latexmd::preview::PdfEvent::Jump(main.clone(), 3)));
+    cx.run_until_parked();
+    assert_eq!((app.text(cx).starts_with("\\documentclass"), line(cx)), (true, 2));
+
+    // 关掉 PDF 面板，再编译又会打开
+    app.update(cx, |w, window, cx| {
+        let pdf = w.pdfs()[0].clone();
+        w.dock().clone().update(cx, |dock, cx| dock.remove_panel(pdf, window, cx));
+    });
+    assert!(app.workspace.read_with(cx, |w, _| w.pdfs().is_empty()));
+    app.act(cx, Build);
+    settle(cx);
+    assert_eq!(app.workspace.read_with(cx, |w, _| w.pdfs().len()), 1);
+}

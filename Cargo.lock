@@ -4808,11 +4808,15 @@ dependencies = [
 name = "latexmd"
 version = "0.0.1"
 dependencies = [
+ "async-channel",
  "codebook-tree-sitter-latex",
  "gpui-kit",
  "host",
  "i18n",
+ "image",
  "latexmd-core",
+ "latexmd-pdf",
+ "latexmd-tex",
  "serde",
  "serde_json",
  "sys-locale",
@@ -4828,6 +4832,22 @@ dependencies = [
  "host",
  "serde",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "latexmd-pdf"
+version = "0.0.1"
+dependencies = [
+ "hayro",
+]
+
+[[package]]
+name = "latexmd-tex"
+version = "0.0.1"
+dependencies = [
+ "flate2",
+ "latexmd-core",
  "tempfile",
 ]
 

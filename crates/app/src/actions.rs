@@ -36,6 +36,18 @@ actions!(
         SplitRight,
         /// 把当前标签移到下边的新分区。
         SplitDown,
+        /// 编译当前项目。
+        Build,
+        /// 停止编译。
+        CancelBuild,
+        /// 开关保存时自动编译。
+        ToggleAutoBuild,
+        /// 在 PDF 里找到光标所在的行。
+        ShowInPdf,
+        /// 开关选中时标出对应的行。
+        ToggleSync,
+        /// 显示或隐藏问题面板。
+        ToggleProblems,
         /// 显示或隐藏侧栏。
         ToggleSidebar,
         /// 开关自动换行。
@@ -87,6 +99,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
         KeyBinding::new(main!("\\"), SplitRight, None),
         KeyBinding::new(main!("b"), ToggleSidebar, None),
+        KeyBinding::new(main!("alt-b"), Build, None),
+        KeyBinding::new(main!("alt-j"), ShowInPdf, None),
+        KeyBinding::new(main!("shift-m"), ToggleProblems, None),
         KeyBinding::new("alt-z", ToggleWrap, None),
         KeyBinding::new(main!("q"), Quit, None),
     ]);
@@ -95,7 +110,7 @@ pub fn bind_keys(cx: &mut App) {
 /// 按现在的语言和主题重建菜单。之后各窗口的菜单栏还要 `reload`。
 pub fn set_menus(cx: &mut App) {
     let session = cx.global::<Session>();
-    let wrap = session.wrap;
+    let (wrap, auto_build, sync) = (session.wrap, session.auto_build, session.sync);
     let recent: Vec<_> = session.projects().iter().take(RECENT).map(|p| p.path.clone()).collect();
     let menus = || {
         let item = |msg, action: &dyn Action| {
@@ -138,8 +153,17 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandFind, &Search),
                 item(Msg::CommandReplace, &Replace),
             ]),
+            Menu::new(t(Msg::MenuBuild)).items([
+                item(Msg::CommandBuild, &Build),
+                item(Msg::CommandCancelBuild, &CancelBuild),
+                item(Msg::CommandAutoBuild, &ToggleAutoBuild).checked(auto_build),
+                sep(),
+                item(Msg::CommandShowInPdf, &ShowInPdf),
+                item(Msg::CommandToggleSync, &ToggleSync).checked(sync),
+            ]),
             Menu::new(t(Msg::MenuView)).items([
                 item(Msg::CommandToggleSidebar, &ToggleSidebar),
+                item(Msg::PanelProblems, &ToggleProblems),
                 item(Msg::CommandToggleWrap, &ToggleWrap).checked(wrap),
                 item(Msg::CommandToggleDark, &ToggleDark).checked(cx.theme().mode.is_dark()),
                 item(Msg::CommandLanguage, &SwitchLanguage),

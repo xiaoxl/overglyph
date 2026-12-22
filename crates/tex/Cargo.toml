@@ -1,0 +1,18 @@
+[package]
+name = "latexmd-tex"
+description = "LaTeX 编译、日志解析和 SyncTeX，不依赖界面"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2 = "1"
+latexmd-core = { path = "../core" }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
