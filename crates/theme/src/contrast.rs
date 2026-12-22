@@ -1,0 +1,57 @@
+//! 对比度（WCAG 2 的算法）和挑看得清的颜色。
+
+use crate::Rgb;
+
+/// 正文的最低对比度（WCAG AA）。
+pub const BODY: f32 = 4.5;
+/// 大字和控件轮廓的最低对比度（WCAG AA）。
+pub const LARGE: f32 = 3.0;
+
+fn luminance(Rgb(r, g, b): Rgb) -> f32 {
+    let lin = |v: u8| {
+        let s = f32::from(v) / 255.0;
+        if s <= 0.040_45 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+/// 两个颜色的对比度，1 到 21。
+pub fn ratio(a: Rgb, b: Rgb) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// 从 `from` 往 `to` 混，`t` 是 0 到 1。
+pub fn mix(from: Rgb, to: Rgb, t: f32) -> Rgb {
+    let m = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+    Rgb(m(from.0, to.0), m(from.1, to.1), m(from.2, to.2))
+}
+
+/// 按顺序挑第一个在 `bg` 上够 `min` 的颜色；都不够就在它们和黑、白里挑对比度最高的。
+pub fn readable(candidates: &[Rgb], bg: Rgb, min: f32) -> Rgb {
+    let enough = candidates.iter().copied().find(|c| ratio(*c, bg) >= min);
+    enough.unwrap_or_else(|| {
+        let all = candidates.iter().copied().chain([Rgb::BLACK, Rgb::WHITE]);
+        all.max_by(|a, b| ratio(*a, bg).total_cmp(&ratio(*b, bg))).unwrap_or(Rgb::BLACK)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wcag_numbers() {
+        assert!((ratio(Rgb::BLACK, Rgb::WHITE) - 21.0).abs() < 0.01);
+        assert!((ratio(Rgb::WHITE, Rgb::WHITE) - 1.0).abs() < 0.001);
+        assert!((ratio(Rgb::hex(0x777777), Rgb::WHITE) - 4.48).abs() < 0.02);
+    }
+
+    #[test]
+    fn picks_the_first_readable_colour() {
+        let bg = Rgb::hex(0xf0f0f0);
+        let (pale, dark) = (Rgb::hex(0xe6e6e6), Rgb::hex(0x1e1e1e));
+        assert_eq!(readable(&[pale, dark], bg, BODY), dark);
+        assert_eq!(readable(&[pale], bg, BODY), Rgb::BLACK);
+    }
+}

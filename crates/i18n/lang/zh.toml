@@ -1,0 +1,20 @@
+# 界面文字，中文。改这里要同时改 en.toml，对不上时编译失败。
+
+[menu]
+file = "文件"
+edit = "编辑"
+view = "查看"
+build = "编译"
+help = "帮助"
+
+[panel]
+files = "文件树"
+outline = "大纲"
+search = "搜索"
+preview = "预览"
+problems = "问题"
+build_log = "编译日志"
+
+[status]
+position = "行 {line}，列 {column}"
+unsaved = "未保存"

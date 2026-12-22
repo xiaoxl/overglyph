@@ -1,0 +1,20 @@
+# Interface text, English. Keep in step with zh.toml: a mismatch fails the build.
+
+[menu]
+file = "File"
+edit = "Edit"
+view = "View"
+build = "Build"
+help = "Help"
+
+[panel]
+files = "Files"
+outline = "Outline"
+search = "Search"
+preview = "Preview"
+problems = "Problems"
+build_log = "Build Log"
+
+[status]
+position = "Ln {line}, Col {column}"
+unsaved = "Unsaved"

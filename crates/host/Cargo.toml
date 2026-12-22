@@ -1,0 +1,17 @@
+[package]
+name = "host"
+description = "latexmd 的本机服务：程序目录、原子写文件、程序状态、诊断日志"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1.0"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

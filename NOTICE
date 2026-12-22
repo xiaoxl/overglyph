@@ -1,0 +1,9 @@
+latexmd
+Copyright 2026 The latexmd contributors
+
+本项目包含改自其他项目的代码：
+
+- crates/i18n、crates/host、crates/theme
+  改自 bg-kit（https://github.com/xiaoxl/bg-kit，提交 2d7a6c8）
+  Copyright (c) 2026 The bg-kit contributors
+  原许可证：MIT 或 Apache-2.0，本项目按 Apache-2.0 使用

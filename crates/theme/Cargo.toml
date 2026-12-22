@@ -1,0 +1,11 @@
+[package]
+name = "theme"
+description = "latexmd 的颜色角色和对比度，和界面库无关"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
