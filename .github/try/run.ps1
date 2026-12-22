@@ -25,7 +25,7 @@ New-Item -ItemType Directory -Force "$dir\ch" | Out-Null
 # 先让 TeX 建好字体缓存
 New-Item -ItemType Directory -Force C:\work\warm | Out-Null
 [IO.File]::WriteAllText("C:\work\warm\a.tex", "\documentclass{article}\begin{document}x\end{document}")
-Push-Location C:\work\warm; latexmk -lualatex a.tex 2>&1 | Select-Object -Last 1; Pop-Location
+Push-Location C:\work\warm; latexmk -lualatex -outdir=out -synctex=1 -interaction=nonstopmode -pvc- -pv- ./a.tex > said.txt 2> err.txt; Get-Content said.txt | Select-String "Latexmk|targets|output|log"; Get-Content err.txt; Pop-Location
 $app = Start-Process app/Triscript.exe -ArgumentList "`"$dir`"", "`"$tex`"" -PassThru
 Start-Sleep 7
 Keys "^{HOME}"; Keys "{DOWN}{DOWN}{END}" 300; Keys "{ENTER}" 300
@@ -48,7 +48,7 @@ Keys "{HOME}+{END}" 1500; Shot "4selected"
 "==== git"
 git config --global user.name Tester; git config --global user.email t@example.com
 Keys "^+g" 1500; Shot "5git"
-Click 63 168; Start-Sleep 3
+Click 63 190; Start-Sleep 3
 Click 100 121; Keys "first" 800; Shot "6init"
 Click 115 172; Start-Sleep 4
 git -C $dir log --stat --format=%s; git -C $dir status --short

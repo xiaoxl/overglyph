@@ -52,8 +52,9 @@ pub fn run(main: &Path, engine: Option<Engine>, cancel: &Cancel) -> Result<Outpu
         Engine::PdfLatex => "-pdf",
     }));
     // 项目自己规定了放在哪里，就照它的
-    if !target::latexmkrc(main).lines().any(|l| ["$out_dir", "$aux_dir"].iter().any(|v| l.trim_start().starts_with(v)))
-    {
+    let own =
+        target::latexmkrc(main).lines().any(|l| ["$out_dir", "$aux_dir"].iter().any(|v| l.trim_start().starts_with(v)));
+    if !own {
         make_folders(main, &dir.join(OUT)).map_err(Failure::Io)?;
         command.arg(format!("-outdir={OUT}"));
     }
@@ -82,6 +83,8 @@ pub fn run(main: &Path, engine: Option<Engine>, cancel: &Cancel) -> Result<Outpu
     };
     let pdf = named("Log file says output to '", "'")
         .or_else(|| named("All targets (", ")"))
+        // Windows 上从它的话里不一定找得到
+        .or_else(|| existing(dir.join(OUT).join(name).with_extension("pdf")).filter(|_| !own))
         .or_else(|| existing(main.with_extension("pdf")));
     let log = named("Getting log file '", "'")
         .or_else(|| existing(pdf.as_ref()?.with_extension("log")))
