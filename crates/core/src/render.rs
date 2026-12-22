@@ -231,7 +231,7 @@ impl<'a> Writer<'a> {
     fn block(&mut self, i: usize) -> usize {
         let line = self.line(i);
         let text = line.trim_start();
-        for fence in [b'`', b'~'] {
+        for fence in *b"`~" {
             if run(text, fence) >= 3 {
                 return self.code(i, fence, run(text, fence));
             }

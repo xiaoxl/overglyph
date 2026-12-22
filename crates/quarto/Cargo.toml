@@ -1,0 +1,19 @@
+[package]
+name = "triscript-quarto"
+description = "调用本机的 q2 或 Quarto 1 渲染，不依赖界面"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+host = { path = "../host" }
+triscript-core = { path = "../core" }
+triscript-tex = { path = "../tex" }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

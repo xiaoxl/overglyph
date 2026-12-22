@@ -4,8 +4,9 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use host::process::Cancel;
 use triscript_core::project::Engine;
-use triscript_tex::build::{Cancel, Failure, run};
+use triscript_tex::build::{Failure, run};
 use triscript_tex::log::Level;
 use triscript_tex::synctex::SyncTex;
 

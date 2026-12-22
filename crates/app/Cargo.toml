@@ -11,16 +11,21 @@ publish.workspace = true
 async-channel = "2.5"
 codebook-tree-sitter-latex = "=0.6.1"
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "tree-sitter-markdown", "tree-sitter-yaml", "tree-sitter-css", "tree-sitter-html", "tree-sitter-javascript", "tree-sitter-toml", "tree-sitter-python"] }
+gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
 host = { path = "../host" }
 i18n = { path = "../i18n" }
 ratex-font = "=0.1.16"
 ratex-katex-fonts = "=0.1.16"
 ratex-types = "=0.1.16"
 ttf-parser = "0.25"
+wry = "0.57.3"
+notify = "9.0"
+trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
 image = { version = "0.25", default-features = false }
 triscript-core = { path = "../core" }
 triscript-math = { path = "../math" }
 triscript-pdf = { path = "../pdf" }
+triscript-quarto = { path = "../quarto" }
 triscript-tex = { path = "../tex" }
 serde = "1"
 serde_json = "1"

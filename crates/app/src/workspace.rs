@@ -19,27 +19,32 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use host::process::Cancel;
 use i18n::{Lang, Msg, fill, t};
 use serde_json::json;
 use triscript_core::file::{self, Change, LoadError, Loaded};
 use triscript_core::project::{self, Engine, Kind, Project};
 use triscript_core::{folder, outline};
-use triscript_tex::build::{self, Cancel, Failure, Output};
 use triscript_tex::log::Level;
 use triscript_tex::target;
 
 use crate::actions::*;
 use crate::editor::{Source, Tab, TabEvent};
+use crate::find::{Find, FindEvent};
 use crate::markdown::{MarkdownEvent, MarkdownView};
 use crate::preview::{PdfEvent, PdfView};
 use crate::problems::{Problems, ProblemsEvent};
 use crate::session::Session;
 use crate::sidebar::{Files, FilesEvent, GoToLine, Outline, display_name};
+use crate::watch::Watch;
+use crate::web::{WebEvent, WebPanel};
 
 /// 停止输入多久后更新大纲。
 const OUTLINE_DELAY: Duration = Duration::from_millis(200);
 
 mod aside;
+mod build;
+mod files;
 
 /// 编译到了哪一步。
 #[derive(Clone, Copy, PartialEq)]
@@ -76,6 +81,9 @@ pub struct Workspace {
     /// 打开着的 PDF。
     pdfs: Vec<Entity<PdfView>>,
     markdown: Option<Entity<MarkdownView>>,
+    web: Option<Entity<WebPanel>>,
+    /// 用户渲染过的 Quarto 文件或网页，保存后自动更新它。
+    rendered: Option<PathBuf>,
     /// 上次让预览对齐到哪个标签的哪一行；`None` 表示接下来的滚动是预览引起的。
     scrolled: Option<(EntityId, Option<usize>)>,
     /// 上次在预览里标出了哪个标签的哪一段。
@@ -87,6 +95,9 @@ pub struct Workspace {
     /// 上次按哪个标签的哪些行去 PDF 里找过。
     synced: Option<(EntityId, std::ops::RangeInclusive<usize>)>,
     outline: Entity<Outline>,
+    find: Entity<Find>,
+    watch: Option<Watch>,
+    watching: Task<()>,
     tabs: Vec<Entity<Tab>>,
     active: Option<Entity<Tab>>,
     /// 每个标签上次在哪一组，用来发现用户把它拖到了别处。
@@ -112,10 +123,18 @@ impl Workspace {
         let references = cx.new(|cx| Files::new(true, cx));
         let outline = cx.new(Outline::new);
         let problems = cx.new(Problems::new);
+        let find = cx.new(|cx| Find::new(window, cx));
+        let find_panel = panel_handle(find.clone());
         let (files_panel, references_panel) = (panel_handle(files.clone()), panel_handle(references.clone()));
         let outline_panel = panel_handle(outline.clone());
         let layout = DockLayout::v_split()
-            .child(DockLayout::tabs().panel_view(files_panel, cx).panel_view(references_panel, cx), None)
+            .child(
+                DockLayout::tabs()
+                    .panel_view(files_panel, cx)
+                    .panel_view(references_panel, cx)
+                    .panel_view(find_panel, cx),
+                None,
+            )
             .child(DockLayout::tabs().panel_view(outline_panel, cx), Some(px(280.)));
         dock.update(cx, |dock, cx| {
             dock.set_dock(DockPlacement::Left, layout, window, cx);
@@ -131,6 +150,7 @@ impl Workspace {
         let subscriptions = vec![
             cx.subscribe_in(&files, window, Self::on_files),
             cx.subscribe_in(&references, window, Self::on_files),
+            cx.subscribe_in(&find, window, Self::on_find),
             cx.subscribe_in(&problems, window, |this, _, ProblemsEvent::Open(path, line), window, cx| {
                 this.go_to(path.clone(), line.map(|line| line - 1), window, cx);
             }),
@@ -160,7 +180,7 @@ impl Workspace {
         cx.global_mut::<Session>().windows.push(this);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Workspace {
+        let mut this = Workspace {
             focus,
             dock,
             _skin: skin,
@@ -174,6 +194,8 @@ impl Workspace {
             problems,
             pdfs: vec![],
             markdown: None,
+            web: None,
+            rendered: None,
             scrolled: None,
             selected_source: None,
             build: BuildState::Idle,
@@ -181,6 +203,9 @@ impl Workspace {
             build_task: Task::ready(()),
             synced: None,
             outline,
+            find,
+            watch: None,
+            watching: Task::ready(()),
             tabs: vec![],
             active: None,
             groups: HashMap::new(),
@@ -190,7 +215,11 @@ impl Workspace {
             closing: false,
             outline_task: None,
             _subscriptions: subscriptions,
+        };
+        if cx.global::<Session>().watch {
+            this.start_watching(window, cx);
         }
+        this
     }
 
     /// 打开着的标签。
@@ -300,6 +329,8 @@ impl Workspace {
         self.cancel.cancel();
         self.build = BuildState::Idle;
         self.problems.update(cx, |problems, cx| problems.set(vec![], None, cx));
+        self.rendered = None;
+        self.find.update(cx, |find, cx| find.clear(cx));
         for pdf in std::mem::take(&mut self.pdfs) {
             self.dock.update(cx, |dock, cx| dock.remove_panel(pdf, window, cx));
         }
@@ -410,6 +441,18 @@ impl Workspace {
 
     /// 打开文件并跳到一行（从 0 开始）。
     pub fn go_to(&mut self, path: PathBuf, line: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_part(path, line, 0..0, window, cx);
+    }
+
+    /// 打开文件，选中一行（从 0 开始）里的一段字节。
+    fn go_to_part(
+        &mut self,
+        path: PathBuf,
+        line: Option<usize>,
+        part: std::ops::Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let opened = match self.find(&path, cx) {
             Some(tab) => {
                 self.show(&tab, window, cx);
@@ -422,7 +465,18 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 if let (Some(tab), Some(line)) = (this.find(&path, cx), line) {
                     let editor = tab.read(cx).editor.clone();
-                    editor.update(cx, |e, cx| e.set_cursor_position(Position::new(line as u32, 0), window, cx));
+                    editor.update(cx, |e, cx| {
+                        e.set_cursor_position(Position::new(line as u32, 0), window, cx);
+                        let (start, len) = (e.cursor(), e.text().len());
+                        // 搜索以后可能又改过
+                        let part = (start + part.start).min(len)..(start + part.end).min(len);
+                        if !part.is_empty()
+                            && e.text().is_char_boundary(part.start)
+                            && e.text().is_char_boundary(part.end)
+                        {
+                            e.set_selected_range(part, cx);
+                        }
+                    });
                 }
             });
         })
@@ -570,6 +624,20 @@ impl Workspace {
 
     fn on_files(&mut self, from: &Entity<Files>, event: &FilesEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            FilesEvent::AskCreate(dir, is_dir) => {
+                from.update(cx, |files, cx| files.edit_new(dir.clone(), *is_dir, window, cx));
+            }
+            FilesEvent::AskRename(path) => from.update(cx, |files, cx| files.edit_name(path.clone(), window, cx)),
+            FilesEvent::Create(path, is_dir) => self.create_entry(path.clone(), *is_dir, window, cx),
+            FilesEvent::Rename(old, new) => self.rename_entry(old.clone(), new.clone(), window, cx),
+            FilesEvent::BadName(name) => {
+                let text = fill(t(Msg::NoticeBadName), &[("name", name)]);
+                self.notify_user(NotificationType::Error, text, window, cx);
+            }
+            FilesEvent::Delete(path) => self.delete_entry(path.clone(), window, cx),
+            FilesEvent::Reveal(path) => cx.reveal_path(path),
+            FilesEvent::CopyPath(path) => cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string())),
+            FilesEvent::Listed => self.update_watch(cx),
             FilesEvent::Open(path) => {
                 // 旁边已经开着参考时，接着在那里看
                 let beside = *from == self.references && self.side(cx).is_some();
@@ -695,73 +763,6 @@ impl Workspace {
 
     // ---- 编译 ----
 
-    /// 编译。`asked` 是用户要的，不是保存时自动开始的。
-    pub fn build(&mut self, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let active =
-            self.active.as_ref().and_then(|tab| tab.read(cx).path.clone()).filter(|_| !self.active_is_reference(cx));
-        let (root, last, chosen, kind) =
-            (self.root(cx).map(Path::to_owned), self.main.clone(), self.engine, self.kind());
-        if kind != Kind::Latex && !active.as_deref().is_some_and(is_tex_source) {
-            if asked {
-                let msg = if kind == Kind::Quarto { Msg::NoticeNoQuarto } else { Msg::NoticeNoMain };
-                self.notify_user(NotificationType::Info, t(msg).to_owned(), window, cx);
-            }
-            return;
-        }
-        // 正在编译的已经过时
-        self.cancel.cancel();
-        let cancel = Cancel::default();
-        self.cancel = cancel.clone();
-        let previous = std::mem::replace(&mut self.build_task, Task::ready(()));
-        self.build_task = cx.spawn_in(window, async move |this, cx| {
-            // 等它完全停下，两个 latexmk 不能同时写一个文件夹
-            previous.await;
-            if cancel.cancelled() {
-                return;
-            }
-            if asked && !Self::save_all(&this, cx).await {
-                return;
-            }
-            let found = cx.background_spawn({
-                let root = root.clone();
-                // 普通文件夹里只编译正在写的这个
-                let search = root.clone().filter(|_| kind == Kind::Latex);
-                async move { target::main_file(active.as_deref(), search.as_deref(), last.as_deref()) }
-            });
-            let Some(main) = found.await else {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    if asked {
-                        this.notify_user(NotificationType::Info, t(Msg::NoticeNoMain).to_owned(), window, cx);
-                    }
-                });
-                return;
-            };
-            if !Self::ask_trust(&this, &main, root, asked, cx).await.unwrap_or(false) {
-                return;
-            }
-            let started = this.update(cx, |this, cx| {
-                this.main = Some(main.clone());
-                this.build = BuildState::Running;
-                cx.notify();
-            });
-            if started.is_err() {
-                return;
-            }
-            let result = cx
-                .background_spawn({
-                    let cancel = cancel.clone();
-                    async move { build::run(&main, target::engine(&main, chosen), &cancel) }
-                })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                // 已经有新的一次在等着，状态由它来改
-                if !cancel.cancelled() {
-                    this.built(result, window, cx);
-                }
-            });
-        });
-    }
-
     fn active_is_reference(&self, cx: &App) -> bool {
         self.active.as_ref().is_some_and(|tab| tab.read(cx).reference)
     }
@@ -785,89 +786,8 @@ impl Workspace {
         this.update(cx, |this, _| this.saving_all = false).is_ok() && all
     }
 
-    /// 能不能编译这个文件；没有信任过的，用户主动编译时才问。
-    async fn ask_trust(
-        this: &WeakEntity<Self>,
-        main: &Path,
-        root: Option<PathBuf>,
-        asked: bool,
-        cx: &mut AsyncWindowContext,
-    ) -> Result<bool> {
-        let folder = root.filter(|root| project::contains(root, main));
-        let folder = folder.or_else(|| main.parent().map(Path::to_owned)).unwrap_or_default();
-        let answer = this.update_in(cx, |_, window, cx| {
-            if cx.global::<Session>().trusts(main) {
-                return Some(None);
-            }
-            asked.then(|| {
-                Some(window.prompt(
-                    PromptLevel::Warning,
-                    &fill(t(Msg::PromptTrust), &[("name", &display_name(&folder))]),
-                    Some(&fill(t(Msg::PromptTrustDetail), &[("path", &folder.display())])),
-                    &[PromptButton::ok(t(Msg::PromptTrustOk)), PromptButton::cancel(t(Msg::PromptCancel))],
-                    cx,
-                ))
-            })
-        })?;
-        match answer {
-            None => Ok(false),
-            Some(None) => Ok(true),
-            Some(Some(answer)) => {
-                if answer.await != Ok(0) {
-                    return Ok(false);
-                }
-                this.update_in(cx, |this, window, cx| {
-                    let result = cx.global_mut::<Session>().trust(&folder);
-                    this.report_state(result, window, cx);
-                })?;
-                Ok(true)
-            }
-        }
-    }
-
-    fn built(&mut self, result: Result<Output, Failure>, window: &mut Window, cx: &mut Context<Self>) {
-        cx.notify();
-        let output = match result {
-            Ok(output) => output,
-            Err(failure) => {
-                self.build = BuildState::Failed;
-                let text = match failure {
-                    Failure::NoLatexmk => t(Msg::NoticeNoLatexmk).to_owned(),
-                    Failure::NoPerl => t(Msg::NoticeNoPerl).to_owned(),
-                    Failure::Cancelled => return self.build = BuildState::Idle,
-                    Failure::Io(e) => fill(t(Msg::NoticeBuildError), &[("error", &e)]),
-                };
-                return self.notify_user(NotificationType::Error, text, window, cx);
-            }
-        };
-        self.build = if output.ok { BuildState::Done } else { BuildState::Failed };
-        let failed = output.problems.iter().any(|p| p.level == Level::Error);
-        self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
-        // 出错时打开问题面板，改好了再收起来；只有警告时不打扰
-        let open = self.dock.read(cx).is_dock_open(DockPlacement::Bottom);
-        if failed != open {
-            self.toggle_problems(window, cx);
-        }
-        if let Some(pdf) = output.pdf {
-            self.show_pdf(pdf, !output.ok, window, cx);
-        }
-        self.refresh_files(cx);
-        self.remember(window, cx);
-    }
-
     fn toggle_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dock.update(cx, |dock, cx| dock.toggle_dock(DockPlacement::Bottom, window, cx));
-    }
-
-    fn cancel_build(&mut self, cx: &mut Context<Self>) {
-        self.cancel.cancel();
-        self.build = BuildState::Idle;
-        cx.notify();
-    }
-
-    /// 编译完成并且显示出结果之前一直等着，给测试用。
-    pub fn wait_for_build(&mut self) -> Task<()> {
-        std::mem::replace(&mut self.build_task, Task::ready(()))
     }
 
     // ---- PDF ----
@@ -1154,7 +1074,7 @@ impl Workspace {
                         this.detect(cx);
                     }
                     let auto = cx.global::<Session>().auto_build && !this.saving_all && !this.closing;
-                    if auto && is_tex_source(&path) && !tab.read(cx).reference {
+                    if auto && this.builds_on_save(&path) && !tab.read(cx).reference {
                         this.build(false, window, cx);
                     }
                     true
@@ -1675,6 +1595,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &CancelBuild, _, cx| this.cancel_build(cx)))
             .on_action(cx.listener(|this, _: &ToggleAutoBuild, window, cx| this.toggle_auto_build(window, cx)))
             .on_action(cx.listener(|this, _: &ShowInPdf, window, cx| this.show_in_pdf(window, cx)))
+            .on_action(cx.listener(|this, _: &FindInFiles, window, cx| this.find_in_files(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleWeb, window, cx| this.toggle_web(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleMarkdown, window, cx| this.toggle_markdown(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSync, window, cx| this.toggle_sync(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleProblems, window, cx| this.toggle_problems(window, cx)))
@@ -1689,7 +1611,7 @@ impl Render for Workspace {
             }))
             .child(title_bar)
             .child(div().relative().flex_1().min_h_0().child(self.dock.clone()).when(
-                self.tabs.is_empty() && self.pdfs.is_empty(),
+                self.tabs.is_empty() && self.pdfs.is_empty() && self.web.is_none(),
                 |d| {
                     d.child(
                         h_flex()

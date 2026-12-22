@@ -299,6 +299,20 @@ impl Tab {
         }
     }
 
+    /// 文件改了名或换了文件夹，内容没变。
+    pub fn moved(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let language = Language::of(&path);
+        if language != self.language {
+            self.language = language;
+            self.editor.update(cx, |e, cx| e.set_highlighter(language.id(), cx));
+        }
+        self.path = Some(path);
+        if self.dirty {
+            self.write_draft(cx);
+        }
+        cx.notify();
+    }
+
     /// 换成磁盘上的新内容，光标尽量留在原处。可以撤销。
     pub fn reload(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.update(cx, |e, cx| {

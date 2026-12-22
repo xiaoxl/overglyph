@@ -8,7 +8,7 @@ fn main() {
         journal.record_panics();
     }
     let paths = std::env::args_os().skip(1).map(Into::into).collect();
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+    gpui_kit::application().with_assets(triscript::Icons).run(move |cx| {
         gpui_kit::init(cx);
         let (session, orphans, errors) = triscript::load_session();
         triscript::init(session, cx);

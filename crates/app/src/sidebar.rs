@@ -3,8 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
@@ -27,11 +28,43 @@ pub struct Files {
     expanded: HashSet<PathBuf>,
     /// 树上的编号对应的路径：文件名不一定是 UTF-8，不能从编号变回来。
     paths: HashMap<SharedString, PathBuf>,
+    /// 正在输入名字的那一行。
+    editing: Option<Editing>,
+    _subscription: Subscription,
+}
+
+/// 新建或改名：在树里直接输入名字。
+struct Editing {
+    dir: PathBuf,
+    /// 改名时是原来的位置。
+    old: Option<PathBuf>,
+    is_dir: bool,
+    /// 树上的编号。
+    id: Option<SharedString>,
+    input: Entity<InputState>,
     _subscription: Subscription,
 }
 
 /// 用户在文件树里做的事。
 pub enum FilesEvent {
+    /// 要在这个文件夹里新建，请调用 [`Files::edit_new`]。
+    AskCreate(PathBuf, bool),
+    /// 要改名，请调用 [`Files::edit_name`]。
+    AskRename(PathBuf),
+    /// 名字输好了，新建文件；后一项为真时是文件夹。
+    Create(PathBuf, bool),
+    /// 把前一个改成后一个。
+    Rename(PathBuf, PathBuf),
+    /// 名字不能用。
+    BadName(String),
+    /// 删除文件或文件夹。
+    Delete(PathBuf),
+    /// 在系统的文件管理器里显示。
+    Reveal(PathBuf),
+    /// 复制路径。
+    CopyPath(PathBuf),
+    /// 展开着的文件夹可能变了。
+    Listed,
     /// 打开文件。
     Open(PathBuf),
     /// 在旁边打开文件。
@@ -79,6 +112,7 @@ impl Files {
             listed: HashMap::new(),
             expanded: HashSet::new(),
             paths: HashMap::new(),
+            editing: None,
             _subscription: subscription,
         }
     }
@@ -86,6 +120,68 @@ impl Files {
     /// 打开着的文件夹。
     pub fn roots(&self) -> &[PathBuf] {
         &self.roots
+    }
+
+    /// 正在显示内容的文件夹。
+    pub fn shown(&self) -> impl Iterator<Item = PathBuf> {
+        // 参考的文件夹展开了才读
+        let roots = if self.references { &[][..] } else { &self.roots[..] };
+        roots.iter().chain(&self.expanded).cloned().collect::<Vec<_>>().into_iter()
+    }
+
+    /// 在 `dir` 里新建，让用户输入名字。
+    pub fn edit_new(&mut self, dir: PathBuf, is_dir: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.roots.contains(&dir) && self.expanded.insert(dir.clone()) {
+            self.list(vec![dir.clone()], cx);
+        }
+        self.edit(dir, None, is_dir, window, cx);
+    }
+
+    /// 让用户输入新名字。
+    pub fn edit_name(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dir) = path.parent().map(Path::to_owned) else { return };
+        let is_dir = path.is_dir();
+        self.edit(dir, Some(path), is_dir, window, cx);
+    }
+
+    fn edit(&mut self, dir: PathBuf, old: Option<PathBuf>, is_dir: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let name = old.as_deref().map(display_name).unwrap_or_default();
+        // 改文件名时通常不改扩展名
+        let stem = old.as_deref().filter(|_| !is_dir).and_then(Path::file_stem).map_or(name.len(), |s| s.len());
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.set_selected_range(0..stem, cx);
+        });
+        let subscription = cx.subscribe(&input, |this, _, event, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                this.finish_edit(cx);
+            }
+        });
+        self.editing = Some(Editing { dir, old, is_dir, id: None, input, _subscription: subscription });
+        self.rebuild(cx);
+    }
+
+    /// 输入完了。没有写名字或没有改就算取消。
+    fn finish_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = self.editing.take() else { return };
+        let name = edit.input.read(cx).value().to_string();
+        let same = edit.old.as_deref().is_some_and(|old| display_name(old) == name);
+        if !name.is_empty() && !same {
+            let path = edit.dir.join(&name);
+            cx.emit(match edit.old {
+                _ if !folder::valid_name(&name) => FilesEvent::BadName(name),
+                Some(old) => FilesEvent::Rename(old, path),
+                None => FilesEvent::Create(path, edit.is_dir),
+            });
+        }
+        self.rebuild(cx);
+    }
+
+    /// 文件夹改名以后，里面展开着的还是展开的。
+    pub fn moved(&mut self, moved: &dyn Fn(&Path) -> Option<PathBuf>, cx: &mut Context<Self>) {
+        self.expanded = self.expanded.drain().map(|path| moved(&path).unwrap_or(path)).collect();
+        self.refresh(cx);
     }
 
     /// 换成另一些文件夹。
@@ -100,13 +196,11 @@ impl Files {
 
     /// 重新读展开着的文件夹。
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        // 参考的文件夹展开了才读
-        let shown = if self.references { &[][..] } else { &self.roots[..] };
-        let dirs = shown.iter().chain(&self.expanded).cloned().collect();
-        self.list(dirs, cx);
+        self.list(self.shown().collect(), cx);
     }
 
     fn list(&mut self, dirs: Vec<PathBuf>, cx: &mut Context<Self>) {
+        cx.emit(FilesEvent::Listed);
         let work = cx.background_spawn(async move {
             // 读不了的（没有权限、已经删除）当成空的
             dirs.into_iter().map(|d| (folder::list(&d).unwrap_or_default(), d)).collect::<Vec<_>>()
@@ -144,7 +238,13 @@ impl Files {
     }
 
     fn items(&mut self, dir: &Path) -> Vec<TreeItem> {
-        self.nodes(self.listed.get(dir).cloned().unwrap_or_default())
+        let nodes = self.nodes(self.listed.get(dir).cloned().unwrap_or_default());
+        let Some(edit) = self.editing.as_mut().filter(|edit| edit.old.is_none() && edit.dir == dir) else {
+            return nodes;
+        };
+        let id = SharedString::from("new");
+        edit.id = Some(id.clone());
+        std::iter::once(TreeItem::new(id, "")).chain(nodes).collect()
     }
 
     fn nodes(&mut self, entries: Vec<Entry>) -> Vec<TreeItem> {
@@ -153,6 +253,9 @@ impl Files {
             .map(|e| {
                 let id = SharedString::from(format!("{}", self.paths.len()));
                 self.paths.insert(id.clone(), e.path.clone());
+                if let Some(edit) = self.editing.as_mut().filter(|edit| edit.old.as_ref() == Some(&e.path)) {
+                    edit.id = Some(id.clone());
+                }
                 let item = TreeItem::new(id, e.name);
                 if !e.is_dir {
                     return item;
@@ -184,8 +287,34 @@ impl Files {
             if self.roots.iter().any(|r| r == path) {
                 found.push(command(Msg::FilesRemoveReference, FilesEvent::RemoveReference));
             }
+        } else {
+            let dir = if is_dir { Some(path) } else { path.parent() }.unwrap_or(path).to_owned();
+            for (msg, new_dir) in [(Msg::FilesNewFile, false), (Msg::FilesNewFolder, true)] {
+                let dir = dir.clone();
+                found.push((msg, Box::new(move || FilesEvent::AskCreate(dir.clone(), new_dir))));
+            }
+            found.push(command(Msg::FilesRename, FilesEvent::AskRename));
+            found.push(command(Msg::FilesDelete, FilesEvent::Delete));
         }
+        found.push(command(Msg::FilesReveal, FilesEvent::Reveal));
+        found.push(command(Msg::FilesCopyPath, FilesEvent::CopyPath));
         found
+    }
+
+    /// 在项目文件夹里新建的按钮。
+    fn new_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let buttons = [
+            ("new-file", "icons/file-plus.svg", Msg::FilesNewFile, false),
+            ("new-folder", "icons/folder-plus.svg", Msg::FilesNewFolder, true),
+        ];
+        h_flex().flex_none().justify_end().px_1().pt_1().children(buttons.map(|(id, icon, tip, is_dir)| {
+            let button = Button::new(id).ghost().xsmall().icon(Icon::empty().path(icon)).tooltip(t(tip));
+            button.on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(root) = this.roots.first().cloned() {
+                    this.edit_new(root, is_dir, window, cx);
+                }
+            }))
+        }))
     }
 
     fn open(&mut self, id: &SharedString, cx: &mut Context<Self>) {
@@ -274,6 +403,13 @@ impl Render for Files {
             return base.child(hint(t(Msg::FilesNoReferences), cx)).child(h_flex().px_3().child(add));
         }
         let menu_owner = this.clone();
+        let editing = self.editing.as_ref().and_then(|edit| Some((edit.id.clone()?, edit.input.clone(), edit.is_dir)));
+        let base = if self.references { base } else { base.child(self.new_buttons(cx)) };
+        let base = base.on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == "escape" && this.editing.take().is_some() {
+                this.rebuild(cx);
+            }
+        }));
         base.child(
             tree(&self.tree, move |ix, entry, _, _, _| {
                 let item = entry.item().clone();
@@ -283,6 +419,12 @@ impl Render for Files {
                     _ => IconName::File,
                 };
                 let this = this.clone();
+                if let Some((_, input, is_dir)) = editing.as_ref().filter(|(id, ..)| *id == item.id) {
+                    let icon = Icon::new(if *is_dir { IconName::Folder } else { IconName::File }).small();
+                    let name = div().flex_1().min_w_0().child(Input::new(input).xsmall());
+                    let row = ListItem::new(ix).py_0p5().pl(px(8. + 14. * entry.depth() as f32)).pr_1();
+                    return row.child(h_flex().gap_1p5().child(icon).child(name));
+                }
                 ListItem::new(ix)
                     .py_0p5()
                     .pl(px(8. + 14. * entry.depth() as f32))
@@ -310,7 +452,8 @@ impl Render for Files {
                     }))
                 })
             })
-            .size_full(),
+            .flex_1()
+            .min_h_0(),
         )
     }
 }

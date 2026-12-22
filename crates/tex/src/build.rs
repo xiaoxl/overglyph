@@ -1,10 +1,10 @@
 //! 调用本机的 `latexmk`。
 
-use std::io::{self, Read as _};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::process::Command;
 
+use host::process::{self, Cancel};
 use triscript_core::project::Engine;
 
 use crate::log::{self, Level, Problem};
@@ -35,34 +35,6 @@ pub enum Failure {
     Io(io::Error),
 }
 
-#[derive(Default)]
-struct State {
-    cancelled: bool,
-    /// 正在运行、还没有回收的进程。
-    running: Option<u32>,
-}
-
-/// 用来取消编译。
-#[derive(Clone, Default)]
-pub struct Cancel(Arc<Mutex<State>>);
-
-impl Cancel {
-    /// 已经取消了。
-    pub fn cancelled(&self) -> bool {
-        self.0.lock().unwrap().cancelled
-    }
-
-    /// 结束 `latexmk` 和它启动的所有程序。
-    pub fn cancel(&self) {
-        let mut state = self.0.lock().unwrap();
-        state.cancelled = true;
-        // 进程还没有回收，编号不会被别的程序占用
-        if let Some(id) = state.running {
-            kill_tree(id);
-        }
-    }
-}
-
 /// 编译 `main`，直到完成。`engine` 是 `None` 时由 `.latexmkrc` 决定。
 pub fn run(main: &Path, engine: Option<Engine>, cancel: &Cancel) -> Result<Output, Failure> {
     let (Some(dir), Some(name)) = (main.parent(), main.file_name()) else {
@@ -80,9 +52,12 @@ pub fn run(main: &Path, engine: Option<Engine>, cancel: &Cancel) -> Result<Outpu
         .arg(Path::new(".").join(name))
         .current_dir(dir)
         // 日志默认 79 列折行，会把路径和说明切断
-        .env("max_print_line", "2000")
-        .stdin(Stdio::null());
-    let console = exec(command, cancel)?;
+        .env("max_print_line", "2000");
+    let console = process::run(command, cancel).map_err(|e| match e {
+        process::Failure::NotFound => Failure::NoLatexmk,
+        process::Failure::Cancelled => Failure::Cancelled,
+        process::Failure::Io(e) => Failure::Io(e),
+    })?;
     let (ok, console) = (console.0, String::from_utf8_lossy(&console.1).into_owned());
     if console.contains("script engine") && console.contains("perl") {
         return Err(Failure::NoPerl);
@@ -125,62 +100,6 @@ fn reason(console: &str) -> String {
         lines[lines.len().saturating_sub(6)..].join("\n")
     };
     said.map(last).filter(|said| !said.is_empty()).unwrap_or_else(|| last(console))
-}
-
-/// 运行到结束，返回是否成功和所有输出。
-fn exec(mut command: Command, cancel: &Cancel) -> Result<(bool, Vec<u8>), Failure> {
-    own_group(&mut command);
-    let (mut from, to) = io::pipe().map_err(Failure::Io)?;
-    command.stdout(to.try_clone().map_err(Failure::Io)?).stderr(to);
-    let mut child = {
-        let mut state = cancel.0.lock().unwrap();
-        if state.cancelled {
-            return Err(Failure::Cancelled);
-        }
-        let child = command.spawn().map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => Failure::NoLatexmk,
-            _ => Failure::Io(e),
-        })?;
-        state.running = Some(child.id());
-        child
-    };
-    // 我们手里的写端要关掉，否则永远读不完
-    drop(command);
-    let mut output = vec![];
-    let read = from.read_to_end(&mut output);
-    let mut state = cancel.0.lock().unwrap();
-    state.running = None;
-    let status = child.wait();
-    if state.cancelled {
-        return Err(Failure::Cancelled);
-    }
-    read.map_err(Failure::Io)?;
-    Ok((status.map_err(Failure::Io)?.success(), output))
-}
-
-#[cfg(windows)]
-const NO_WINDOW: u32 = 0x0800_0000;
-
-#[cfg(windows)]
-fn own_group(command: &mut Command) {
-    std::os::windows::process::CommandExt::creation_flags(command, NO_WINDOW);
-}
-
-#[cfg(windows)]
-fn kill_tree(id: u32) {
-    let mut command = Command::new("taskkill");
-    own_group(&mut command);
-    let _ = command.args(["/T", "/F", "/PID", &id.to_string()]).output();
-}
-
-#[cfg(unix)]
-fn own_group(command: &mut Command) {
-    std::os::unix::process::CommandExt::process_group(command, 0);
-}
-
-#[cfg(unix)]
-fn kill_tree(id: u32) {
-    let _ = Command::new("kill").args(["-KILL", "--", &format!("-{id}")]).output();
 }
 
 #[cfg(test)]

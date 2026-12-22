@@ -23,7 +23,7 @@ pub fn list(dir: &Path) -> io::Result<Vec<Entry>> {
             let path = e.path();
             Entry { name: e.file_name().to_string_lossy().into_owned(), is_dir: path.is_dir(), path }
         })
-        .filter(|e| !matches!(e.name.as_str(), ".git" | ".hg" | ".svn" | ".DS_Store"))
+        .filter(|e| !matches!(e.name.as_str(), ".git" | ".hg" | ".svn" | ".quarto" | ".DS_Store"))
         .collect();
     entries.sort_by_cached_key(|e| (Reverse(e.is_dir), e.name.to_lowercase(), e.name.clone()));
     Ok(entries)
@@ -60,6 +60,26 @@ pub fn copy_into(file: &Path, dir: &Path) -> io::Result<PathBuf> {
     unreachable!("总有没用过的编号")
 }
 
+/// 能不能用作文件名。按 Windows 的规定，免得到了那边打不开。
+pub fn valid_name(name: &str) -> bool {
+    let odd = |c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c);
+    !name.is_empty() && !name.contains(odd) && !name.ends_with(['.', ' ']) && !name.starts_with(' ')
+}
+
+/// 新建空文件或文件夹。已经有同名的就出错，不覆盖。
+pub fn create(path: &Path, is_dir: bool) -> io::Result<()> {
+    if is_dir { std::fs::create_dir(path) } else { std::fs::File::create_new(path).map(drop) }
+}
+
+/// 改名。已经有同名的就出错，不覆盖；只改大小写是可以的。
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    let same = || Some(from.canonicalize().ok()? == to.canonicalize().ok()?);
+    if to.symlink_metadata().is_ok() && same() != Some(true) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    std::fs::rename(from, to)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +97,23 @@ mod tests {
         assert_eq!(std::fs::read_to_string(to.join("a.b-2.tex")).unwrap(), "新");
         assert!(copy_into(&dir.path().join("没有.tex"), &to).is_err());
         assert_eq!(std::fs::read_dir(&to).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn creates_and_renames_without_overwriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        create(&path("a"), true).unwrap();
+        create(&path("a/x.md"), false).unwrap();
+        create(&path("b"), false).unwrap();
+        assert!(create(&path("b"), false).is_err() && create(&path("a"), true).is_err());
+        assert!(rename(&path("a"), &path("b")).is_err());
+        rename(&path("a"), &path("c")).unwrap();
+        assert!(path("c/x.md").is_file() && !path("a").exists());
+        assert!(valid_name("图 1.tex") && valid_name(".latexmkrc"));
+        for name in ["", ".", "..", "a/b", "a\\b", "a:b", "a ", "a?"] {
+            assert!(!valid_name(name), "{name}");
+        }
     }
 
     #[test]

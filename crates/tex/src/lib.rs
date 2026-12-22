@@ -8,6 +8,6 @@ pub mod target;
 use std::path::{Component, Path, PathBuf};
 
 /// 去掉路径里的 `.`，相对路径接在 `dir` 后面。
-fn tidy(dir: &Path, path: &str) -> PathBuf {
+pub fn tidy(dir: &Path, path: &str) -> PathBuf {
     dir.join(path).components().filter(|c| *c != Component::CurDir).collect()
 }

@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod editor;
+pub mod find;
 pub mod markdown;
 pub mod math;
 pub mod preview;
@@ -9,6 +10,8 @@ pub mod problems;
 pub mod session;
 pub mod sidebar;
 pub mod syntax;
+pub mod watch;
+pub mod web;
 pub mod workspace;
 
 use std::path::PathBuf;
@@ -21,6 +24,26 @@ use triscript_core::recovery::{Orphan, Recovery};
 
 use session::{Session, path_from};
 use workspace::Workspace;
+
+gpui_kit::assets::icon_assets!(MoreIcons, [Regex, FilePlus, FolderPlus]);
+
+/// 界面库默认的图标，加上我们另外用到的。
+pub struct Icons;
+
+impl AssetSource for Icons {
+    fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        match MoreIcons.load(path)? {
+            Some(icon) => Ok(Some(icon)),
+            None => gpui_kit::assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut found = gpui_kit::assets::Assets.list(path)?;
+        found.extend(MoreIcons.list(path)?);
+        Ok(found)
+    }
+}
 
 /// 换界面语言，界面库自带的文字也一起换。
 pub fn set_language(lang: Lang) {
@@ -36,6 +59,8 @@ pub fn init(session: Session, cx: &mut App) {
     if let Some(dark) = session.get("dark").and_then(serde_json::Value::as_bool) {
         Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     }
+    // 网页会盖住右边的提示
+    Theme::global_mut(cx).notification.placement = Anchor::BottomLeft;
     cx.set_global(session);
     actions::bind_keys(cx);
     actions::set_menus(cx);
@@ -163,5 +188,7 @@ pub fn load_session() -> (Session, Vec<Orphan>, Vec<String>) {
             (None, vec![])
         }
     };
-    (Session::new(state, recovery), orphans, errors)
+    let mut session = Session::new(state, recovery);
+    session.watch = true;
+    (session, orphans, errors)
 }

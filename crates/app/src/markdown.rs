@@ -20,6 +20,7 @@ use crate::actions::{Build, ToggleSync};
 use crate::math::{self, MathPlugin, SharedMacros};
 use crate::preview::mark_color;
 use crate::session::Session;
+use crate::web::decode;
 
 /// 停止输入多久后更新。
 const UPDATE_DELAY: Duration = Duration::from_millis(30);
@@ -99,27 +100,8 @@ fn local(folder: Option<&Path>, url: &str) -> Option<PathBuf> {
         return None;
     }
     let path = url.split(['#', '?']).next().filter(|path| !path.is_empty())?;
-    let path = percent_decode(path);
+    let path = decode(path);
     Some(folder.map_or_else(|| PathBuf::from(&path), |folder| folder.join(&path)))
-}
-
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let (mut out, mut i) = (Vec::with_capacity(bytes.len()), 0);
-    while i < bytes.len() {
-        let code = (bytes[i] == b'%').then(|| text.get(i + 1..i + 3)).flatten();
-        match code.and_then(|code| u8::from_str_radix(code, 16).ok()) {
-            Some(byte) => {
-                out.push(byte);
-                i += 3;
-            }
-            None => {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
 }
 
 impl MarkdownView {

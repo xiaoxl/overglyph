@@ -36,6 +36,8 @@ pub struct Session {
     pub preview: bool,
     /// 选中时标出正文和 PDF 里对应的行。
     pub sync: bool,
+    /// 盯着打开的文件夹，自动发现变化。测试里不开。
+    pub watch: bool,
     next_id: u64,
 }
 
@@ -58,6 +60,7 @@ impl Session {
             recovery: recovery.map(Drafts::start),
             windows: vec![],
             wrap,
+            watch: false,
             next_id: 0,
         }
     }

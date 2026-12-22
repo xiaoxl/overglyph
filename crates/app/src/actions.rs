@@ -46,6 +46,10 @@ actions!(
         ShowInPdf,
         /// 打开或关闭 Markdown 预览。
         ToggleMarkdown,
+        /// 在整个项目里搜索。
+        FindInFiles,
+        /// 打开或关闭网页面板。
+        ToggleWeb,
         /// 开关选中时标出对应的行。
         ToggleSync,
         /// 显示或隐藏问题面板。
@@ -103,6 +107,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("b"), ToggleSidebar, None),
         KeyBinding::new(main!("alt-b"), Build, None),
         KeyBinding::new(main!("shift-v"), ToggleMarkdown, None),
+        KeyBinding::new(main!("shift-f"), FindInFiles, None),
         KeyBinding::new(main!("alt-j"), ShowInPdf, None),
         KeyBinding::new(main!("shift-m"), ToggleProblems, None),
         KeyBinding::new("alt-z", ToggleWrap, None),
@@ -154,6 +159,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandSelectAll, &SelectAll),
                 sep(),
                 item(Msg::CommandFind, &Search),
+                item(Msg::CommandFindInFiles, &FindInFiles),
                 item(Msg::CommandReplace, &Replace),
             ]),
             Menu::new(t(Msg::MenuBuild)).items([
@@ -168,6 +174,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandToggleSidebar, &ToggleSidebar),
                 item(Msg::PanelProblems, &ToggleProblems),
                 item(Msg::CommandToggleMarkdown, &ToggleMarkdown),
+                item(Msg::CommandToggleWeb, &ToggleWeb),
                 item(Msg::CommandToggleWrap, &ToggleWrap).checked(wrap),
                 item(Msg::CommandToggleDark, &ToggleDark).checked(cx.theme().mode.is_dark()),
                 item(Msg::CommandLanguage, &SwitchLanguage),

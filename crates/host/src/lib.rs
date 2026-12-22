@@ -10,4 +10,5 @@
 pub mod dirs;
 pub mod files;
 pub mod journal;
+pub mod process;
 pub mod state;

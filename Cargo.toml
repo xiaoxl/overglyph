@@ -18,3 +18,10 @@ unsafe_code = "forbid"
 [profile.release]
 debug = false
 strip = true
+
+# 完整的调试信息会让程序有 1 GB 以上，链接也慢；出错时有行号就够了
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

@@ -7,3 +7,4 @@ pub mod outline;
 pub mod project;
 pub mod recovery;
 pub mod render;
+pub mod search;

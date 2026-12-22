@@ -7,7 +7,8 @@ use super::*;
 impl Workspace {
     fn aside(&self) -> impl Iterator<Item = PanelId> {
         let pdfs = self.pdfs.iter().map(|pdf| PanelId::from(pdf.entity_id()));
-        pdfs.chain(self.markdown.iter().map(|view| PanelId::from(view.entity_id())))
+        let markdown = self.markdown.iter().map(|view| PanelId::from(view.entity_id()));
+        pdfs.chain(markdown).chain(self.web.iter().map(|web| PanelId::from(web.entity_id())))
     }
 
     /// 不和 `writing` 在一起的面板在哪一组，那一组有几个标签。
@@ -42,6 +43,52 @@ impl Workspace {
         });
         if let Some(writing) = writing {
             self.show(&writing, window, cx);
+        }
+    }
+
+    /// 网页面板。
+    pub fn web(&self) -> Option<&Entity<WebPanel>> {
+        self.web.as_ref()
+    }
+
+    fn open_web(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<WebPanel> {
+        if let Some(web) = &self.web {
+            return web.clone();
+        }
+        let web = cx.new(|cx| WebPanel::new(window, cx));
+        self._subscriptions.push(cx.subscribe_in(&web, window, Self::on_web));
+        self.web = Some(web.clone());
+        self.place_aside(web.entity_id().into(), panel_handle(web.clone()), window, cx);
+        web
+    }
+
+    /// 打开空的网页面板，或者关掉它。
+    pub(super) fn toggle_web(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.web.take() {
+            Some(web) => self.dock.update(cx, |dock, cx| dock.remove_panel(web, window, cx)),
+            None => {
+                self.open_web(window, cx);
+            }
+        }
+    }
+
+    /// 在网页面板里显示本地的网页。
+    pub(super) fn show_page(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        // 网站里的页面要用到项目里其他文件夹的样式和图片
+        let inside = self.root(cx).filter(|root| path.starts_with(root));
+        let Some(root) = inside.or(path.parent()).map(Path::to_owned) else { return };
+        let web = self.open_web(window, cx);
+        web.update(cx, |web, cx| web.open_file(path, &root, window, cx));
+    }
+
+    fn on_web(&mut self, web: &Entity<WebPanel>, event: &WebEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            WebEvent::Blocked(url) => {
+                let text = fill(t(Msg::NoticeWebBlocked), &[("url", url)]);
+                self.notify_user(NotificationType::Info, text, window, cx);
+            }
+            WebEvent::Closed if self.web.as_ref() == Some(web) => self.web = None,
+            WebEvent::Closed => {}
         }
     }
 

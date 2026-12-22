@@ -767,3 +767,87 @@ async fn previews_markdown_beside_the_text(cx: &mut TestAppContext) {
     settle(cx);
     assert!(app.workspace.read_with(cx, |w, _| w.markdown().is_none()));
 }
+
+#[gpui_kit::test]
+async fn html_opens_in_the_web_panel(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let page = app.file("a b.html", "<title>x</title>");
+    app.open(cx, &[&page]);
+    app.act(cx, Build);
+    assert!(cx.has_pending_prompt(), "网页里的脚本能读旁边的文件，要先信任");
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    let done = app.workspace.update(cx, |w, _| w.wait_for_build());
+    done.await;
+    cx.run_until_parked();
+    let web = app.workspace.read_with(cx, |w, _| w.web().cloned()).expect("打开网页面板");
+    assert_eq!(web.read_with(cx, |w, _| w.file()), Some(page));
+    assert_eq!(app.groups(cx), [1, 1]);
+    app.act(cx, ToggleWeb);
+    assert!(app.workspace.read_with(cx, |w, _| w.web().is_none()));
+}
+
+#[gpui_kit::test]
+async fn finds_text_in_the_project(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let (a, _) = (app.file("a.md", "一\n中心 极限 定理\n"), app.file("b.md", "定理"));
+    app.open(cx, &[a.parent().unwrap()]);
+    app.open(cx, &[&a]);
+    app.type_text(cx, "定理");
+    app.act(cx, FindInFiles);
+    app.type_text(cx, "定理");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    let find = app.workspace.read_with(cx, |w, _| w.find_panel().clone());
+    let hits: Vec<_> = find.read_with(cx, |f, _| f.files().iter().map(|f| f.hits.len()).collect());
+    assert_eq!(hits, [2, 1], "没保存的内容也搜得到");
+    find.update(cx, |_, cx| cx.emit(triscript::find::FindEvent::Open(a.clone(), 1, 14..20)));
+    cx.run_until_parked();
+    let selected = app.active(cx).read_with(cx, |tab, cx| {
+        let editor = tab.editor.read(cx);
+        editor.text().slice(editor.selected_range()).to_string()
+    });
+    assert_eq!(selected, "定理");
+}
+
+#[gpui_kit::test]
+async fn creates_and_renames_in_the_tree(cx: &mut TestAppContext) {
+    use triscript::sidebar::FilesEvent;
+    let app = App0::new(cx);
+    let old = app.file("a.md", "x");
+    let dir = old.parent().unwrap().to_owned();
+    app.open(cx, &[&dir]);
+    let files = app.workspace.read_with(cx, |w, _| w.files().clone());
+    let send = |cx: &mut TestAppContext, event: FilesEvent| {
+        files.update(cx, |_, cx| cx.emit(event));
+        cx.run_until_parked();
+    };
+    send(cx, FilesEvent::AskCreate(dir.clone(), false));
+    app.type_text(cx, "新.tex");
+    cx.simulate_keystrokes(app.window, "enter");
+    cx.run_until_parked();
+    assert!(dir.join("新.tex").is_file());
+    let path = |cx: &mut TestAppContext| app.active(cx).read_with(cx, |t, _| t.path.clone().unwrap());
+    assert_eq!(path(cx), dir.join("新.tex"), "建好就打开");
+
+    app.open(cx, &[&old]);
+    app.type_text(cx, "没保存");
+    // 只选中名字，不含扩展名
+    send(cx, FilesEvent::AskRename(old.clone()));
+    app.type_text(cx, "b");
+    cx.simulate_keystrokes(app.window, "enter");
+    cx.run_until_parked();
+    assert!(!old.exists());
+    assert_eq!(path(cx), dir.join("b.md"));
+    app.open(cx, &[&dir.join("b.md")]);
+    app.act(cx, Save);
+    assert_eq!(std::fs::read_to_string(dir.join("b.md")).unwrap(), "没保存x");
+
+    // 不能盖掉别的文件
+    send(cx, FilesEvent::Rename(dir.join("b.md"), dir.join("新.tex")));
+    assert!(dir.join("b.md").exists());
+    send(cx, FilesEvent::AskCreate(dir.clone(), false));
+    app.type_text(cx, "a/b");
+    cx.simulate_keystrokes(app.window, "enter");
+    cx.run_until_parked();
+    assert!(!dir.join("a").exists());
+}
