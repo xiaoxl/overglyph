@@ -252,9 +252,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.tex");
         let format = Format { encoding: Encoding::Gbk, crlf: false };
-        save(&path, "中文 😀 é", format).unwrap();
+        save(&path, "中文 😀 é\n", format).unwrap();
         let l = load(&path).unwrap();
-        assert_eq!((l.text.as_str(), l.format), ("中文 😀 é", format));
+        assert_eq!((l.text.as_str(), l.format), ("中文 😀 é\n", format));
     }
 
     #[test]

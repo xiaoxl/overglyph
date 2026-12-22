@@ -31,6 +31,7 @@ jobs:
             ~/.cargo/registry
             target
           key: exe-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: exe-
       - run: cargo build --release --locked -p triscript
       - name: 打开程序并截图
         shell: pwsh
@@ -75,4 +76,5 @@ jobs:
             ~/.cargo/registry
             target
           key: test-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - run: cargo test --locked --workspace --exclude phase0
+          restore-keys: test-
+      - run: cargo test --locked --workspace --exclude phase0 --no-fail-fast
