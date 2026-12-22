@@ -1026,7 +1026,8 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git").current_dir(dir).args(args).output().unwrap();
     assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    // Windows 上写进只有一行的文件里的换行是 CRLF
+    String::from_utf8_lossy(&output.stdout).trim().replace("\r\n", "\n")
 }
 
 /// 只在这个仓库里设好名字，不碰本机的设置。
