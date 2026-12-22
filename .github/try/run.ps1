@@ -30,6 +30,7 @@ $app = Start-Process app/Triscript.exe -ArgumentList "`"$dir`"", "`"$tex`"" -Pas
 Start-Sleep 7
 Keys "^{HOME}"; Keys "{DOWN}{DOWN}{END}" 300; Keys "{ENTER}" 300
 Keys "\begin{{}center{}}" 800; Keys "Inside" 3500
+[IO.File]::WriteAllText("$dir\main.pdf", "old")
 "---- 自动补 end，自动保存"; Get-Content $tex; Shot "1begin"
 Keys "^/" 3500
 "---- 注释"; Get-Content $tex; Shot "2comment"
@@ -62,5 +63,5 @@ git init -q --bare -b main C:\work\r.git
 git -C $dir remote add origin C:\work\r.git
 Click 420 128; Keys "^+g" 3000
 Click 199 86; Start-Sleep 5; Shot "10push"
-git -C C:\work\r.git log --oneline main
+git -C C:\work\r.git log --oneline --all; git -C C:\work\r.git branch
 Stop-Process -Id $app.Id
