@@ -44,6 +44,10 @@ actions!(
         ToggleAutoBuild,
         /// 在 PDF 里找到光标所在的行。
         ShowInPdf,
+        /// 在 PDF 里搜索。
+        FindPdf,
+        /// 复制 PDF 里选中的文字。
+        CopyPdf,
         /// 打开或关闭 Markdown 预览。
         ToggleMarkdown,
         /// 在整个项目里搜索。
@@ -108,6 +112,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("alt-b"), Build, None),
         KeyBinding::new(main!("shift-v"), ToggleMarkdown, None),
         KeyBinding::new(main!("shift-f"), FindInFiles, None),
+        KeyBinding::new(main!("f"), FindPdf, Some("Pdf")),
+        KeyBinding::new(main!("c"), CopyPdf, Some("Pdf && !Input")),
         KeyBinding::new(main!("alt-j"), ShowInPdf, None),
         KeyBinding::new(main!("shift-m"), ToggleProblems, None),
         KeyBinding::new("alt-z", ToggleWrap, None),

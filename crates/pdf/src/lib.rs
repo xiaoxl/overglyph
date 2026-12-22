@@ -2,6 +2,8 @@
 //!
 //! 每份文档有自己的线程：`hayro` 的缓存不能跨线程共享，也不能单独清空，文档关掉时线程结束，缓存一起释放。
 
+pub mod text;
+
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
@@ -10,6 +12,8 @@ use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+
+use text::{PageText, Reader};
 
 /// 一页最多渲染成多少像素；放得更大时把画面拉大，免得占用几百 MB。
 const MAX_PIXELS: f32 = 16e6;
@@ -28,10 +32,20 @@ pub struct Bitmap {
     pub bgra: Vec<u8>,
 }
 
+/// 后台线程做好的东西。
+pub enum Ready {
+    /// 一页的画面。
+    Image(Bitmap),
+    /// 一页（从 0 开始）的文字和链接。
+    Text(usize, PageText),
+}
+
 #[derive(Default)]
 struct Wanted {
     /// 还要渲染的页和宽度，先要的在前。
     pages: Vec<(usize, u32)>,
+    /// 没有要渲染的页时，读出所有页的文字。
+    text: bool,
     closed: bool,
 }
 
@@ -44,8 +58,9 @@ pub struct Document {
 }
 
 impl Document {
-    /// 打开。会等到读出页数为止，不要在界面线程上调用。之后每渲染好一页就在后台线程上调用 `done`。
-    pub fn open(bytes: Vec<u8>, done: impl Fn(Bitmap) + Send + 'static) -> Result<Document, String> {
+    /// 打开。会等到读出页数为止，不要在界面线程上调用。之后每做好一页就在后台线程上调用 `done`；
+    /// 渲染过的页会接着给出文字。
+    pub fn open(bytes: Vec<u8>, done: impl Fn(Ready) + Send + 'static) -> Result<Document, String> {
         let shared = Shared::default();
         let (opened, wait) = channel();
         std::thread::Builder::new()
@@ -70,6 +85,12 @@ impl Document {
         self.shared.0.lock().unwrap().pages = pages;
         self.shared.1.notify_one();
     }
+
+    /// 要所有页的文字，搜索时用。
+    pub fn want_text(&self) {
+        self.shared.0.lock().unwrap().text = true;
+        self.shared.1.notify_one();
+    }
 }
 
 impl Drop for Document {
@@ -79,7 +100,7 @@ impl Drop for Document {
     }
 }
 
-fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, String>>, done: &dyn Fn(Bitmap)) {
+fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, String>>, done: &dyn Fn(Ready)) {
     let pdf = match Pdf::new(bytes) {
         Ok(pdf) => pdf,
         Err(e) => {
@@ -90,16 +111,32 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
     let pages = pdf.pages();
     let _ = opened.send(Ok(pages.iter().map(|p| p.render_dimensions()).collect()));
     let mut cache = RenderCache::new();
+    let mut reader = Reader::new(&pdf);
+    // 还没有给出文字的页
+    let mut unread: Vec<bool> = vec![true; pages.len()];
+    let mut read = |index: usize, unread: &mut Vec<bool>| {
+        if std::mem::replace(&mut unread[index], false) {
+            let text = catch_unwind(AssertUnwindSafe(|| reader.read(&pages[index])));
+            done(Ready::Text(index, text.unwrap_or_default()));
+        }
+    };
     loop {
-        let (index, wanted) = {
+        let next = {
             let mut state = shared.0.lock().unwrap();
-            while state.pages.is_empty() && !state.closed {
+            let more = |state: &Wanted| state.text && unread.contains(&true);
+            while state.pages.is_empty() && !state.closed && !more(&state) {
                 state = shared.1.wait(state).unwrap();
             }
             if state.closed {
                 return;
             }
-            state.pages.remove(0)
+            (!state.pages.is_empty()).then(|| state.pages.remove(0))
+        };
+        let Some((index, wanted)) = next else {
+            if let Some(index) = unread.iter().position(|unread| *unread) {
+                read(index, &mut unread);
+            }
+            continue;
         };
         let Some(page) = pages.get(index) else { continue };
         let (w, h) = page.render_dimensions();
@@ -120,12 +157,13 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
         for p in bgra.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
         }
-        done(Bitmap {
+        done(Ready::Image(Bitmap {
             page: index,
             wanted,
             width: u32::from(pixmap.width()),
             height: u32::from(pixmap.height()),
             bgra,
-        });
+        }));
+        read(index, &mut unread);
     }
 }

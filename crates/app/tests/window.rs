@@ -851,3 +851,71 @@ async fn creates_and_renames_in_the_tree(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!dir.join("a").exists());
 }
+
+#[gpui_kit::test]
+async fn completes_from_the_project(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    app.file("p/main.tex", "\\documentclass{article}\n\\label{sec:one}\n");
+    app.file("p/refs.bib", "@book{knuth84, title = {The {TeX}book}, year = 1984}\n");
+    let new = app.file("p/new.tex", "");
+    app.open(cx, &[new.parent().unwrap(), &new]);
+    cx.run_until_parked();
+
+    let accept = |cx: &mut TestAppContext| {
+        cx.simulate_keystrokes(app.window, "enter");
+        cx.run_until_parked();
+    };
+    app.type_text(cx, "\\begin{equ");
+    accept(cx);
+    app.type_text(cx, "\\alp");
+    accept(cx);
+    assert_eq!(app.text(cx).replace("\r\n", "\n"), "\\begin{equation}\n  \\alpha\n\\end{equation}");
+    let editor = app.active(cx).read_with(cx, |tab, _| tab.editor.clone());
+    let clear = |cx: &mut TestAppContext| {
+        editor.update(cx, |e, cx| e.set_selected_range(0..e.value().len(), cx));
+    };
+    clear(cx);
+    app.type_text(cx, "\\cite{kn");
+    accept(cx);
+    assert_eq!(app.text(cx), "\\cite{knuth84}");
+    clear(cx);
+    app.type_text(cx, "\\ref{se");
+    accept(cx);
+    assert_eq!(app.text(cx), "\\ref{sec:one}");
+    clear(cx);
+    app.type_text(cx, "plain");
+    accept(cx);
+    assert_eq!(app.text(cx).replace("\r\n", "\n"), "plain\n", "平常的回车不受影响");
+}
+
+#[gpui_kit::test]
+async fn finds_and_copies_in_the_pdf(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let text = "\\documentclass{article}\n\\begin{document}\nFirst word.\n\\newpage\nSecond word.\n\\end{document}\n";
+    let main = app.file("p/main.tex", text);
+    app.open(cx, &[main.parent().unwrap(), &main]);
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    cx.run_until_parked();
+    settle(cx);
+    let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
+    app.update(cx, |_, window, cx| pdf.update(cx, |pdf, cx| pdf.open_find(window, cx)));
+    app.type_text(cx, "WORD");
+    settle(cx);
+    let found = |cx: &mut TestAppContext| pdf.read_with(cx, |pdf, _| pdf.found());
+    assert_eq!(found(cx), Some((2, 0)));
+    cx.simulate_keystrokes(app.window, "enter");
+    cx.run_until_parked();
+    assert_eq!(found(cx), Some((2, 1)));
+    cx.simulate_keystrokes(app.window, "enter");
+    cx.run_until_parked();
+    assert_eq!(found(cx), Some((2, 0)), "到头以后从头开始");
+    cx.simulate_keystrokes(app.window, "escape");
+    cx.run_until_parked();
+    assert_eq!(found(cx), None);
+}

@@ -1,6 +1,7 @@
 //! Triscript 的界面。
 
 pub mod actions;
+pub mod complete;
 pub mod editor;
 pub mod find;
 pub mod markdown;

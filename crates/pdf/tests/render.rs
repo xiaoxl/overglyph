@@ -3,7 +3,7 @@
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use triscript_pdf::Document;
+use triscript_pdf::{Document, Ready};
 
 /// 两页：第一页 200×100，左半边红色；第二页 100×100，空白。
 fn sample() -> Vec<u8> {
@@ -32,7 +32,12 @@ fn sample() -> Vec<u8> {
 #[test]
 fn renders_what_is_wanted() {
     let (send, pages) = channel();
-    let doc = Document::open(sample(), move |b| send.send(b).unwrap()).unwrap();
+    let doc = Document::open(sample(), move |ready| {
+        if let Ready::Image(image) = ready {
+            send.send(image).unwrap();
+        }
+    })
+    .unwrap();
     assert_eq!(doc.pages(), [(200., 100.), (100., 100.)]);
     doc.want(vec![(0, 400), (7, 100), (1, 50)]);
     let next = || pages.recv_timeout(Duration::from_secs(20)).unwrap();

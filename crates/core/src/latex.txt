@@ -1,0 +1,405 @@
+# 命令：名字 参数个数 说明（符号就是它自己）
+documentclass 1
+usepackage 1
+begin 1
+end 1
+title 1
+author 1
+date 1
+maketitle 0
+tableofcontents 0
+part 1
+chapter 1
+section 1
+subsection 1
+subsubsection 1
+paragraph 1
+subparagraph 1
+appendix 0
+label 1
+ref 1
+eqref 1
+pageref 1
+autoref 1
+nameref 1
+cref 1
+Cref 1
+cite 1
+citep 1
+citet 1
+citeauthor 1
+citeyear 1
+parencite 1
+textcite 1
+autocite 1
+footcite 1
+nocite 1
+bibliography 1
+bibliographystyle 1
+addbibresource 1
+printbibliography 0
+input 1
+include 1
+includeonly 1
+includegraphics 1
+graphicspath 1
+caption 1
+captionof 2
+centering 0
+raggedright 0
+raggedleft 0
+item 0
+textbf 1
+textit 1
+texttt 1
+textsc 1
+textsf 1
+textrm 1
+textsl 1
+textup 1
+textcolor 2
+emph 1
+underline 1
+footnote 1
+footnotemark 0
+footnotetext 1
+marginpar 1
+href 2
+url 1
+hyperref 1
+hypersetup 1
+newcommand 2
+renewcommand 2
+providecommand 2
+DeclareMathOperator 2
+newenvironment 3
+newtheorem 2
+theoremstyle 1
+newpage 0
+clearpage 0
+pagebreak 0
+linebreak 0
+newline 0
+noindent 0
+hspace 1
+vspace 1
+hfill 0
+vfill 0
+smallskip 0
+medskip 0
+bigskip 0
+tiny 0
+scriptsize 0
+footnotesize 0
+small 0
+normalsize 0
+large 0
+Large 0
+LARGE 0
+huge 0
+Huge 0
+bfseries 0
+itshape 0
+ttfamily 0
+textwidth 0
+linewidth 0
+columnwidth 0
+textheight 0
+paperwidth 0
+setlength 2
+addtolength 2
+setcounter 2
+addtocounter 2
+hline 0
+cline 1
+toprule 0
+midrule 0
+bottomrule 0
+cmidrule 1
+multicolumn 3
+multirow 3
+rotatebox 2
+resizebox 3
+scalebox 2
+parbox 2
+mbox 1
+fbox 1
+today 0
+LaTeX 0
+TeX 0
+ldots 0 …
+dots 0 …
+quad 0
+qquad 0
+pagestyle 1
+thispagestyle 1
+pagenumbering 1
+verb 0
+lstinputlisting 1
+lstset 1
+ctexset 1
+setmainfont 1
+setsansfont 1
+setmonofont 1
+setCJKmainfont 1
+geometry 1
+tikzset 1
+draw 0
+node 0
+qedhere 0
+todo 1
+index 1
+printindex 0
+makeindex 0
+listoffigures 0
+listoftables 0
+subcaption 1
+newblock 0
+bibitem 1
+frametitle 1
+framesubtitle 1
+pause 0
+usetheme 1
+institute 1
+alert 1
+frac 2
+dfrac 2
+tfrac 2
+cfrac 2
+binom 2
+sqrt 1 √
+sum 0 ∑
+prod 0 ∏
+coprod 0 ∐
+int 0 ∫
+iint 0 ∬
+iiint 0 ∭
+oint 0 ∮
+lim 0
+limsup 0
+liminf 0
+sup 0
+inf 0
+max 0
+min 0
+arg 0
+sin 0
+cos 0
+tan 0
+cot 0
+sec 0
+csc 0
+arcsin 0
+arccos 0
+arctan 0
+sinh 0
+cosh 0
+tanh 0
+exp 0
+log 0
+ln 0
+det 0
+dim 0
+ker 0
+gcd 0
+Pr 0
+deg 0
+operatorname 1
+mathbb 1
+mathbf 1
+mathcal 1
+mathfrak 1
+mathrm 1
+mathscr 1
+mathsf 1
+mathit 1
+mathtt 1
+boldsymbol 1
+bm 1
+text 1
+hat 1
+widehat 1
+bar 1
+overline 1
+tilde 1
+widetilde 1
+vec 1
+dot 1
+ddot 1
+check 1
+breve 1
+overbrace 1
+underbrace 1
+overset 2
+underset 2
+stackrel 2
+substack 1
+tag 1
+notag 0
+nonumber 0
+intertext 1
+left 0
+right 0
+big 0
+Big 0
+bigg 0
+Bigg 0
+middle 0
+langle 0 ⟨
+rangle 0 ⟩
+lfloor 0 ⌊
+rfloor 0 ⌋
+lceil 0 ⌈
+rceil 0 ⌉
+lvert 0 |
+rvert 0 |
+lVert 0 ‖
+rVert 0 ‖
+displaystyle 0
+textstyle 0
+limits 0
+nolimits 0
+alpha 0 α
+beta 0 β
+gamma 0 γ
+Gamma 0 Γ
+delta 0 δ
+Delta 0 Δ
+epsilon 0 ϵ
+varepsilon 0 ε
+zeta 0 ζ
+eta 0 η
+theta 0 θ
+vartheta 0 ϑ
+Theta 0 Θ
+iota 0 ι
+kappa 0 κ
+lambda 0 λ
+Lambda 0 Λ
+mu 0 μ
+nu 0 ν
+xi 0 ξ
+Xi 0 Ξ
+pi 0 π
+Pi 0 Π
+rho 0 ρ
+varrho 0 ϱ
+sigma 0 σ
+Sigma 0 Σ
+tau 0 τ
+upsilon 0 υ
+Upsilon 0 Υ
+phi 0 ϕ
+varphi 0 φ
+Phi 0 Φ
+chi 0 χ
+psi 0 ψ
+Psi 0 Ψ
+omega 0 ω
+Omega 0 Ω
+infty 0 ∞
+partial 0 ∂
+nabla 0 ∇
+forall 0 ∀
+exists 0 ∃
+nexists 0 ∄
+neg 0 ¬
+emptyset 0 ∅
+varnothing 0 ∅
+ell 0 ℓ
+hbar 0 ℏ
+Re 0 ℜ
+Im 0 ℑ
+aleph 0 ℵ
+in 0 ∈
+notin 0 ∉
+ni 0 ∋
+subset 0 ⊂
+subseteq 0 ⊆
+subsetneq 0 ⊊
+supset 0 ⊃
+supseteq 0 ⊇
+cup 0 ∪
+cap 0 ∩
+bigcup 0 ⋃
+bigcap 0 ⋂
+sqcup 0 ⊔
+setminus 0 ∖
+times 0 ×
+div 0 ÷
+cdot 0 ⋅
+cdots 0 ⋯
+vdots 0 ⋮
+ddots 0 ⋱
+pm 0 ±
+mp 0 ∓
+ast 0 ∗
+star 0 ⋆
+circ 0 ∘
+bullet 0 ∙
+oplus 0 ⊕
+ominus 0 ⊖
+otimes 0 ⊗
+odot 0 ⊙
+bigoplus 0 ⨁
+bigotimes 0 ⨂
+wedge 0 ∧
+vee 0 ∨
+land 0 ∧
+lor 0 ∨
+leq 0 ≤
+geq 0 ≥
+le 0 ≤
+ge 0 ≥
+neq 0 ≠
+ne 0 ≠
+ll 0 ≪
+gg 0 ≫
+lesssim 0 ≲
+gtrsim 0 ≳
+approx 0 ≈
+sim 0 ∼
+simeq 0 ≃
+cong 0 ≅
+equiv 0 ≡
+propto 0 ∝
+asymp 0 ≍
+prec 0 ≺
+succ 0 ≻
+preceq 0 ⪯
+succeq 0 ⪰
+perp 0 ⊥
+parallel 0 ∥
+mid 0 ∣
+nmid 0 ∤
+models 0 ⊨
+vdash 0 ⊢
+to 0 →
+gets 0 ←
+rightarrow 0 →
+leftarrow 0 ←
+Rightarrow 0 ⇒
+Leftarrow 0 ⇐
+leftrightarrow 0 ↔
+Leftrightarrow 0 ⇔
+longrightarrow 0 ⟶
+Longrightarrow 0 ⟹
+longleftarrow 0 ⟵
+iff 0 ⟺
+implies 0 ⟹
+mapsto 0 ↦
+hookrightarrow 0 ↪
+uparrow 0 ↑
+downarrow 0 ↓
+xrightarrow 1
+xleftarrow 1
+top 0 ⊤
+bot 0 ⊥
+angle 0 ∠
+triangle 0 △
+square 0 □
+blacksquare 0 ■
+therefore 0 ∴
+because 0 ∵
+dagger 0 †
+prime 0 ′

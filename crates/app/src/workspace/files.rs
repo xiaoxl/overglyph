@@ -38,6 +38,21 @@ impl Workspace {
         watch.set(dirs);
     }
 
+    /// 后台重新看一遍项目里的标签、文献和文件，给补全用。
+    pub(super) fn update_library(&mut self, cx: &mut Context<Self>) {
+        let root = self.root(cx).map(Path::to_owned);
+        let (old, main) = (self.library.borrow().index.clone(), self.main.clone());
+        let work = cx.background_spawn(async move {
+            let index = root.as_ref().map(|root| old.refresh(root)).unwrap_or_default();
+            let main = main.or_else(|| project::main_files(root.as_ref()?).into_iter().next());
+            Library { index: index.into(), base: main.and_then(|main| Some(main.parent()?.to_owned())).or(root) }
+        });
+        self.indexing = cx.spawn(async move |this, cx| {
+            let library = work.await;
+            let _ = this.update(cx, |this, _| *this.library.borrow_mut() = library);
+        });
+    }
+
     fn file_failed(&self, path: &Path, error: impl std::fmt::Display, window: &mut Window, cx: &mut App) {
         let text = fill(t(Msg::NoticeFileFailed), &[("name", &display_name(path)), ("error", &error)]);
         self.notify_user(NotificationType::Error, text, window, cx);

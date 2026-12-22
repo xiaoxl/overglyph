@@ -94,6 +94,7 @@ folder = "Plain Folder"
 auto = "Auto-detect ({kind})"
 
 [pdf]
+find = "Find in PDF"
 sync = "Sync"
 fit_width = "Fit Width"
 outdated = "Build failed: this may be incomplete or out of date"

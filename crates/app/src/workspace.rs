@@ -1,5 +1,6 @@
 //! 一个窗口：菜单栏、侧栏、标签区、状态栏，以及打开、保存、关闭的流程。
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -29,6 +30,7 @@ use triscript_tex::log::Level;
 use triscript_tex::target;
 
 use crate::actions::*;
+use crate::complete::Library;
 use crate::editor::{Source, Tab, TabEvent};
 use crate::find::{Find, FindEvent};
 use crate::markdown::{MarkdownEvent, MarkdownView};
@@ -96,6 +98,9 @@ pub struct Workspace {
     synced: Option<(EntityId, std::ops::RangeInclusive<usize>)>,
     outline: Entity<Outline>,
     find: Entity<Find>,
+    /// 补全用的标签、文献和文件。
+    library: Rc<RefCell<Library>>,
+    indexing: Task<()>,
     watch: Option<Watch>,
     watching: Task<()>,
     tabs: Vec<Entity<Tab>>,
@@ -204,6 +209,8 @@ impl Workspace {
             synced: None,
             outline,
             find,
+            library: Rc::default(),
+            indexing: Task::ready(()),
             watch: None,
             watching: Task::ready(()),
             tabs: vec![],
@@ -340,6 +347,7 @@ impl Workspace {
             self.classify(&tab, cx);
         }
         self.detect(cx);
+        self.update_library(cx);
         let files = project.files.clone();
         let result = cx.global_mut::<Session>().remember_project(project, true);
         self.report_state(result, window, cx);
@@ -498,7 +506,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Tab> {
-        let tab = cx.new(|cx| Tab::new(source, window, cx));
+        let library = self.library.clone();
+        let tab = cx.new(|cx| Tab::new(source, library, window, cx));
         self.classify(&tab, cx);
         self._subscriptions.push(cx.subscribe_in(&tab, window, |this, tab, event, window, cx| match event {
             TabEvent::Focused => this.activate(tab.clone(), window, cx),
@@ -732,6 +741,7 @@ impl Workspace {
         self.files.update(cx, |files, cx| files.refresh(cx));
         self.references.update(cx, |files, cx| files.refresh(cx));
         self.detect(cx);
+        self.update_library(cx);
     }
 
     /// 重新看看是什么项目。
@@ -1072,6 +1082,7 @@ impl Workspace {
                         this.remember(window, cx);
                     } else {
                         this.detect(cx);
+                        this.update_library(cx);
                     }
                     let auto = cx.global::<Session>().auto_build && !this.saving_all && !this.closing;
                     if auto && this.builds_on_save(&path) && !tab.read(cx).reference {

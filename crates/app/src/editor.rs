@@ -9,7 +9,7 @@ use std::time::Duration;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::input::{
-    Editor, EditorState, InputEvent, LineDecoration, LineDecorationProvider, Position, Rope,
+    Editor, EditorState, InputEvent, LineDecoration, LineDecorationProvider, Rope, highlight_contains,
 };
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -19,6 +19,7 @@ use triscript_core::file::{Format, Loaded, Stamp};
 use triscript_core::language::Language;
 use triscript_core::recovery::Draft;
 
+use crate::complete::{Completer, Library, Place};
 use crate::preview::mark_color;
 use crate::session::Session;
 
@@ -82,6 +83,8 @@ pub struct Tab {
     pub reference: bool,
     /// 是参考文件，但用户说了要改。
     pub allowed: bool,
+    /// 补全要知道的格式和位置。
+    place: Rc<RefCell<Place>>,
     /// 要滚到这一行在顶端，还能试几帧。
     scroll: Option<(usize, u8)>,
     /// 和 PDF 上选中的内容对应的行，从 0 开始，已排序。
@@ -99,7 +102,7 @@ impl EventEmitter<PanelEvent> for Tab {}
 
 impl Tab {
     /// 建一个标签。
-    pub fn new(source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(source: Source, library: Rc<RefCell<Library>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let id = cx.global_mut::<Session>().next_id();
         let wrap = cx.global::<Session>().wrap;
         let recovered = matches!(source, Source::Draft(..));
@@ -119,7 +122,15 @@ impl Tab {
         });
         let marks = Rc::new(RefCell::new(vec![]));
         let provider = Rc::new(Marks(marks.clone()));
-        editor.update(cx, |e, cx| drop(e.create_line_decorations_collection(provider, cx)));
+        let place = Rc::new(RefCell::new(Place { language, path: path.clone() }));
+        let completer = Rc::new(Completer { library, place: place.clone() });
+        editor.update(cx, |e, cx| {
+            drop(e.create_line_decorations_collection(provider, cx));
+            let lsp = e.lsp_mut();
+            lsp.completion_provider = Some(completer);
+            lsp.completion_menu.max_width = px(480.);
+            lsp.set_completion_highlighter(Rc::new(highlight_contains));
+        });
         let subscriptions = vec![cx.subscribe(&editor, |this, _, event, cx| match event {
             InputEvent::Change => this.edited(cx),
             InputEvent::Focus => cx.emit(TabEvent::Focused),
@@ -137,6 +148,7 @@ impl Tab {
             conflict: false,
             reference: false,
             allowed: false,
+            place,
             scroll: None,
             marks,
             saved,
@@ -166,14 +178,12 @@ impl Tab {
         if self.marks.replace(lines).is_empty() && first.is_none() {
             return;
         }
-        self.editor.update(cx, |e, cx| {
-            if let Some(first) = first
-                && e.visible_row_range().is_some_and(|seen| !seen.contains(&first))
-            {
-                e.set_cursor_position(Position::new(first as u32, 0), window, cx);
-            }
-            cx.notify();
-        });
+        self.editor.update(cx, |_, cx| cx.notify());
+        let seen = self.editor.read(cx).visible_row_range();
+        if let Some(first) = first.filter(|first| seen.is_some_and(|seen| !seen.contains(first))) {
+            // 不动光标：那样会把焦点从 PDF 抢过来
+            self.scroll_to_line(first.saturating_sub(5), window, cx);
+        }
     }
 
     /// 滚到这一行（从 0 开始）在顶端，光标不动。
@@ -289,6 +299,7 @@ impl Tab {
             self.language = language;
             self.editor.update(cx, |e, cx| e.set_highlighter(language.id(), cx));
         }
+        *self.place.borrow_mut() = Place { language, path: Some(path.clone()) };
         self.path = Some(path);
         self.saved = Some(text);
         self.stamp = Some(stamp);
@@ -306,6 +317,7 @@ impl Tab {
             self.language = language;
             self.editor.update(cx, |e, cx| e.set_highlighter(language.id(), cx));
         }
+        *self.place.borrow_mut() = Place { language, path: Some(path.clone()) };
         self.path = Some(path);
         if self.dirty {
             self.write_draft(cx);

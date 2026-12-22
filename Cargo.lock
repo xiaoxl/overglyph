@@ -8780,6 +8780,7 @@ dependencies = [
 name = "triscript"
 version = "0.0.1"
 dependencies = [
+ "anyhow",
  "async-channel",
  "codebook-tree-sitter-latex",
  "gpui-kit",
@@ -8787,6 +8788,7 @@ dependencies = [
  "host",
  "i18n",
  "image",
+ "lsp-types",
  "notify",
  "ratex-font",
  "ratex-katex-fonts",
@@ -8833,6 +8835,7 @@ name = "triscript-pdf"
 version = "0.0.1"
 dependencies = [
  "hayro",
+ "tempfile",
 ]
 
 [[package]]
