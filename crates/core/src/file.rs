@@ -135,6 +135,11 @@ pub fn load(path: &Path) -> Result<Loaded, LoadError> {
     })
 }
 
+/// 不在磁盘上的内容，例如以前的版本。换行统一成 `\n`；不是文本时是 `None`。
+pub fn text(bytes: &[u8]) -> Option<String> {
+    (bytes.len() as u64 <= MAX_BYTES).then(|| decode(bytes))?.map(|(text, _)| text.replace("\r\n", "\n"))
+}
+
 fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
     if bytes.contains(&0) {
         return None;

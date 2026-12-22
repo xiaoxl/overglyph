@@ -8822,6 +8822,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "triscript-git"
+version = "0.0.1"
+dependencies = [
+ "host",
+ "similar",
+ "tempfile",
+ "triscript-core",
+]
+
+[[package]]
 name = "triscript-math"
 version = "0.0.1"
 dependencies = [

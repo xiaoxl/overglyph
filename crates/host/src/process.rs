@@ -1,7 +1,7 @@
 //! 运行外部程序：可以取消，取消时连同它启动的程序一起结束。
 
-use std::io::{self, Read as _};
-use std::process::{Command, Stdio};
+use std::io::{self, Read as _, Write as _};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 /// 没能运行到结束。
@@ -43,35 +43,72 @@ impl Cancel {
     }
 }
 
+/// 分开的两种输出。
+#[derive(Debug, Default)]
+pub struct Output {
+    /// 是否成功。
+    pub ok: bool,
+    /// 标准输出。
+    pub out: Vec<u8>,
+    /// 标准错误。
+    pub err: Vec<u8>,
+}
+
+fn start(command: &mut Command, cancel: &Cancel) -> Result<Child, Failure> {
+    let mut state = cancel.0.lock().unwrap();
+    if state.cancelled {
+        return Err(Failure::Cancelled);
+    }
+    let child = command.spawn().map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => Failure::NotFound,
+        _ => Failure::Io(e),
+    })?;
+    state.running = Some(child.id());
+    Ok(child)
+}
+
+/// 所有输出都读完以后，等它结束。
+fn finish(child: &mut Child, cancel: &Cancel) -> Result<bool, Failure> {
+    let mut state = cancel.0.lock().unwrap();
+    state.running = None;
+    let status = child.wait();
+    if state.cancelled { Err(Failure::Cancelled) } else { Ok(status.map_err(Failure::Io)?.success()) }
+}
+
+/// 把 `input` 交给程序，运行到结束，两种输出分开返回。
+pub fn output(mut command: Command, input: &[u8], cancel: &Cancel) -> Result<Output, Failure> {
+    own_group(&mut command);
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = start(&mut command, cancel)?;
+    let (mut stdin, mut stdout, mut stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let (mut out, mut err) = (vec![], vec![]);
+    // 三边要同时进行，否则一边满了就会互相等
+    let read = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            // 程序不一定会读完，它自己会报告原因
+            stdin.take().map(|mut stdin| stdin.write_all(input))
+        });
+        scope.spawn(|| stderr.as_mut().map(|stderr| stderr.read_to_end(&mut err)));
+        stdout.as_mut().map(|stdout| stdout.read_to_end(&mut out)).transpose()
+    });
+    let ok = finish(&mut child, cancel)?;
+    read.map_err(Failure::Io)?;
+    Ok(Output { ok, out, err })
+}
+
 /// 运行到结束，返回是否成功和所有输出。
 pub fn run(mut command: Command, cancel: &Cancel) -> Result<(bool, Vec<u8>), Failure> {
     own_group(&mut command);
     let (mut from, to) = io::pipe().map_err(Failure::Io)?;
     command.stdin(Stdio::null()).stdout(to.try_clone().map_err(Failure::Io)?).stderr(to);
-    let mut child = {
-        let mut state = cancel.0.lock().unwrap();
-        if state.cancelled {
-            return Err(Failure::Cancelled);
-        }
-        let child = command.spawn().map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => Failure::NotFound,
-            _ => Failure::Io(e),
-        })?;
-        state.running = Some(child.id());
-        child
-    };
+    let mut child = start(&mut command, cancel)?;
     // 我们手里的写端要关掉，否则永远读不完
     drop(command);
     let mut output = vec![];
     let read = from.read_to_end(&mut output);
-    let mut state = cancel.0.lock().unwrap();
-    state.running = None;
-    let status = child.wait();
-    if state.cancelled {
-        return Err(Failure::Cancelled);
-    }
+    let ok = finish(&mut child, cancel)?;
     read.map_err(Failure::Io)?;
-    Ok((status.map_err(Failure::Io)?.success(), output))
+    Ok((ok, output))
 }
 
 #[cfg(windows)]
