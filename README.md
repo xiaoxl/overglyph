@@ -2,16 +2,16 @@
 
 用 Rust 写的 LaTeX、Markdown 和 Quarto 编辑器。目前可以：
 
-- 编辑：多标签、拆分、崩溃恢复，项目和参考文件夹，整个文件夹的搜索，文件树里新建、改名和删除
-- LaTeX：编译、问题列表、PDF 和正文互相定位；命令、环境、引用、文献和文件名的补全
+- 编辑：自动保存，多标签、拆分、崩溃恢复，项目和参考文件夹，整个文件夹的搜索，文件树里新建、改名和删除
+- LaTeX：保存后自动编译、问题列表、PDF 和正文互相定位；命令、环境、引用、文献和文件名的补全
 - PDF：搜索、复制文字、点击链接
-- Markdown 和 Quarto：带公式的即时预览；Quarto 渲染成网页或 PDF
+- Markdown 和 Quarto：带公式的即时预览；Quarto 保存后自动渲染成网页或 PDF
 
 设计和没做完的部分见 [设计文档](docs/DESIGN.md)。
 
 ## Windows 版
 
-每次推送后由 GitHub Actions 生成：打开仓库的 Actions 页，点最近一次成功的 Windows 运行，在底部的 Artifacts 里下载 `Triscript-windows-x64`。程序没有签名，第一次运行时 Windows 可能会警告。
+在仓库的 Releases 页下载，解压后运行 `Triscript.exe`，不用安装。每次推送后的最新构建在 Actions 页里，点进一次成功的运行，在底部的 Artifacts 下载。程序没有签名，第一次运行时 Windows 可能会警告。
 
 ## 从源码运行
 

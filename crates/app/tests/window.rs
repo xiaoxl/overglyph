@@ -42,6 +42,8 @@ impl App0 {
         let mut state = host::state::State::load(dir.path().join("state.json")).unwrap().state;
         // 预览会多占一个分区，只在测它的时候打开
         state.set("preview", false.into()).unwrap();
+        // 只在测它的时候打开，免得别的测试等着等着就存了
+        state.set("auto_save", false.into()).unwrap();
         cx.update(|cx| {
             gpui_kit::init(cx);
             triscript::init(Session::new(Some(state), Some(recovery)), cx);
@@ -918,4 +920,74 @@ async fn finds_and_copies_in_the_pdf(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(app.window, "escape");
     cx.run_until_parked();
     assert_eq!(found(cx), None);
+}
+
+#[gpui_kit::test]
+async fn saves_after_a_pause(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    app.act(cx, ToggleAutoSave);
+    let path = app.file("a.md", "one\n");
+    app.open(cx, &[&path]);
+    let wait = |cx: &mut TestAppContext, ms| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.run_until_parked();
+    };
+    app.type_text(cx, "X");
+    wait(cx, 1500);
+    app.type_text(cx, "Y");
+    wait(cx, 1500);
+    assert_eq!(read(&path), "one\n", "还在写");
+    wait(cx, 600);
+    assert_eq!((read(&path), app.dirty(cx)), ("XYone\n".into(), false));
+
+    // 别的程序改过的不覆盖，也不弹窗
+    app.type_text(cx, "Z");
+    std::fs::write(&path, "other\n").unwrap();
+    wait(cx, 2100);
+    wait(cx, 2100);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!((read(&path), app.dirty(cx)), ("other\n".into(), true));
+
+    // 没有名字的新文件不自动存
+    app.act(cx, NewFile);
+    app.type_text(cx, "new");
+    wait(cx, 2100);
+    assert!(!cx.has_pending_prompt() && app.dirty(cx));
+}
+
+#[gpui_kit::test]
+async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    app.act(cx, ToggleAutoSave);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let text = "One.\n\\newpage\nTwo.\n\\end{document}\n";
+    app.file("p/main.tex", "\\documentclass{article}\n\\begin{document}\n\\input{body}\n");
+    let body = app.file("p/body.tex", text);
+    app.open(cx, &[body.parent().unwrap(), &body]);
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    cx.run_until_parked();
+    settle(cx);
+    let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
+    let state = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(2100));
+        cx.run_until_parked();
+        settle(cx);
+        let errors = app.workspace.read_with(cx, |w, cx| {
+            assert!(!w.dock().read(cx).is_dock_open(DockPlacement::Bottom), "写的时候不弹出问题面板");
+            w.problems().read(cx).count(triscript_tex::log::Level::Error)
+        });
+        (errors, pdf.read_with(cx, |pdf, _| pdf.page_count()))
+    };
+    assert_eq!(state(cx), (0, 2));
+    // 写到一半：只排得出一页，仍然显示完整的那一份
+    app.type_text(cx, "\\oops\\end{document}");
+    assert_eq!(state(cx), (1, 2));
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    editor.update(cx, |e, cx| e.set_selected_range(0..e.value().len(), cx));
+    app.type_text(cx, "One.\\newpage Two.\\newpage Three.\\end{document}");
+    assert_eq!(state(cx), (0, 3));
 }

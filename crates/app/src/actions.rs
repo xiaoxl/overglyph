@@ -44,6 +44,8 @@ actions!(
         ToggleAutoBuild,
         /// 在 PDF 里找到光标所在的行。
         ShowInPdf,
+        /// 开关自动保存。
+        ToggleAutoSave,
         /// 在 PDF 里搜索。
         FindPdf,
         /// 复制 PDF 里选中的文字。
@@ -125,6 +127,7 @@ pub fn bind_keys(cx: &mut App) {
 pub fn set_menus(cx: &mut App) {
     let session = cx.global::<Session>();
     let (wrap, auto_build, sync) = (session.wrap, session.auto_build, session.sync);
+    let auto_save = session.auto_save;
     let recent: Vec<_> = session.projects().iter().take(RECENT).map(|p| p.path.clone()).collect();
     let menus = || {
         let item = |msg, action: &dyn Action| {
@@ -151,6 +154,7 @@ pub fn set_menus(cx: &mut App) {
                 sep(),
                 item(Msg::CommandSave, &Save),
                 item(Msg::CommandSaveAs, &SaveAs),
+                item(Msg::CommandAutoSave, &ToggleAutoSave).checked(auto_save),
                 sep(),
                 item(Msg::CommandCloseTab, &CloseTab),
                 item(Msg::CommandQuit, &Quit),

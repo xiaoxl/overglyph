@@ -70,6 +70,7 @@ pub struct PdfView {
     /// 点链接之前的位置。
     back: Option<Point<Pixels>>,
     _pages: Option<Task<()>>,
+    _opening: Option<Task<()>>,
 }
 
 /// 搜索栏。
@@ -171,6 +172,7 @@ impl PdfView {
             on_link: false,
             back: None,
             _pages: None,
+            _opening: None,
         };
         view.reload(false, cx);
         view
@@ -209,12 +211,14 @@ impl PdfView {
             // 没有对应关系也能看
             Ok::<_, String>((document, SyncTex::open(&path).ok().flatten()))
         });
-        self._pages = Some(cx.spawn(async move |this, cx| {
+        self._opening = Some(cx.spawn(async move |this, cx| {
             let opened = work.await;
-            let ready = this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| {
                 cx.notify();
                 this.outdated = outdated;
                 match opened {
+                    // 写到一半时常常只排出前面几页，这时接着显示完整的那一份
+                    Ok((document, _)) if outdated && document.pages().len() < this.pages.len() => {}
                     Ok((document, sync)) => {
                         this.pages = document.pages().to_vec();
                         this.document = Some(document);
@@ -228,15 +232,19 @@ impl PdfView {
                         for image in this.images.values_mut() {
                             image.0 = 0;
                         }
+                        // 换了文档才换接收画面的任务，否则旧的往下滚时没有人画
+                        this.receive(bitmaps, cx);
                     }
                     // 有旧的就接着显示旧的
                     Err(_) if this.document.is_some() => this.outdated = true,
                     Err(e) => this.error = Some(e),
                 }
             });
-            if ready.is_err() {
-                return;
-            }
+        }));
+    }
+
+    fn receive(&mut self, bitmaps: async_channel::Receiver<Ready>, cx: &mut Context<Self>) {
+        self._pages = Some(cx.spawn(async move |this, cx| {
             while let Ok(ready) = bitmaps.recv().await {
                 let update = this.update(cx, |this, cx| match ready {
                     Ready::Image(bitmap) => this.drawn(bitmap, cx),

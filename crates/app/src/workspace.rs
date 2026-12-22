@@ -57,6 +57,17 @@ enum BuildState {
     Failed,
 }
 
+/// 怎么保存。
+#[derive(Clone, Copy, PartialEq)]
+enum Saving {
+    /// 用户要求的，有问题就问。
+    Asked,
+    /// 存到别处。
+    As,
+    /// 自动的，不打扰用户；要问才能存的就先不存。
+    Auto,
+}
+
 /// 要记住的东西：打开着什么。
 struct Memory {
     files: Vec<PathBuf>,
@@ -94,6 +105,12 @@ pub struct Workspace {
     /// 取消最近一次编译。
     cancel: Cancel,
     build_task: Task<()>,
+    /// 正在编译时又存了，编译完再来一次。
+    build_again: bool,
+    /// 问题面板是我们打开的，改好了就收起来。
+    opened_problems: bool,
+    /// 上次渲染哪个文件用了多久，决定保存时要不要再运行它的代码。
+    render_time: Option<(PathBuf, Duration)>,
     /// 上次按哪个标签的哪些行去 PDF 里找过。
     synced: Option<(EntityId, std::ops::RangeInclusive<usize>)>,
     outline: Entity<Outline>,
@@ -174,6 +191,11 @@ impl Workspace {
                 if window.is_window_active() {
                     this.refresh_files(cx);
                     this.check_disk(window, cx);
+                } else {
+                    // 去看别的窗口了，不用等
+                    for tab in this.tabs.clone() {
+                        this.auto_save(&tab, window, cx);
+                    }
                 }
             }),
         ];
@@ -206,6 +228,9 @@ impl Workspace {
             build: BuildState::Idle,
             cancel: Cancel::default(),
             build_task: Task::ready(()),
+            build_again: false,
+            opened_problems: false,
+            render_time: None,
             synced: None,
             outline,
             find,
@@ -526,6 +551,7 @@ impl Workspace {
                 cx.notify();
             }
             TabEvent::Close => this.close(vec![tab.clone()], window, cx).detach(),
+            TabEvent::AutoSave => this.auto_save(tab, window, cx),
             TabEvent::AllowEdit => this.allow_edit(tab, window, cx),
         }));
         // 状态栏的行列；光标闪烁也会触发，但那时窗口本来就要重画
@@ -1011,21 +1037,45 @@ impl Workspace {
     pub fn save(&mut self, tab: Entity<Tab>, save_as: bool, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         cx.spawn_in(window, async move |this, cx| {
             // 出错只可能是窗口已经关了
-            Self::save_steps(&this, &tab, save_as, cx).await.unwrap_or(false)
+            let how = if save_as { Saving::As } else { Saving::Asked };
+            Self::save_steps(&this, &tab, how, cx).await.unwrap_or(false)
         })
+    }
+
+    /// 自动保存：只存有名字、改过、磁盘上也没有被别人改过的。
+    fn auto_save(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
+        let ready = {
+            let tab = tab.read(cx);
+            tab.dirty() && tab.path.is_some() && !tab.conflict && tab.stamp.is_some()
+        };
+        if !ready || self.closing || !cx.global::<Session>().auto_save {
+            return;
+        }
+        let tab = tab.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let _ = Self::save_steps(&this, &tab, Saving::Auto, cx).await;
+        })
+        .detach();
+    }
+
+    fn toggle_auto_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on = !cx.global::<Session>().auto_save;
+        cx.global_mut::<Session>().auto_save = on;
+        self.set_state("auto_save", on.into(), window, cx);
+        self.refresh_menus(cx);
     }
 
     async fn save_steps(
         this: &WeakEntity<Self>,
         tab: &Entity<Tab>,
-        save_as: bool,
+        how: Saving,
         cx: &mut AsyncWindowContext,
     ) -> Result<bool> {
-        if tab.read_with(cx, |tab, _| tab.saving || (tab.locked() && !save_as)) {
+        if tab.read_with(cx, |tab, _| tab.saving || (tab.locked() && how != Saving::As)) {
             return Ok(false);
         }
         let (old, stamp, name) = tab.read_with(cx, |tab, _| (tab.path.clone(), tab.stamp, tab.name()));
-        let path = match old.clone().filter(|_| !save_as) {
+        let path = match old.clone().filter(|_| how != Saving::As) {
             Some(path) => {
                 // 磁盘上的文件和我们上次见到的不同，就先问
                 let checked = cx.background_spawn({
@@ -1039,6 +1089,11 @@ impl Workspace {
                 });
                 // 查不了就不拦：真有问题的话，下面写文件也会失败并报告
                 if checked.await.unwrap_or(false) {
+                    if how == Saving::Auto {
+                        // 提示用户，等用户自己决定
+                        this.update_in(cx, |this, window, cx| this.check_disk(window, cx))?;
+                        return Ok(false);
+                    }
                     let answer = this.update_in(cx, |_, window, cx| {
                         window.prompt(
                             PromptLevel::Warning,
@@ -1073,7 +1128,14 @@ impl Workspace {
             tab.update(cx, |tab, _| tab.saving = false);
             match result {
                 Ok(stamp) => {
-                    tab.update(cx, |tab, cx| tab.saved(path.clone(), text, stamp, cx));
+                    tab.update(cx, |tab, cx| {
+                        tab.save_failed = false;
+                        tab.saved(path.clone(), text, stamp, cx);
+                        // 存的时候又改了
+                        if tab.dirty() {
+                            tab.save_later(cx);
+                        }
+                    });
                     if old.as_ref() != Some(&path) {
                         // 用户自己选的位置，在项目以外也接着改
                         tab.update(cx, |tab, _| tab.allowed = true);
@@ -1090,7 +1152,9 @@ impl Workspace {
                     }
                     true
                 }
+                Err(_) if how == Saving::Auto && tab.read(cx).save_failed => false,
                 Err(e) => {
+                    tab.update(cx, |tab, _| tab.save_failed = how == Saving::Auto);
                     let text = fill(t(Msg::NoticeSaveFailed), &[("name", &display_name(&path)), ("error", &e)]);
                     this.notify_user(NotificationType::Error, text, window, cx);
                     false
@@ -1605,6 +1669,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &Build, window, cx| this.build(true, window, cx)))
             .on_action(cx.listener(|this, _: &CancelBuild, _, cx| this.cancel_build(cx)))
             .on_action(cx.listener(|this, _: &ToggleAutoBuild, window, cx| this.toggle_auto_build(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleAutoSave, window, cx| this.toggle_auto_save(window, cx)))
             .on_action(cx.listener(|this, _: &ShowInPdf, window, cx| this.show_in_pdf(window, cx)))
             .on_action(cx.listener(|this, _: &FindInFiles, window, cx| this.find_in_files(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleWeb, window, cx| this.toggle_web(window, cx)))

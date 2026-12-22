@@ -46,6 +46,8 @@ jobs:
           $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
           [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
           $image.Save("$PWD/screenshot.png")
+          # 下载不了附件时，可以从日志里还原
+          "SCREENSHOT:" + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/screenshot.png"))
           if (-not $alive) { throw "程序退出了，代码 $($app.ExitCode)" }
           "内存 {0:N0} MB" -f ((Get-Process -Id $app.Id).WorkingSet64 / 1MB)
           Stop-Process -Id $app.Id
@@ -79,3 +81,24 @@ jobs:
           key: test-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: test-
       - run: cargo test --locked --workspace --exclude phase0 --no-fail-fast
+
+  # 提交说明里有 [release] 时，测试和构建都成功以后，按 Cargo.toml 里的版本打标签并发布
+  release:
+    if: contains(github.event.head_commit.message, '[release]')
+    needs: [exe, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Triscript-windows-x64
+          path: Triscript
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          zip -r "Triscript-$version-windows-x64.zip" Triscript
+          gh release create "v$version" "Triscript-$version-windows-x64.zip" \
+            --target "$GITHUB_SHA" --title "Triscript $version" --notes-file docs/releases/$version.md

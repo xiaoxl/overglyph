@@ -26,6 +26,9 @@ use crate::session::Session;
 /// 停止输入多久后写恢复文件。
 const DRAFT_DELAY: Duration = Duration::from_secs(1);
 
+/// 停止输入多久后自动保存。
+const SAVE_DELAY: Duration = Duration::from_secs(2);
+
 /// 文档从哪里来。
 pub enum Source {
     /// 新文件，带编号。
@@ -57,6 +60,8 @@ pub enum TabEvent {
     Changed,
     /// 用户点了关闭。
     Close,
+    /// 停止输入一会儿了，可以自动保存。
+    AutoSave,
     /// 用户要改这个参考文件。
     AllowEdit,
 }
@@ -94,6 +99,9 @@ pub struct Tab {
     number: usize,
     dirty: bool,
     draft_timer: Option<Task<()>>,
+    save_timer: Option<Task<()>>,
+    /// 上次自动保存没有成功，已经说过了。
+    pub save_failed: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -155,6 +163,8 @@ impl Tab {
             number,
             dirty: false,
             draft_timer: None,
+            save_timer: None,
+            save_failed: false,
             _subscriptions: subscriptions,
         };
         tab.dirty = tab.differs(cx);
@@ -261,7 +271,18 @@ impl Tab {
                 cx.background_executor().timer(DRAFT_DELAY).await;
                 let _ = this.update(cx, |this, cx| this.write_draft(cx));
             }));
+            self.save_later(cx);
+        } else {
+            self.save_timer = None;
         }
+    }
+
+    /// 过一会儿自动保存。
+    pub fn save_later(&mut self, cx: &mut Context<Self>) {
+        self.save_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_DELAY).await;
+            let _ = this.update(cx, |_, cx| cx.emit(TabEvent::AutoSave));
+        }));
     }
 
     fn refresh_dirty(&mut self, cx: &mut Context<Self>) {

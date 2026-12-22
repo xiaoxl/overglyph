@@ -1,5 +1,7 @@
 //! 编译和渲染：LaTeX、Quarto，以及直接显示的网页。
 
+use std::time::Instant;
+
 use triscript_core::language::Language;
 use triscript_quarto as quarto;
 use triscript_tex::build;
@@ -49,6 +51,9 @@ fn render(input: &Path, cancel: &Cancel) -> Result<Built, Stopped> {
     Ok(Built { ok: output.ok, result: output.result, log: None, problems: output.problems })
 }
 
+/// 渲染比这个快，保存时就自动再跑一遍文档里的代码。
+const QUICK: Duration = Duration::from_secs(5);
+
 impl Workspace {
     /// 按正在写的文件和项目类型决定做什么。
     fn job(&self, cx: &App) -> Option<Job> {
@@ -72,7 +77,7 @@ impl Workspace {
 
     /// 保存这个文件以后要不要自动编译。
     pub(super) fn builds_on_save(&self, path: &Path) -> bool {
-        is_tex_source(path) || self.rendered.as_deref() == Some(path)
+        is_tex_source(path) || has_extension(path, &["qmd"]) || self.rendered.as_deref() == Some(path)
     }
 
     /// 编译或渲染。`asked`：是用户点的，不是保存引起的。
@@ -89,12 +94,23 @@ impl Workspace {
             }
             return;
         };
-        // 代码可能要跑很久，只在用户要求时才跑
+        if !asked && self.build == BuildState::Running {
+            // 不打断：一直写的话，长的文档就永远编译不完
+            self.build_again = true;
+            return;
+        }
+        self.build_again = false;
+        // 代码可能要跑很久：用户渲染过一次，而且很快，保存时才再跑
         let has_code = |tab: &Entity<Tab>| {
             let text = tab.read(cx).text(cx).to_string();
             text.lines().any(|line| line.trim_start().starts_with("```{"))
         };
-        if !asked && matches!(job, Job::Quarto(_)) && self.active.as_ref().is_some_and(has_code) {
+        let quick = |path: &Path| self.render_time.as_ref().is_some_and(|(last, time)| last == path && *time < QUICK);
+        if !asked
+            && let Job::Quarto(path) = &job
+            && !quick(path)
+            && self.active.as_ref().is_some_and(has_code)
+        {
             return;
         }
         let active = self.active.as_ref().and_then(|tab| tab.read(cx).path.clone());
@@ -152,6 +168,7 @@ impl Workspace {
             if !started.unwrap_or(false) {
                 return;
             }
+            let page = matches!(job, Job::Quarto(_)).then(|| main.clone());
             let result = cx.background_spawn({
                 let cancel = cancel.clone();
                 async move {
@@ -161,11 +178,19 @@ impl Workspace {
                     }
                 }
             });
+            let started = Instant::now();
             let result = result.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // 已经有新的一次在等着，状态由它来改
                 if !cancel.cancelled() {
+                    if let Some(path) = page.filter(|_| result.as_ref().is_ok_and(|r| r.ok)) {
+                        this.render_time = Some((path, started.elapsed()));
+                    }
                     this.built(result, asked, window, cx);
+                    if std::mem::take(&mut this.build_again) {
+                        // 等这一步的任务结束，新的才能接着跑
+                        cx.defer_in(window, |this, window, cx| this.build(false, window, cx));
+                    }
                 }
             });
         });
@@ -224,9 +249,12 @@ impl Workspace {
         self.build = if output.ok { BuildState::Done } else { BuildState::Failed };
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
-        // 出错时打开问题面板，改好了再收起来；只有警告时不打扰
+        // 用户要编译时，出错就打开问题面板，改好了再收起来。自动编译常常是写到一半，只在状态栏里说
         let open = self.dock.read(cx).is_dock_open(DockPlacement::Bottom);
-        if failed != open {
+        if failed && asked && !open {
+            self.toggle_problems(window, cx);
+            self.opened_problems = true;
+        } else if !failed && std::mem::take(&mut self.opened_problems) && open {
             self.toggle_problems(window, cx);
         }
         match output.result {
