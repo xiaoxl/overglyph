@@ -1,0 +1,139 @@
+//! 整个程序共用的东西：程序状态、崩溃恢复、打开着的窗口。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use gpui_kit::*;
+use host::state::State;
+use latexmd_core::recovery::{Draft, Orphan, Recovery};
+use serde_json::Value;
+
+use crate::workspace::Workspace;
+
+/// 整个程序共用的东西。
+pub struct Session {
+    state: Option<State>,
+    /// 崩溃恢复；文件夹用不了时是 `None`。
+    pub recovery: Option<Drafts>,
+    /// 打开着的窗口。
+    pub windows: Vec<(AnyWindowHandle, WeakEntity<Workspace>)>,
+    /// 是否自动换行。
+    pub wrap: bool,
+    next_id: u64,
+}
+
+impl Global for Session {}
+
+impl Session {
+    /// `state` 和 `recovery` 可以没有，那时不记住状态、不能恢复。
+    pub fn new(state: Option<State>, recovery: Option<Recovery>) -> Session {
+        let wrap = state.as_ref().and_then(|s| s.get("wrap")?.as_bool()).unwrap_or(true);
+        Session { state, recovery: recovery.map(Drafts::start), windows: vec![], wrap, next_id: 0 }
+    }
+
+    /// 文档的编号，一次运行内不重复。
+    pub fn next_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    /// 读一项状态。
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.state.as_ref()?.get(key)
+    }
+
+    /// 记住一项状态。
+    pub fn set(&mut self, key: &str, value: Value) -> std::io::Result<()> {
+        self.state.as_mut().map_or(Ok(()), |s| s.set(key, value))
+    }
+
+    /// 恢复功能现在是不是好的。
+    pub fn recovery_works(&self) -> bool {
+        self.recovery.as_ref().is_some_and(|r| !r.failed.load(Ordering::Relaxed))
+    }
+}
+
+enum Job {
+    Write(u64, Draft),
+    Remove(u64),
+    Clean(Vec<Orphan>),
+    Flush(Sender<()>),
+}
+
+/// 写恢复文件的线程。所有写和删都排在一个队列里，所以先写后删不会颠倒。
+pub struct Drafts {
+    jobs: Sender<Job>,
+    failed: Arc<AtomicBool>,
+}
+
+impl Drafts {
+    fn start(recovery: Recovery) -> Drafts {
+        let (jobs, queue) = channel();
+        let failed = Arc::new(AtomicBool::new(false));
+        std::thread::spawn({
+            let failed = failed.clone();
+            move || run(&recovery, &queue, &failed)
+        });
+        Drafts { jobs, failed }
+    }
+
+    fn send(&self, job: Job) {
+        if self.jobs.send(job).is_err() {
+            self.failed.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// 存一份没保存的内容。
+    pub fn write(&self, id: u64, draft: Draft) {
+        self.send(Job::Write(id, draft));
+    }
+
+    /// 已经保存或放弃。
+    pub fn remove(&self, id: u64) {
+        self.send(Job::Remove(id));
+    }
+
+    /// 以前留下的内容已经重新存好，可以删掉旧的了。
+    pub fn clean(&self, orphans: Vec<Orphan>) {
+        self.send(Job::Clean(orphans));
+    }
+
+    /// 等前面的都做完，最多等两秒。退出前调用，否则已经放弃的内容下次又会冒出来。
+    pub fn flush(&self) {
+        let (done, wait) = channel();
+        self.send(Job::Flush(done));
+        let _ = wait.recv_timeout(Duration::from_secs(2));
+    }
+}
+
+fn run(recovery: &Recovery, queue: &Receiver<Job>, failed: &AtomicBool) {
+    for job in queue {
+        match job {
+            Job::Write(id, draft) => failed.store(recovery.write(id, &draft).is_err(), Ordering::Relaxed),
+            Job::Remove(id) => {
+                if recovery.remove(id).is_err() {
+                    failed.store(true, Ordering::Relaxed);
+                }
+            }
+            // 有一份没写成功时，旧的就是唯一的一份，留着
+            Job::Clean(orphans) => {
+                if !failed.load(Ordering::Relaxed) {
+                    for orphan in orphans {
+                        let _ = orphan.remove();
+                    }
+                }
+            }
+            Job::Flush(done) => {
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+/// 状态里的一个路径。
+pub fn path_from(value: &Value) -> Option<PathBuf> {
+    serde_json::from_value(value.clone()).ok()
+}

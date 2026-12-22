@@ -1,0 +1,7 @@
+//! 编辑器里不依赖界面的部分。
+
+pub mod file;
+pub mod folder;
+pub mod language;
+pub mod outline;
+pub mod recovery;

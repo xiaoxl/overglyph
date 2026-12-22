@@ -1,0 +1,25 @@
+[package]
+name = "latexmd"
+description = "LaTeX、Markdown、Quarto 编辑器"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+codebook-tree-sitter-latex = "=0.6.1"
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "tree-sitter-markdown", "tree-sitter-yaml", "tree-sitter-css", "tree-sitter-html", "tree-sitter-javascript", "tree-sitter-toml", "tree-sitter-python"] }
+host = { path = "../host" }
+i18n = { path = "../i18n" }
+latexmd-core = { path = "../core" }
+serde_json = "1"
+sys-locale = "0.3"
+
+[dev-dependencies]
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["test-support"] }
+tempfile = "3"
+tree-sitter = "0.27"
+
+[lints]
+workspace = true

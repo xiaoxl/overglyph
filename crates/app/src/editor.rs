@@ -1,0 +1,306 @@
+//! 一个标签：一份文档和它的编辑器。
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent, Rope};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use i18n::{Msg, fill, t};
+use latexmd_core::file::{Format, Loaded, Stamp};
+use latexmd_core::language::Language;
+use latexmd_core::recovery::Draft;
+
+use crate::session::Session;
+
+/// 停止输入多久后写恢复文件。
+const DRAFT_DELAY: Duration = Duration::from_secs(1);
+
+/// 文档从哪里来。
+pub enum Source {
+    /// 新文件，带编号。
+    New(usize),
+    /// 磁盘上的文件。
+    File(PathBuf, Loaded),
+    /// 上次没保存的内容。
+    Draft(Draft, usize),
+}
+
+/// 标签向窗口报告的事。
+pub enum TabEvent {
+    /// 编辑器得到焦点。
+    Focused,
+    /// 在它那一组里显示出来了。
+    Shown,
+    /// 内容、名字或保存状态变了。
+    Changed,
+    /// 用户点了关闭。
+    Close,
+}
+
+/// 一个标签。
+pub struct Tab {
+    /// 编号，也是恢复文件的编号。
+    pub id: u64,
+    /// 编辑器，内容在里面。
+    pub editor: Entity<EditorState>,
+    /// 磁盘上的位置；没存过的是 `None`。
+    pub path: Option<PathBuf>,
+    /// 编码和换行。
+    pub format: Format,
+    /// 上次读写时文件的样子。
+    pub stamp: Option<Stamp>,
+    /// 格式。
+    pub language: Language,
+    /// 正在写文件。
+    pub saving: bool,
+    /// 已经提醒过文件被别的程序改了。
+    pub conflict: bool,
+    /// 磁盘上的内容；`None` 表示磁盘上没有或已经不同，一定要保存。
+    saved: Option<Rope>,
+    number: usize,
+    dirty: bool,
+    draft_timer: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<TabEvent> for Tab {}
+impl EventEmitter<PanelEvent> for Tab {}
+
+impl Tab {
+    /// 建一个标签。
+    pub fn new(source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let id = cx.global_mut::<Session>().next_id();
+        let wrap = cx.global::<Session>().wrap;
+        let recovered = matches!(source, Source::Draft(..));
+        let (path, text, format, stamp, number) = match source {
+            Source::New(n) => (None, String::new(), Format::default(), None, n),
+            Source::File(path, l) => (Some(path), l.text, l.format, Some(l.stamp), 0),
+            Source::Draft(d, n) => (d.path, d.text, d.format, d.stamp, n),
+        };
+        let language = path.as_deref().map_or(Language::Markdown, Language::of);
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language(language.id())
+                .line_number(true)
+                .soft_wrap(wrap)
+                .searchable(true)
+                .default_value(text)
+        });
+        let subscriptions = vec![cx.subscribe(&editor, |this, _, event, cx| match event {
+            InputEvent::Change => this.edited(cx),
+            InputEvent::Focus => cx.emit(TabEvent::Focused),
+            _ => {}
+        })];
+        let saved = (!recovered).then(|| editor.read(cx).text().clone());
+        let mut tab = Tab {
+            id,
+            editor,
+            path,
+            format,
+            stamp,
+            language,
+            saving: false,
+            conflict: false,
+            saved,
+            number,
+            dirty: false,
+            draft_timer: None,
+            _subscriptions: subscriptions,
+        };
+        tab.dirty = tab.differs(cx);
+        if tab.dirty {
+            tab.write_draft(cx);
+        }
+        tab
+    }
+
+    /// 标签上的名字。
+    pub fn name(&self) -> SharedString {
+        match self.path.as_deref().and_then(Path::file_name) {
+            Some(name) => name.to_string_lossy().into_owned().into(),
+            None => fill(t(Msg::DocumentUntitled), &[("n", &self.number)]).into(),
+        }
+    }
+
+    /// 有没有没保存的修改。
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// 现在的内容。
+    pub fn text(&self, cx: &App) -> Rope {
+        self.editor.read(cx).text().clone()
+    }
+
+    fn differs(&self, cx: &App) -> bool {
+        let text = self.editor.read(cx).text();
+        // 空的新文件不值得问要不要保存
+        self.saved.as_ref().map_or(self.path.is_some() || text.len() > 0, |s| s.len() != text.len() || s != text)
+    }
+
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        self.refresh_dirty(cx);
+        if self.dirty {
+            self.draft_timer = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(DRAFT_DELAY).await;
+                let _ = this.update(cx, |this, cx| this.write_draft(cx));
+            }));
+        }
+    }
+
+    fn refresh_dirty(&mut self, cx: &mut Context<Self>) {
+        self.dirty = self.differs(cx);
+        if !self.dirty {
+            self.forget_draft(cx);
+        }
+        cx.emit(TabEvent::Changed);
+        cx.notify();
+    }
+
+    fn write_draft(&mut self, cx: &mut Context<Self>) {
+        if !self.dirty {
+            return;
+        }
+        let draft =
+            Draft { path: self.path.clone(), text: self.text(cx).to_string(), format: self.format, stamp: self.stamp };
+        if let Some(drafts) = &cx.global::<Session>().recovery {
+            drafts.write(self.id, draft);
+        }
+    }
+
+    /// 不再需要恢复：已经保存，或者用户放弃了。
+    pub fn forget_draft(&mut self, cx: &App) {
+        self.draft_timer = None;
+        if let Some(drafts) = &cx.global::<Session>().recovery {
+            drafts.remove(self.id);
+        }
+    }
+
+    /// 已经把 `text` 存进 `path`。存的过程中用户可能又改了，那时仍然算没保存。
+    pub fn saved(&mut self, path: PathBuf, text: Rope, stamp: Stamp, cx: &mut Context<Self>) {
+        let language = Language::of(&path);
+        if language != self.language {
+            self.language = language;
+            self.editor.update(cx, |e, cx| e.set_highlighter(language.id(), cx));
+        }
+        self.path = Some(path);
+        self.saved = Some(text);
+        self.stamp = Some(stamp);
+        self.conflict = false;
+        self.refresh_dirty(cx);
+        if self.dirty {
+            self.write_draft(cx);
+        }
+    }
+
+    /// 换成磁盘上的新内容，光标尽量留在原处。可以撤销。
+    pub fn reload(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.update(cx, |e, cx| {
+            let (at, scroll) = (e.cursor_position(), e.scroll_offset());
+            e.replace_all(loaded.text, window, cx);
+            let offset = gpui_kit::component::input::RopeExt::position_to_offset(e.text(), &at);
+            e.set_selected_range(offset..offset, cx);
+            e.set_scroll_offset(scroll, cx);
+        });
+        self.format = loaded.format;
+        self.stamp = Some(loaded.stamp);
+        self.saved = Some(self.text(cx));
+        self.conflict = false;
+        self.refresh_dirty(cx);
+    }
+
+    /// 文件从磁盘上消失了：这里是唯一的一份，要当成没保存。
+    pub fn deleted(&mut self, cx: &mut Context<Self>) {
+        self.saved = None;
+        self.stamp = None;
+        self.refresh_dirty(cx);
+        self.write_draft(cx);
+    }
+}
+
+impl Focusable for Tab {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.editor.focus_handle(cx)
+    }
+}
+
+impl BasePanel for Tab {
+    fn panel_name(&self) -> &'static str {
+        "Tab"
+    }
+
+    /// 界面库的关闭按钮不会先问要不要保存，所以用我们自己的，见 `title`。
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
+
+    fn zoomable(&self, _: &App) -> bool {
+        false
+    }
+
+    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+        if active {
+            cx.emit(TabEvent::Shown);
+        }
+    }
+}
+
+impl Panel for Tab {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let group = SharedString::from(format!("tab-{}", self.id));
+        let close = Button::new(("close-tab", self.id))
+            .ghost()
+            .xsmall()
+            .icon(IconName::Close)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(TabEvent::Close)));
+        // 没保存时显示圆点，鼠标移上去变成关闭按钮
+        let dot = div().size_2().rounded_full().bg(cx.theme().foreground);
+        h_flex().group(group.clone()).gap_1().child(self.name()).child(
+            div()
+                .relative()
+                .size_5()
+                .when(self.dirty, |d| {
+                    d.child(
+                        h_flex()
+                            .absolute()
+                            .inset_0()
+                            .justify_center()
+                            .child(dot)
+                            .group_hover(group.clone(), |s| s.invisible()),
+                    )
+                })
+                .child(
+                    h_flex()
+                        .absolute()
+                        .inset_0()
+                        .justify_center()
+                        .child(close)
+                        .when(self.dirty, |d| d.invisible().group_hover(group, |s| s.visible())),
+                ),
+        )
+    }
+
+    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
+        None
+    }
+
+    fn inner_padding(&self, _: &App) -> bool {
+        false
+    }
+}
+
+impl Render for Tab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().bg(cx.theme().background).child(
+            Editor::new(&self.editor)
+                .bordered(false)
+                .h(relative(1.))
+                .font_family(cx.theme().mono_font_family.clone())
+                .text_size(px(14.)),
+        )
+    }
+}

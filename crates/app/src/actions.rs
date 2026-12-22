@@ -1,0 +1,135 @@
+//! 所有命令，以及它们的快捷键和菜单。快捷键与 VS Code 一致。
+
+use gpui_kit::component::input::{Copy, Cut, Paste, Redo, Replace, Search, SelectAll, Undo};
+use gpui_kit::component::{ActiveTheme as _, GlobalState};
+use gpui_kit::*;
+use i18n::{Msg, t};
+
+actions!(
+    latexmd,
+    [
+        /// 新建文件。
+        NewFile,
+        /// 新建窗口。
+        NewWindow,
+        /// 选择文件并打开。
+        OpenFile,
+        /// 选择文件夹并打开。
+        OpenFolder,
+        /// 保存当前文件。
+        Save,
+        /// 换个名字保存当前文件。
+        SaveAs,
+        /// 关闭当前标签。
+        CloseTab,
+        /// 同一组的下一个标签。
+        NextTab,
+        /// 同一组的上一个标签。
+        PreviousTab,
+        /// 把当前标签移到右边的新分区。
+        SplitRight,
+        /// 把当前标签移到下边的新分区。
+        SplitDown,
+        /// 显示或隐藏侧栏。
+        ToggleSidebar,
+        /// 开关自动换行。
+        ToggleWrap,
+        /// 切换浅色和深色。
+        ToggleDark,
+        /// 切换界面语言。
+        SwitchLanguage,
+        /// 关闭所有窗口并退出。
+        Quit,
+    ]
+);
+
+/// 主修饰键：macOS 上是 Cmd，别的系统上是 Ctrl。
+#[cfg(target_os = "macos")]
+macro_rules! main {
+    ($key:literal) => {
+        concat!("cmd-", $key)
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! main {
+    ($key:literal) => {
+        concat!("ctrl-", $key)
+    };
+}
+
+/// 登记快捷键。
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new(main!("n"), NewFile, None),
+        KeyBinding::new(main!("shift-n"), NewWindow, None),
+        KeyBinding::new(main!("o"), OpenFile, None),
+        KeyBinding::new(concat!(main!("k"), " ", main!("o")), OpenFolder, None),
+        KeyBinding::new(main!("s"), Save, None),
+        KeyBinding::new(main!("shift-s"), SaveAs, None),
+        KeyBinding::new(main!("w"), CloseTab, None),
+        KeyBinding::new(main!("pagedown"), NextTab, None),
+        KeyBinding::new(main!("pageup"), PreviousTab, None),
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
+        KeyBinding::new(main!("\\"), SplitRight, None),
+        KeyBinding::new(main!("b"), ToggleSidebar, None),
+        KeyBinding::new("alt-z", ToggleWrap, None),
+        KeyBinding::new(main!("q"), Quit, None),
+    ]);
+}
+
+/// 按现在的语言和主题重建菜单。之后各窗口的菜单栏还要 `reload`。
+pub fn set_menus(wrap: bool, cx: &mut App) {
+    let menus = || {
+        let item = |msg, action: &dyn Action| {
+            let mut item = MenuItem::action(t(msg), NewFile);
+            if let MenuItem::Action { action: a, .. } = &mut item {
+                *a = action.boxed_clone();
+            }
+            item
+        };
+        let sep = MenuItem::separator;
+        vec![
+            Menu::new(t(Msg::MenuFile)).items([
+                item(Msg::CommandNewFile, &NewFile),
+                item(Msg::CommandNewWindow, &NewWindow),
+                sep(),
+                item(Msg::CommandOpenFile, &OpenFile),
+                item(Msg::CommandOpenFolder, &OpenFolder),
+                sep(),
+                item(Msg::CommandSave, &Save),
+                item(Msg::CommandSaveAs, &SaveAs),
+                sep(),
+                item(Msg::CommandCloseTab, &CloseTab),
+                item(Msg::CommandQuit, &Quit),
+            ]),
+            Menu::new(t(Msg::MenuEdit)).items([
+                item(Msg::CommandUndo, &Undo),
+                item(Msg::CommandRedo, &Redo),
+                sep(),
+                item(Msg::CommandCut, &Cut),
+                item(Msg::CommandCopy, &Copy),
+                item(Msg::CommandPaste, &Paste),
+                item(Msg::CommandSelectAll, &SelectAll),
+                sep(),
+                item(Msg::CommandFind, &Search),
+                item(Msg::CommandReplace, &Replace),
+            ]),
+            Menu::new(t(Msg::MenuView)).items([
+                item(Msg::CommandToggleSidebar, &ToggleSidebar),
+                item(Msg::CommandToggleWrap, &ToggleWrap).checked(wrap),
+                item(Msg::CommandToggleDark, &ToggleDark).checked(cx.theme().mode.is_dark()),
+                item(Msg::CommandLanguage, &SwitchLanguage),
+                sep(),
+                item(Msg::CommandNextTab, &NextTab),
+                item(Msg::CommandPreviousTab, &PreviousTab),
+                item(Msg::CommandSplitRight, &SplitRight),
+                item(Msg::CommandSplitDown, &SplitDown),
+            ]),
+        ]
+    };
+    let owned = menus().into_iter().map(Menu::owned).collect();
+    let native = menus();
+    GlobalState::global_mut(cx).set_app_menus(owned);
+    cx.set_menus(native);
+}

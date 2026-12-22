@@ -1,0 +1,20 @@
+[package]
+name = "latexmd-core"
+description = "文档的读写、语言识别、大纲和崩溃恢复，不依赖界面"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+encoding_rs = "0.8"
+host = { path = "../host" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

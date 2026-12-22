@@ -18,3 +18,70 @@ build_log = "编译日志"
 [status]
 position = "行 {line}，列 {column}"
 unsaved = "未保存"
+recovery_off = "崩溃恢复不可用"
+
+[command]
+new_file = "新建文件"
+new_window = "新建窗口"
+open_file = "打开文件…"
+open_folder = "打开文件夹…"
+save = "保存"
+save_as = "另存为…"
+close_tab = "关闭标签"
+quit = "退出"
+undo = "撤销"
+redo = "重做"
+cut = "剪切"
+copy = "复制"
+paste = "粘贴"
+select_all = "全选"
+find = "查找"
+replace = "替换"
+toggle_sidebar = "侧栏"
+toggle_wrap = "自动换行"
+toggle_dark = "深色"
+language = "English"
+next_tab = "下一个标签"
+previous_tab = "上一个标签"
+split_right = "把标签移到右边"
+split_down = "把标签移到下边"
+
+[document]
+untitled = "未命名-{n}"
+plain = "纯文本"
+
+[welcome]
+hint = "打开文件或文件夹开始"
+
+[outline]
+empty = "没有标题"
+
+[files]
+empty = "还没有打开文件夹"
+
+[prompt]
+unsaved_one = "要保存对“{name}”的修改吗？"
+unsaved_many = "有 {n} 个文件没有保存，要保存吗？"
+unsaved_detail = "不保存的话，这些修改会丢失。"
+save = "保存"
+discard = "不保存"
+cancel = "取消"
+changed = "“{name}”已经被其他程序修改"
+changed_detail = "覆盖会丢掉其他程序的修改。"
+overwrite = "覆盖"
+
+[notice]
+open_failed = "打不开“{name}”：{error}"
+save_failed = "没能保存“{name}”：{error}"
+too_large = "文件太大"
+not_text = "不是文本文件，或者编码不支持"
+mixed_newlines = "“{name}”混用了两种换行，保存时会统一"
+recovered = "找回了 {n} 个上次没有保存的文件"
+recovery_damaged = "有 {n} 个恢复文件读不出来，已留在 {path}"
+reloaded = "“{name}”被其他程序修改，已重新读取"
+changed_unsaved = "“{name}”被其他程序修改过，你这里也有没保存的修改；保存时会再问你"
+deleted = "“{name}”已经不在磁盘上，保存会重新创建"
+already_open = "“{name}”已经在另一个标签里打开"
+split_alone = "这一组只有一个标签，没有可以分开的"
+dialog_failed = "打不开选择文件的窗口：{error}"
+state_failed = "没能记住程序状态：{error}"

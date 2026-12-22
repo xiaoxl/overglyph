@@ -18,3 +18,70 @@ build_log = "Build Log"
 [status]
 position = "Ln {line}, Col {column}"
 unsaved = "Unsaved"
+recovery_off = "Crash recovery unavailable"
+
+[command]
+new_file = "New File"
+new_window = "New Window"
+open_file = "Open File…"
+open_folder = "Open Folder…"
+save = "Save"
+save_as = "Save As…"
+close_tab = "Close Tab"
+quit = "Quit"
+undo = "Undo"
+redo = "Redo"
+cut = "Cut"
+copy = "Copy"
+paste = "Paste"
+select_all = "Select All"
+find = "Find"
+replace = "Replace"
+toggle_sidebar = "Side Bar"
+toggle_wrap = "Word Wrap"
+toggle_dark = "Dark"
+language = "中文"
+next_tab = "Next Tab"
+previous_tab = "Previous Tab"
+split_right = "Move Tab Right"
+split_down = "Move Tab Down"
+
+[document]
+untitled = "Untitled-{n}"
+plain = "Plain Text"
+
+[welcome]
+hint = "Open a file or folder to start"
+
+[outline]
+empty = "No headings"
+
+[files]
+empty = "No folder open"
+
+[prompt]
+unsaved_one = "Save changes to “{name}”?"
+unsaved_many = "{n} files have unsaved changes. Save them?"
+unsaved_detail = "Changes will be lost if you don't save them."
+save = "Save"
+discard = "Don't Save"
+cancel = "Cancel"
+changed = "“{name}” was changed by another program"
+changed_detail = "Overwriting discards the other program's changes."
+overwrite = "Overwrite"
+
+[notice]
+open_failed = "Can't open “{name}”: {error}"
+save_failed = "Couldn't save “{name}”: {error}"
+too_large = "the file is too large"
+not_text = "not a text file, or its encoding isn't supported"
+mixed_newlines = "“{name}” mixes two kinds of line endings; saving will unify them"
+recovered = "Recovered {n} unsaved file(s) from last time"
+recovery_damaged = "{n} recovery file(s) couldn't be read and were left in {path}"
+reloaded = "“{name}” was changed by another program and has been reloaded"
+changed_unsaved = "“{name}” was changed by another program, and you have unsaved changes; you'll be asked when saving"
+deleted = "“{name}” is no longer on disk; saving will create it again"
+already_open = "“{name}” is already open in another tab"
+split_alone = "There is only one tab in this group, so nothing to split"
+dialog_failed = "Can't open the file dialog: {error}"
+state_failed = "Couldn't remember the program state: {error}"
