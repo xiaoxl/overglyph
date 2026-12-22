@@ -24,12 +24,22 @@ jobs:
           github-token: ${{ github.token }}
       - name: 安装 TeX
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl.exe -fsSL -o tex.zip https://github.com/rstudio/tinytex-releases/releases/download/daily/TinyTeX-1.zip
+          $assets = (Invoke-RestMethod https://api.github.com/repos/rstudio/tinytex-releases/releases/latest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }).assets
+          $assets.name
+          $pick = $assets | Where-Object { $_.name -match '^TinyTeX-1-.*(zip|exe)$' -and $_.name -notmatch 'linux|darwin|mac|arm' } | Select-Object -First 1
+          if (-not $pick) { throw "没有合适的文件" }
+          "用 $($pick.name)"
+          curl.exe -fsSL -o $pick.name $pick.browser_download_url
           if ($LASTEXITCODE) { throw "下载失败" }
-          Expand-Archive tex.zip C:/tex
+          New-Item -ItemType Directory C:/tex | Out-Null
+          7z x $pick.name -oC:/tex -y | Select-Object -Last 3
+          Get-ChildItem C:/tex
           $bin = (Get-ChildItem C:/tex -Recurse -Filter lualatex.exe | Select-Object -First 1).DirectoryName
           $bin >> $env:GITHUB_PATH
+          if (-not $bin) { throw "没有 lualatex" }
           & "$bin/latexmk.exe" --version
       - name: 操作
         shell: pwsh
