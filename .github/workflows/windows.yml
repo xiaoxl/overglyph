@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  # 让正在跑的跑完，下一次才有缓存可用
+  cancel-in-progress: false
 
 env:
   # 不需要用户另装 VC++ 运行库
