@@ -104,7 +104,11 @@ impl GitPanel {
                 cx.notify();
             }
         };
-        let mut subscriptions = vec![cx.subscribe(&message, move |_, _, event, cx| changed(cx, event))];
+        let mut subscriptions = vec![cx.subscribe(&message, move |this, _, event, cx| match event {
+            // 和 VS Code 一样，Ctrl+Enter 提交
+            InputEvent::PressEnter { secondary: true, .. } if this.can_commit(cx) => cx.emit(GitEvent::Commit),
+            _ => changed(cx, event),
+        })];
         let lines = [&name, &email, &url];
         subscriptions.extend(lines.map(|input| cx.subscribe(input, move |_, _, event, cx| changed(cx, event))));
         GitPanel {
@@ -221,6 +225,16 @@ impl GitPanel {
             self.left_out.insert(path.to_owned());
         }
         cx.notify();
+    }
+
+    fn can_commit(&self, cx: &App) -> bool {
+        let merging = self.ready().is_some_and(|(_, status)| status.merging);
+        !self.busy() && (merging || !self.chosen().is_empty()) && !self.message(cx).is_empty()
+    }
+
+    /// 把光标放进提交说明。
+    pub fn write_message(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.message.update(cx, |input, cx| input.focus(window, cx));
     }
 
     fn choose_all(&mut self, chosen: bool, cx: &mut Context<Self>) {
@@ -368,9 +382,12 @@ impl GitPanel {
     fn ready_view(&self, status: &Status, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let (all, chosen) = (status.files.len(), self.chosen().len());
-        let can_commit = !self.busy() && (chosen > 0 || status.merging) && !self.message(cx).is_empty();
         let label = if status.merging { t(Msg::GitCommitMerge) } else { t(Msg::GitCommit) };
-        let commit = self.button("git-commit", label, || GitEvent::Commit, cx).primary().disabled(!can_commit);
+        let commit = self
+            .button("git-commit", label, || GitEvent::Commit, cx)
+            .primary()
+            .disabled(!self.can_commit(cx))
+            .tooltip("Ctrl+Enter");
         let merging = status.merging.then(|| {
             v_flex()
                 .gap_1()

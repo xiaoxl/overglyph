@@ -101,6 +101,9 @@ impl Workspace {
             }
             dock.select_panel(panel, window, cx);
         });
+        if self.git.read(cx).ready().is_some() {
+            self.git.update(cx, |git, cx| git.write_message(window, cx));
+        }
         self.refresh_git(cx);
     }
 
@@ -132,7 +135,7 @@ impl Workspace {
         if self.git.read(cx).busy() {
             return;
         }
-        let Work { what, can_stop, save, run } = work;
+        let (root, Work { what, can_stop, save, run }) = (repo.root.clone(), work);
         self.git.update(cx, |git, cx| git.begin(what, can_stop, cx));
         let cancel = Cancel::default();
         self.git_cancel = cancel.clone();
@@ -144,7 +147,9 @@ impl Workspace {
             let result = cx.background_spawn(async move { run(&repo, &status, &cancel) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.git.update(cx, |git, cx| git.end(None, cx));
-                if let Some(error) = then(this, result, window, cx) {
+                // 做的时候换了项目，后面的事就和现在这个无关了
+                let same = this.git.read(cx).ready().is_some_and(|(repo, _)| repo.root == root);
+                if same && let Some(error) = then(this, result, window, cx) {
                     this.git.update(cx, |git, cx| git.end(Some(error), cx));
                 }
                 this.refresh_files(cx);

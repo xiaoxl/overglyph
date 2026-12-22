@@ -1109,6 +1109,18 @@ async fn keeps_a_paper_in_git(cx: &mut TestAppContext) {
     assert_eq!(app.git_files(cx), [added("x.md")]);
     assert_eq!(app.git(cx).read_with(cx, |git, cx| git.message(cx)), "", "提交以后说明清空");
 
+    app.git(cx).update(cx, |git, cx| git.choose(Path::new("x.md"), true, cx));
+    // 用快捷键也行；没有写说明时不提交
+    app.act(cx, ShowGit);
+    cx.simulate_keystrokes(app.window, "ctrl-enter");
+    app.git_done(cx);
+    assert_eq!(git(&dir, &["rev-list", "--count", "HEAD"]), "1");
+    app.type_text(cx, "第二次");
+    cx.simulate_keystrokes(app.window, "ctrl-enter");
+    app.git_done(cx);
+    assert_eq!(git(&dir, &["log", "-1", "--format=%s", "--name-only"]), "第二次\n\nx.md");
+    app.open(cx, &[&dir.join("main.tex")]);
+
     // 对比跟着保存更新
     app.type_text(cx, "新的一行\n");
     app.act(cx, Save);
