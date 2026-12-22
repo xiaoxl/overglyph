@@ -82,7 +82,7 @@ jobs:
           restore-keys: test-
       - run: cargo test --locked --workspace --exclude phase0 --no-fail-fast
 
-  # 提交说明里有 [release] 时，测试和构建都成功以后，按 Cargo.toml 里的版本生成发布草稿，看过截图再公开
+  # 提交说明里有 [release] 时，测试和构建都成功以后，按 Cargo.toml 里的版本生成发布草稿，看过截图再公开。只改文档的提交不会触发
   release:
     if: contains(github.event.head_commit.message, '[release]')
     needs: [exe, test]
