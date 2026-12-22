@@ -50,6 +50,13 @@ pub fn main_file(active: Option<&Path>, root: Option<&Path>, last: Option<&Path>
     last.or_else(|| project::main_files(root?).into_iter().next())
 }
 
+/// 主文件旁边的 `latexmk` 设置；没有就是空的。
+pub(crate) fn latexmkrc(main: &Path) -> String {
+    let read = |name: &&str| std::fs::read(main.with_file_name(name)).ok();
+    let texts = [".latexmkrc", "latexmkrc"].iter().filter_map(read);
+    texts.map(|text| String::from_utf8_lossy(&text).into_owned()).collect::<Vec<_>>().join("\n")
+}
+
 /// 用哪个引擎。`None` 表示项目的 `.latexmkrc` 自己有规定，不要干涉。
 pub fn engine(main: &Path, chosen: Option<Engine>) -> Option<Engine> {
     let named = magic(main, &["program", "ts-program"]).and_then(|name| match name.to_ascii_lowercase().as_str() {
@@ -59,12 +66,7 @@ pub fn engine(main: &Path, chosen: Option<Engine>) -> Option<Engine> {
         _ => None,
     });
     let decided = named.or(chosen);
-    let own = || {
-        [".latexmkrc", "latexmkrc"].iter().any(|name| {
-            let text = std::fs::read(main.with_file_name(name)).unwrap_or_default();
-            String::from_utf8_lossy(&text).lines().any(|l| l.trim_start().starts_with("$pdf_mode"))
-        })
-    };
+    let own = || latexmkrc(main).lines().any(|l| l.trim_start().starts_with("$pdf_mode"));
     if decided.is_none() && own() { None } else { Some(decided.unwrap_or_default()) }
 }
 

@@ -107,6 +107,8 @@ pub struct Workspace {
     build_task: Task<()>,
     /// 正在编译时又存了，编译完再来一次。
     build_again: bool,
+    /// 说过没有信任所以不自动编译了。
+    trust_explained: bool,
     /// 问题面板是我们打开的，改好了就收起来。
     opened_problems: bool,
     /// 上次渲染哪个文件用了多久，决定保存时要不要再运行它的代码。
@@ -229,6 +231,7 @@ impl Workspace {
             cancel: Cancel::default(),
             build_task: Task::ready(()),
             build_again: false,
+            trust_explained: false,
             opened_problems: false,
             render_time: None,
             synced: None,
@@ -360,6 +363,7 @@ impl Workspace {
         self.main = project.main.clone();
         self.cancel.cancel();
         self.build = BuildState::Idle;
+        self.trust_explained = false;
         self.problems.update(cx, |problems, cx| problems.set(vec![], None, cx));
         self.rendered = None;
         self.find.update(cx, |find, cx| find.clear(cx));

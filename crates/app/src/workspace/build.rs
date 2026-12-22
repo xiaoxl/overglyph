@@ -149,6 +149,9 @@ impl Workspace {
                 return;
             };
             if !Self::ask_trust(&this, &main, root, asked, cx).await.unwrap_or(false) {
+                if !asked {
+                    let _ = this.update_in(cx, |this, window, cx| this.explain_trust(window, cx));
+                }
                 return;
             }
             let started = this.update_in(cx, |this, window, cx| {
@@ -236,6 +239,13 @@ impl Workspace {
         }
     }
 
+    /// 保存了却没有编译，要说一声为什么；每个项目只说一次。
+    fn explain_trust(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.trust_explained, true) {
+            self.notify_user(NotificationType::Info, t(Msg::NoticeNotTrusted).to_owned(), window, cx);
+        }
+    }
+
     fn built(&mut self, result: Result<Built, Stopped>, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         let output = match result {
@@ -258,7 +268,16 @@ impl Workspace {
             self.toggle_problems(window, cx);
         }
         match output.result {
-            Some(path) if is_pdf(&path) => self.show_pdf(path, !output.ok, window, cx),
+            Some(path) if is_pdf(&path) => {
+                // 以前直接放在主文件旁边的那一份不会再更新，留着会看错
+                let old = self.main.as_ref().map(|main| main.with_extension("pdf")).filter(|old| *old != path);
+                let old = self.pdfs.iter().position(|pdf| old.as_deref() == Some(pdf.read(cx).path()));
+                self.show_pdf(path, !output.ok, window, cx);
+                if let Some(old) = old {
+                    let old = self.pdfs.remove(old);
+                    self.dock.update(cx, |dock, cx| dock.remove_panel(old, window, cx));
+                }
+            }
             Some(path) if has_extension(&path, &["html", "htm"]) => self.show_page(&path, window, cx),
             // 保存时自动更新的，不用每次都说
             Some(path) if asked => {

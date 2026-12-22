@@ -157,6 +157,7 @@ fn ignored(folder: &Path, kind: Kind) -> String {
         text += &format!("\n{TEX}");
     }
     if kind == Kind::Latex {
+        text += "out/\n";
         // 插图也是 PDF，所以只排除主文件编译出来的
         for main in project::main_files(folder) {
             let Some(pdf) = main.with_extension("pdf").strip_prefix(folder).ok().and_then(slashed) else { continue };

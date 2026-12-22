@@ -57,6 +57,30 @@ function Try-Folder($tag, $dir) {
   Start-Sleep 1
 }
 
-Try-Folder plain C:\work\paper
-Try-Folder chinese "C:\work\论文 一"
-Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Filter "*riscript*" | ForEach-Object { Get-ChildItem $_ -Recurse -File | ForEach-Object { "---- $_"; Get-Content $_ -TotalCount 40 } }
+# 编译迟迟不结束时，看是哪个程序还在运行
+function Procs($app) {
+  $all = Get-CimInstance Win32_Process
+  $ids = @($app.Id); $out = @()
+  while ($ids) { $kids = $all | Where-Object { $_.ParentProcessId -in $ids -and $_.ProcessId -ne 0 }; $out += $kids; $ids = @($kids.ProcessId) }
+  $out | ForEach-Object { "  $($_.ParentProcessId) > $($_.ProcessId) $($_.Name) CPU $([math]::Round(($_.UserModeTime + $_.KernelModeTime) / 1e7, 1)) :: $($_.CommandLine)" }
+}
+function Watch-Build($tag, $dir) {
+  "==== $tag $dir"
+  New-Item -ItemType Directory -Force $dir | Out-Null
+  [IO.File]::WriteAllText("$dir\main.tex", "\documentclass{article}`r`n\begin{document}`r`nHello.`r`n\end{document}`r`n")
+  $app = Start-Process app/Triscript.exe -ArgumentList "`"$dir`"", "`"$dir\main.tex`"" -PassThru
+  Start-Sleep 6; Keys "^%b" 2500; Keys "{ENTER}" 1000
+  $quiet = 0
+  foreach ($i in 1..60) {
+    $p = Procs $app
+    if ($p) { $quiet = 0; if ($i % 3 -eq 1) { "[$([DateTime]::Now.ToString('HH:mm:ss'))]"; $p } } elseif (++$quiet -ge 3) { break }
+    Start-Sleep 2
+  }
+  "[$([DateTime]::Now.ToString('HH:mm:ss'))] 没有子进程了，第 $i 次"
+  Get-ChildItem $dir -Recurse -File | Format-Table Name, Length, LastWriteTime | Out-String
+  Shot "$tag"
+  Stop-Process -Id $app.Id
+}
+"==== plain"
+Watch-Build first C:\work\one
+Watch-Build second C:\work\two

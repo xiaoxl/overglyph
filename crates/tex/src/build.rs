@@ -1,13 +1,18 @@
 //! 调用本机的 `latexmk`。
 
+use std::collections::HashSet;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use host::process::{self, Cancel};
 use triscript_core::project::Engine;
 
 use crate::log::{self, Level, Problem};
+use crate::target;
+
+/// 编译产生的文件都放在主文件旁边的这个文件夹里。
+pub const OUT: &str = "out";
 
 /// 编译的结果。
 #[derive(Debug)]
@@ -46,6 +51,12 @@ pub fn run(main: &Path, engine: Option<Engine>, cancel: &Cancel) -> Result<Outpu
         Engine::XeLatex => "-xelatex",
         Engine::PdfLatex => "-pdf",
     }));
+    // 项目自己规定了放在哪里，就照它的
+    if !target::latexmkrc(main).lines().any(|l| ["$out_dir", "$aux_dir"].iter().any(|v| l.trim_start().starts_with(v)))
+    {
+        make_folders(main, &dir.join(OUT)).map_err(Failure::Io)?;
+        command.arg(format!("-outdir={OUT}"));
+    }
     command
         .args(["-synctex=1", "-interaction=nonstopmode", "-file-line-error", "-pvc-", "-pv-"])
         // 以 - 开头的文件名不能当成选项
@@ -85,6 +96,52 @@ pub fn run(main: &Path, engine: Option<Engine>, cancel: &Cancel) -> Result<Outpu
     Ok(Output { ok, pdf, log, problems })
 }
 
+/// `\include{ch/one}` 要写 `out/ch/one.aux`，TeX 和 `latexmk` 都不会建 `out/ch`，所以先建好。
+fn make_folders(main: &Path, out: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(out)?;
+    let dir = main.parent().unwrap_or(Path::new(""));
+    let mut seen = HashSet::new();
+    let mut next = vec![main.to_owned()];
+    while let Some(file) = next.pop() {
+        if !seen.insert(file.clone()) {
+            continue;
+        }
+        // 读不到的，编译时 TeX 自己会报告
+        let Ok(text) = std::fs::read(&file) else { continue };
+        for (command, name) in inputs(&String::from_utf8_lossy(&text)) {
+            let path = Path::new(&name);
+            if command == "include"
+                && let Some(folder) = path.parent()
+                && folder.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+            {
+                std::fs::create_dir_all(out.join(folder))?;
+            }
+            let path = dir.join(path);
+            next.push(if path.extension().is_some_and(|x| x == "tex") {
+                path
+            } else {
+                let mut name = path.into_os_string();
+                name.push(".tex");
+                name.into()
+            });
+        }
+    }
+    Ok(())
+}
+
+/// 文字里的 `\include{…}` 和 `\input{…}`，不管注释。
+fn inputs(text: &str) -> impl Iterator<Item = (&str, String)> {
+    text.lines().flat_map(|line| {
+        let end = line.match_indices('%').find(|(i, _)| !line[..*i].ends_with('\\')).map_or(line.len(), |(i, _)| i);
+        line[..end].split('\\').filter_map(|part| {
+            let (command, rest) = part.split_once('{')?;
+            let command = command.trim_end();
+            let name = rest.split_once('}')?.0.trim().trim_matches('"');
+            (matches!(command, "include" | "input") && !name.is_empty()).then(|| (command, name.to_owned()))
+        })
+    })
+}
+
 /// 从 `latexmk` 的输出里找出失败的那一步说了什么。
 fn reason(console: &str) -> String {
     let summary = console.rsplit_once("Collected error summary").map_or(console, |(_, rest)| rest);
@@ -104,7 +161,14 @@ fn reason(console: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::reason;
+    use super::{inputs, reason};
+
+    #[test]
+    fn finds_included_files() {
+        let text = "\\include{ch/one} % \\include{no}\n50\\% \\input {b.tex}\\includegraphics{x}\\include{\n";
+        let found: Vec<_> = inputs(text).collect();
+        assert_eq!(found, [("include", "ch/one".to_owned()), ("input", "b.tex".to_owned())]);
+    }
 
     #[test]
     fn tells_why_a_step_failed() {

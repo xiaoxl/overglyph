@@ -633,7 +633,7 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     app.act(cx, Build);
     cx.simulate_prompt_answer(t(Msg::PromptCancel));
     cx.run_until_parked();
-    assert!(!main.with_extension("pdf").exists());
+    assert!(!main.with_file_name("out").exists());
 
     app.act(cx, Build);
     cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
