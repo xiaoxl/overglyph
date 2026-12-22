@@ -210,10 +210,10 @@ LaTeX Font Warning: Font shape `TU/x/m/n' undefined on input line 7.
 LaTeX Warning: There were undefined references.
 ";
         let found = parse(log, Path::new("/p/main.tex"));
-        let short: Vec<_> = found
-            .iter()
-            .map(|p| (p.level, p.file.as_ref().unwrap().to_str().unwrap(), p.line, p.message.as_str()))
-            .collect();
+        let paths: Vec<_> =
+            found.iter().map(|p| p.file.as_ref().unwrap().to_str().unwrap().replace('\\', "/")).collect();
+        let short: Vec<_> =
+            found.iter().zip(&paths).map(|(p, path)| (p.level, path.as_str(), p.line, p.message.as_str())).collect();
         assert_eq!(
             short,
             [

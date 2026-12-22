@@ -16,6 +16,9 @@ fn has_git() -> bool {
     found
 }
 
+/// git 会当成通配符的名字；Windows 的文件名里不能有星号。
+const ODD: &str = if cfg!(windows) { "[x] [ab].txt" } else { "[x]*.txt" };
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git").current_dir(dir).args(args).output().unwrap();
     assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
@@ -76,22 +79,22 @@ fn commits_only_what_is_chosen() {
     write(&repo, "main.aux", "");
     write(&repo, "main.pdf", "");
     write(&repo, "图 1.txt", "a\n");
-    write(&repo, "[x]*.txt", "a\n");
+    write(&repo, ODD, "a\n");
     assert_eq!(changes(&repo).len(), 4, "排除了编译产生的文件");
 
     let status = repo.status(&cancel).unwrap();
     assert_eq!((status.branch.as_deref(), status.empty, status.remote), (Some("main"), true, None));
-    let only: Vec<File> = status.files.into_iter().filter(|f| f.path != Path::new("[x]*.txt")).collect();
+    let only: Vec<File> = status.files.into_iter().filter(|f| f.path != Path::new(ODD)).collect();
     repo.commit(&only, "- 第一次\n\n说明", &cancel).unwrap();
     assert_eq!(git(&repo.root, &["log", "-1", "--format=%an %s"]), "测试 - 第一次");
-    assert_eq!(changes(&repo), [("[x]*.txt".into(), Change::Added)]);
+    assert_eq!(changes(&repo), [(ODD.into(), Change::Added)]);
     commit_all(&repo, "二");
 
     // 改、删、改名，以及别人在终端里暂存过的
     write(&repo, "main.tex", "\\documentclass{book}\n");
     std::fs::remove_file(repo.root.join("图 1.txt")).unwrap();
-    git(&repo.root, &["mv", "[x]*.txt", "y.txt"]);
-    let renamed = File { path: "y.txt".into(), old: Some("[x]*.txt".into()), change: Change::Renamed };
+    git(&repo.root, &["mv", ODD, "y.txt"]);
+    let renamed = File { path: "y.txt".into(), old: Some(ODD.into()), change: Change::Renamed };
     let status = repo.status(&cancel).unwrap();
     assert!(status.files.contains(&renamed), "{:?}", status.files);
     repo.commit(&[renamed], "三", &cancel).unwrap();

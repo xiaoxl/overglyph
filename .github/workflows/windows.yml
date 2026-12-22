@@ -37,7 +37,7 @@ jobs:
       - name: 打开程序并截图
         shell: pwsh
         run: |
-          "# 标题`n`n公式 `$x^2$ 和 **重点**`n`n`$`$`n\int_0^1 x\,dx = \frac12`n`$`$" | Set-Content -Encoding utf8 $env:RUNNER_TEMP/demo.md
+          "# 标题`n`n公式 `$x^2$ 和 **重点**`n`n`$`$`n\int_0^1 x\,dx = \frac12 \quad \mathbf{Ab}\,\boldsymbol{\alpha}\,\mathcal{L}\,\mathfrak{g}\,\mathbb{R}\,\mathsf{S}\,\mathtt{t}\,\mathscr{F} \sum_{i=1}^n \left(\frac{a}{b}\right)`n`$`$" | Set-Content -Encoding utf8 $env:RUNNER_TEMP/demo.md
           $app = Start-Process target/release/triscript.exe -ArgumentList "$env:RUNNER_TEMP/demo.md" -PassThru
           Start-Sleep 15
           $alive = -not $app.HasExited
@@ -82,7 +82,7 @@ jobs:
           restore-keys: test-
       - run: cargo test --locked --workspace --exclude phase0 --no-fail-fast
 
-  # 提交说明里有 [release] 时，测试和构建都成功以后，按 Cargo.toml 里的版本打标签并发布
+  # 提交说明里有 [release] 时，测试和构建都成功以后，按 Cargo.toml 里的版本生成发布草稿，看过截图再公开
   release:
     if: contains(github.event.head_commit.message, '[release]')
     needs: [exe, test]
@@ -100,5 +100,5 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           zip -r "Triscript-$version-windows-x64.zip" Triscript
-          gh release create "v$version" "Triscript-$version-windows-x64.zip" \
+          gh release create --draft "v$version" "Triscript-$version-windows-x64.zip" \
             --target "$GITHUB_SHA" --title "Triscript $version" --notes-file docs/releases/$version.md

@@ -42,8 +42,10 @@ pub fn load_fonts(cx: &App) -> Result<()> {
     cx.text_system().add_fonts(FONT_FILES.iter().map(|f| Cow::Owned(with_own_name(f, bytes(f)))).collect())
 }
 
+/// 只用一个字母区分：Windows 会把名字里的 Italic、Bold 当成样式拆掉，再按全名就找不到了。
 fn family(name: &str) -> String {
-    format!("Triscript Math {name}")
+    let i = FONT_FILES.iter().position(|f| *f == name).expect("FONT_FILES 里有") as u8;
+    format!("Triscript Math {}", char::from(b'A' + i))
 }
 
 fn bytes(name: &str) -> &'static [u8] {
@@ -173,7 +175,7 @@ impl MarkdownPlugin for MathPlugin {
         &self,
         node: &MarkdownNode,
         context: &InlineRenderContext,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Option<InlineElement> {
         let formula = node.data::<Formula>()?;
@@ -181,7 +183,8 @@ impl MarkdownPlugin for MathPlugin {
             Ok(list) => {
                 let size = context.font_size();
                 let baseline = size * list.height as f32;
-                InlineElement::new(draw(list.clone(), context.text_style().clone(), size)).with_baseline(baseline)
+                let content = draw(list.clone(), context.text_style().clone(), size, window);
+                InlineElement::new(content).with_baseline(baseline)
             }
             Err(e) => InlineElement::new(error(&formula.source, e, cx)),
         })
@@ -194,7 +197,7 @@ impl MarkdownPlugin for MathPlugin {
         let content = match &formula.result {
             // 只有宏定义
             Ok(list) if list.items.is_empty() => return div(),
-            Ok(list) => draw(list.clone(), style, size),
+            Ok(list) => draw(list.clone(), style, size, window),
             Err(e) => error(&formula.source, e, cx),
         };
         // 太宽的公式可以横向滚动。居中要放在里面一层，否则左边会被切掉
@@ -213,8 +216,12 @@ fn error(source: &str, message: &str, cx: &App) -> AnyElement {
 }
 
 /// 公式的宽高刚好是 RaTeX 给的盒子；字形允许画到盒子外面一点。
-fn draw(list: DisplayList, style: TextStyle, size: Pixels) -> AnyElement {
+///
+/// 高度进到整个屏幕像素：排版时会四舍五入，盒子要是比基线还矮，行内的公式就会退回原文。
+fn draw(list: DisplayList, style: TextStyle, size: Pixels, window: &Window) -> AnyElement {
+    let scale = window.scale_factor();
     let (w, h) = (size * list.width as f32, size * list.total_height() as f32);
+    let h = px((f32::from(h) * scale).ceil() / scale);
     canvas(|_, _, _| (), move |bounds, (), window, cx| paint(&list, bounds.origin, &style, size, window, cx))
         .w(w.max(px(1.)))
         .h(h.max(px(1.)))
@@ -339,5 +346,30 @@ mod tests {
                 new.names().into_iter().filter(|n| n.name_id == 1).filter_map(|n| n.to_string()).collect();
             assert_eq!(names, [family(name)]);
         }
+    }
+
+    /// 找不到字体时系统会悄悄换一个，字形编号就全错了；宽度对得上才是找对了。
+    #[cfg(windows)]
+    #[test]
+    fn windows_finds_every_font() {
+        use gpui_kit::{font, px};
+        let wrong = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let out = wrong.clone();
+        gpui_kit::application().run(move |cx| {
+            super::load_fonts(cx).unwrap();
+            let text = cx.text_system();
+            let bad = |name: &&str| {
+                let face = Face::parse(bytes(name), 0).unwrap();
+                let id = text.resolve_font(&font(family(name)));
+                let em = f32::from(face.units_per_em());
+                ('!'..='\u{2fff}').filter_map(|c| Some((c, face.glyph_index(c)?))).any(|(c, glyph)| {
+                    let width = f32::from(face.glyph_hor_advance(glyph).unwrap());
+                    !text.advance(id, px(em), c).is_ok_and(|a| (f32::from(a.width) - width).abs() < 1.)
+                })
+            };
+            *out.borrow_mut() = Some(FONT_FILES.into_iter().filter(bad).collect::<Vec<_>>());
+            cx.quit();
+        });
+        assert_eq!(wrong.take(), Some(vec![]), "这些字体没有找对");
     }
 }
