@@ -61,7 +61,7 @@ mod tests {
     use super::*;
     use gpui_kit::component::highlighter::SyntaxHighlighter;
     use gpui_kit::component::input::Rope;
-    use triscript_core::language::Language;
+    use yantai_core::language::Language;
 
     #[test]
     fn every_language_has_a_working_query() {

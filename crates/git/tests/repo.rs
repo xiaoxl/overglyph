@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use tempfile::TempDir;
-use triscript_core::project::Kind;
-use triscript_git::diff::Row;
-use triscript_git::{Cancel, Change, Error, File, Repo, find, init};
+use yantai_core::project::Kind;
+use yantai_git::diff::Row;
+use yantai_git::{Cancel, Change, Error, File, Repo, find, init};
 
 fn has_git() -> bool {
     let found = Command::new("git").arg("--version").output().is_ok();

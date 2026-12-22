@@ -4,8 +4,8 @@ use std::process::Command;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use triscript_pdf::text::{PageText, Target};
-use triscript_pdf::{Document, Ready};
+use yantai_pdf::text::{PageText, Target};
+use yantai_pdf::{Document, Ready};
 
 const SOURCE: &str = r"\documentclass{article}
 \usepackage{hyperref}
@@ -60,9 +60,9 @@ fn reads_text_and_links() {
 }
 
 #[test]
-#[ignore = "量速度：TRISCRIPT_PDF=文件 cargo test --release -- --ignored"]
+#[ignore = "量速度：YANTAI_PDF=文件 cargo test --release -- --ignored"]
 fn speed() {
-    let bytes = std::fs::read(std::env::var("TRISCRIPT_PDF").unwrap()).unwrap();
+    let bytes = std::fs::read(std::env::var("YANTAI_PDF").unwrap()).unwrap();
     let start = Instant::now();
     let pages = read(bytes);
     let letters: usize = pages.iter().map(|page| page.text().len()).sum();

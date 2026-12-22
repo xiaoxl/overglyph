@@ -11,8 +11,8 @@ use gpui_kit::component::text::{
 use gpui_kit::*;
 use ratex_font::FontId as MathFont;
 use ratex_types::path_command::PathCommand;
-use triscript_math::{Color, DisplayItem, DisplayList, Macros};
 use ttf_parser::Face;
+use yantai_math::{Color, DisplayItem, DisplayList, Macros};
 
 const FONT_FILES: [&str; 20] = [
     "AMS-Regular",
@@ -45,7 +45,7 @@ pub fn load_fonts(cx: &App) -> Result<()> {
 /// 只用一个字母区分：Windows 会把名字里的 Italic、Bold 当成样式拆掉，再按全名就找不到了。
 fn family(name: &str) -> String {
     let i = FONT_FILES.iter().position(|f| *f == name).expect("FONT_FILES 里有") as u8;
-    format!("Triscript Math {}", char::from(b'A' + i))
+    format!("YanTai Math {}", char::from(b'A' + i))
 }
 
 fn bytes(name: &str) -> &'static [u8] {
@@ -139,7 +139,7 @@ pub struct MathPlugin {
 impl MathPlugin {
     fn node(&self, value: &str, source: &str, display: bool) -> MarkdownNode {
         let macros = self.macros.read().unwrap().clone();
-        let formula = Formula { source: source.to_owned(), result: triscript_math::typeset(value, &macros, display) };
+        let formula = Formula { source: source.to_owned(), result: yantai_math::typeset(value, &macros, display) };
         MarkdownNode::new(self.name().to_owned(), formula).text(source.to_owned()).markdown(source.to_owned())
     }
 }

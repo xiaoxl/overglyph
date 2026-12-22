@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use host::process::{self, Cancel};
-use triscript_core::project::Engine;
+use yantai_core::project::Engine;
 
 use crate::log::{self, Level, Problem};
 use crate::target;

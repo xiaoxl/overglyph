@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use host::process::{self, Cancel};
-use triscript_tex::log::{Level, Problem};
+use yantai_tex::log::{Level, Problem};
 
 /// 结果可能是这些格式，按这个顺序找。
 const FORMATS: [&str; 6] = ["html", "pdf", "docx", "pptx", "epub", "typ"];
@@ -138,7 +138,7 @@ fn plain(text: &str) -> String {
 /// 生成的文件在哪里。Quarto 1 会说；q2 只在项目里说输出文件夹。
 fn find_result(input: &Path, folder: &Path, console: &str, started: SystemTime) -> Option<PathBuf> {
     let said = console.lines().rev().find_map(|l| l.trim().strip_prefix("Output created: "));
-    if let Some(path) = said.map(|name| triscript_tex::tidy(folder, name)).filter(|path| path.is_file()) {
+    if let Some(path) = said.map(|name| yantai_tex::tidy(folder, name)).filter(|path| path.is_file()) {
         return Some(path);
     }
     let root =
@@ -185,7 +185,7 @@ fn parse(console: &str, folder: &Path) -> Vec<Problem> {
             let mut parts = place.rsplitn(3, ':');
             let (_, number, path) = (parts.next(), parts.next(), parts.next());
             last.line = number.and_then(|n| n.parse().ok());
-            last.file = path.map(|path| triscript_tex::tidy(folder, path));
+            last.file = path.map(|path| yantai_tex::tidy(folder, path));
         } else if let Some((_, why)) = line.split_once("╰─") {
             last.message = format!("{}: {}", last.message, why.trim_start_matches('─').trim());
         } else if line.starts_with("───") || line.trim().is_empty() {

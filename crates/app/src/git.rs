@@ -12,8 +12,8 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
-use triscript_git::diff::{Row, Tag};
-use triscript_git::{Change, File, Repo, Status};
+use yantai_git::diff::{Row, Tag};
+use yantai_git::{Change, File, Repo, Status};
 
 use crate::sidebar::display_name;
 

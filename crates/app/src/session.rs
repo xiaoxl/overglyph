@@ -11,8 +11,8 @@ use gpui_kit::*;
 use host::state::State;
 use serde::Serialize;
 use serde_json::Value;
-use triscript_core::project::{self, Project};
-use triscript_core::recovery::{Draft, Orphan, Recovery};
+use yantai_core::project::{self, Project};
+use yantai_core::recovery::{Draft, Orphan, Recovery};
 
 use crate::workspace::Workspace;
 

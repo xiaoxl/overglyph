@@ -23,11 +23,11 @@ use gpui_kit::*;
 use host::process::Cancel;
 use i18n::{Lang, Msg, fill, t};
 use serde_json::json;
-use triscript_core::file::{self, Change, LoadError, Loaded};
-use triscript_core::project::{self, Engine, Kind, Project};
-use triscript_core::{comment, complete, folder, outline};
-use triscript_tex::log::Level;
-use triscript_tex::target;
+use yantai_core::file::{self, Change, LoadError, Loaded};
+use yantai_core::project::{self, Engine, Kind, Project};
+use yantai_core::{comment, complete, folder, outline};
+use yantai_tex::log::Level;
+use yantai_tex::target;
 
 use crate::actions::*;
 use crate::complete::Library;
@@ -350,7 +350,7 @@ impl Workspace {
     }
 
     /// 恢复一份上次没保存的内容。
-    pub fn restore(&mut self, draft: triscript_core::recovery::Draft, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn restore(&mut self, draft: yantai_core::recovery::Draft, window: &mut Window, cx: &mut Context<Self>) {
         if draft.path.is_none() {
             self.untitled += 1;
         }
@@ -1710,7 +1710,7 @@ impl Render for Workspace {
             let tab = tab.read(cx);
             format!("{}{}", if tab.dirty() { "● " } else { "" }, tab.name())
         });
-        let title = name.map_or_else(|| "Triscript".to_owned(), |name| format!("{name} — Triscript"));
+        let title = name.map_or_else(|| "YanTai".to_owned(), |name| format!("{name} — YanTai"));
         window.set_window_title(&title);
 
         let weak = cx.weak_entity();

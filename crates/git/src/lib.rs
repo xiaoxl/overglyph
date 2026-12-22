@@ -11,8 +11,8 @@ use std::process::Command;
 
 pub use host::process::Cancel;
 use host::process::{Failure, Output, output};
-use triscript_core::file;
-use triscript_core::project::{self, Kind};
+use yantai_core::file;
+use yantai_core::project::{self, Kind};
 
 /// 没有做成的原因。
 #[derive(Debug)]

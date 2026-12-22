@@ -2,10 +2,10 @@
 
 use std::time::Instant;
 
-use triscript_core::language::Language;
-use triscript_quarto as quarto;
-use triscript_tex::build;
-use triscript_tex::log::Problem;
+use yantai_core::language::Language;
+use yantai_quarto as quarto;
+use yantai_tex::build;
+use yantai_tex::log::Problem;
 
 use super::*;
 

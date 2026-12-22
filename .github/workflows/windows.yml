@@ -33,12 +33,12 @@ jobs:
             target
           key: exe-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: exe-
-      - run: cargo build --release --locked -p triscript
+      - run: cargo build --release --locked -p yantai
       - name: 打开程序并截图
         shell: pwsh
         run: |
           "# 标题`n`n公式 `$x^2$ 和 **重点**`n`n`$`$`n\int_0^1 x\,dx = \frac12 \quad \mathbf{Ab}\,\boldsymbol{\alpha}\,\mathcal{L}\,\mathfrak{g}\,\mathbb{R}\,\mathsf{S}\,\mathtt{t}\,\mathscr{F} \sum_{i=1}^n \left(\frac{a}{b}\right)`n`$`$" | Set-Content -Encoding utf8 $env:RUNNER_TEMP/demo.md
-          $app = Start-Process target/release/triscript.exe -ArgumentList "$env:RUNNER_TEMP/demo.md" -PassThru
+          $app = Start-Process target/release/yantai.exe -ArgumentList "$env:RUNNER_TEMP/demo.md" -PassThru
           Start-Sleep 15
           $alive = -not $app.HasExited
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -58,13 +58,13 @@ jobs:
           path: screenshot.png
           if-no-files-found: ignore
       - run: |
-          mkdir Triscript
-          cp target/release/triscript.exe Triscript/Triscript.exe
-          cp LICENSE, NOTICE Triscript/
+          mkdir YanTai
+          cp target/release/yantai.exe YanTai/YanTai.exe
+          cp LICENSE, NOTICE YanTai/
       - uses: actions/upload-artifact@v4
         with:
-          name: Triscript-windows-x64
-          path: Triscript
+          name: YanTai-windows-x64
+          path: YanTai
 
   test:
     runs-on: windows-latest
@@ -93,12 +93,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Triscript-windows-x64
-          path: Triscript
+          name: YanTai-windows-x64
+          path: YanTai
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          zip -r "Triscript-$version-windows-x64.zip" Triscript
-          gh release create --draft "v$version" "Triscript-$version-windows-x64.zip" \
-            --target "$GITHUB_SHA" --title "Triscript $version" --notes-file docs/releases/$version.md
+          zip -r "YanTai-$version-windows-x64.zip" YanTai
+          gh release create --draft "v$version" "YanTai-$version-windows-x64.zip" \
+            --target "$GITHUB_SHA" --title "YanTai $version" --notes-file docs/releases/$version.md

@@ -8,15 +8,15 @@ use gpui_kit::component::dock::{DockPlacement, PaneRef, PanelId};
 use gpui_kit::{Action, AnyWindowHandle, AppContext as _, Context, Entity, TestAppContext, Window, px, size};
 use i18n::{Lang, Msg, t};
 use tempfile::TempDir;
-use triscript::actions::*;
-use triscript::editor::Tab;
-use triscript::git::{GitEvent, GitPanel, State};
-use triscript::session::Session;
-use triscript::sidebar::FilesEvent;
-use triscript::workspace::Workspace;
-use triscript_core::project::Kind;
-use triscript_core::recovery::Recovery;
-use triscript_git::Change;
+use yantai::actions::*;
+use yantai::editor::Tab;
+use yantai::git::{GitEvent, GitPanel, State};
+use yantai::session::Session;
+use yantai::sidebar::FilesEvent;
+use yantai::workspace::Workspace;
+use yantai_core::project::Kind;
+use yantai_core::recovery::Recovery;
+use yantai_git::Change;
 
 struct App0 {
     dir: TempDir,
@@ -48,9 +48,9 @@ impl App0 {
         state.set("auto_save", false.into()).unwrap();
         cx.update(|cx| {
             gpui_kit::init(cx);
-            triscript::init(Session::new(Some(state), Some(recovery)), cx);
+            yantai::init(Session::new(Some(state), Some(recovery)), cx);
         });
-        triscript::set_language(Lang::Zh);
+        yantai::set_language(Lang::Zh);
         let (window, workspace) = new_window(cx);
         App0 { dir, window, workspace }
     }
@@ -253,7 +253,7 @@ async fn new_files_ask_where_to_go(cx: &mut TestAppContext) {
     cx.simulate_new_path_selection(|_| Some(path.clone()));
     cx.run_until_parked();
     assert_eq!(read(&path), "$x$");
-    assert_eq!(app.active(cx).read_with(cx, |t, _| t.language), triscript_core::language::Language::Latex);
+    assert_eq!(app.active(cx).read_with(cx, |t, _| t.language), yantai_core::language::Language::Latex);
 }
 
 #[gpui_kit::test]
@@ -407,7 +407,7 @@ async fn outline_follows_the_active_tab(cx: &mut TestAppContext) {
     assert_eq!(titles(cx), ["新", "甲", "乙"]);
 
     let outline = app.workspace.read_with(cx, |w, _| w.outline().clone());
-    outline.update(cx, |_, cx| cx.emit(triscript::sidebar::GoToLine(3)));
+    outline.update(cx, |_, cx| cx.emit(yantai::sidebar::GoToLine(3)));
     cx.run_until_parked();
     let line = app.active(cx).read_with(cx, |t, cx| t.editor.read(cx).cursor_position().line);
     assert_eq!(line, 3);
@@ -449,7 +449,7 @@ async fn files_outside_the_project_are_read_only(cx: &mut TestAppContext) {
     assert_eq!(app.text(cx), "n1");
 
     let tab = app.active(cx);
-    tab.update(cx, |_, cx| cx.emit(triscript::editor::TabEvent::AllowEdit));
+    tab.update(cx, |_, cx| cx.emit(yantai::editor::TabEvent::AllowEdit));
     cx.run_until_parked();
     app.type_text(cx, "1");
     app.act(cx, Save);
@@ -502,7 +502,7 @@ async fn references_open_beside_the_writing(cx: &mut TestAppContext) {
     assert_eq!(app.text(cx), "n3");
 
     // 允许编辑过的不会被换掉
-    app.active(cx).update(cx, |_, cx| cx.emit(triscript::editor::TabEvent::AllowEdit));
+    app.active(cx).update(cx, |_, cx| cx.emit(yantai::editor::TabEvent::AllowEdit));
     cx.run_until_parked();
     app.open(cx, &[&p.a.join("x.md")]);
     app.click(cx, FilesEvent::Open(note("n1.md")));
@@ -596,7 +596,7 @@ async fn a_reference_may_be_open_in_another_window(cx: &mut TestAppContext) {
     assert_eq!(second.names(cx), ["main.tex"], "别处只读地开着，不妨碍在自己的项目里改");
     assert!(!second.locked(cx));
 
-    app.active(cx).update(cx, |_, cx| cx.emit(triscript::editor::TabEvent::AllowEdit));
+    app.active(cx).update(cx, |_, cx| cx.emit(yantai::editor::TabEvent::AllowEdit));
     cx.run_until_parked();
     assert!(app.locked(cx), "不能两边同时改");
 }
@@ -641,7 +641,7 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
     cx.run_until_parked();
     let errors = |cx: &mut TestAppContext| {
-        app.workspace.read_with(cx, |w, cx| w.problems().read(cx).count(triscript_tex::log::Level::Error))
+        app.workspace.read_with(cx, |w, cx| w.problems().read(cx).count(yantai_tex::log::Level::Error))
     };
     let problems_open = |cx: &mut TestAppContext| {
         app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_dock_open(DockPlacement::Bottom))
@@ -651,7 +651,7 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     // 点问题跳到出错的文件
     app.open(cx, &[&main]);
     let problems = app.workspace.read_with(cx, |w, _| w.problems().clone());
-    problems.update(cx, |_, cx| cx.emit(triscript::problems::ProblemsEvent::Open(one.clone(), Some(3))));
+    problems.update(cx, |_, cx| cx.emit(yantai::problems::ProblemsEvent::Open(one.clone(), Some(3))));
     cx.run_until_parked();
     assert!(app.text(cx).starts_with("\\oops"));
     let line = |cx: &mut TestAppContext| {
@@ -692,7 +692,7 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     let sync = pdf.read_with(cx, |p, _| p.sync().unwrap().clone());
     let (_, files) = sync.within(spot);
     let files: Vec<_> = files.into_iter().map(|(p, l)| (p.to_owned(), l)).collect();
-    pdf.update(cx, |_, cx| cx.emit(triscript::preview::PdfEvent::Selected(files.clone())));
+    pdf.update(cx, |_, cx| cx.emit(yantai::preview::PdfEvent::Selected(files.clone())));
     cx.run_until_parked();
     let source_marks = |cx: &mut TestAppContext| app.active(cx).read_with(cx, |t, _| t.marks());
     assert_eq!(source_marks(cx), [0]);
@@ -700,14 +700,14 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     assert!(source_marks(cx).is_empty());
     select(cx, 0..3);
     assert!(marks(cx).is_empty(), "关掉以后不标");
-    pdf.update(cx, |_, cx| cx.emit(triscript::preview::PdfEvent::Selected(files)));
+    pdf.update(cx, |_, cx| cx.emit(yantai::preview::PdfEvent::Selected(files)));
     cx.run_until_parked();
     assert!(source_marks(cx).is_empty());
 
     // 定位不受开关影响，两个方向都行
     app.act(cx, ShowInPdf);
     assert_eq!(marks(cx), second);
-    pdf.update(cx, |_, cx| cx.emit(triscript::preview::PdfEvent::Jump(main.clone(), 3)));
+    pdf.update(cx, |_, cx| cx.emit(yantai::preview::PdfEvent::Jump(main.clone(), 3)));
     cx.run_until_parked();
     assert_eq!((app.text(cx).starts_with("\\documentclass"), line(cx)), (true, 2));
 
@@ -744,11 +744,11 @@ async fn previews_markdown_beside_the_text(cx: &mut TestAppContext) {
     assert!(shown(cx).starts_with("新的# 标题"), "边写边更新");
 
     // 预览里选中一段，正文标出来；双击跳过去
-    view.update(cx, |_, cx| cx.emit(triscript::markdown::MarkdownEvent::Selected(8..30)));
+    view.update(cx, |_, cx| cx.emit(yantai::markdown::MarkdownEvent::Selected(8..30)));
     cx.run_until_parked();
     assert_eq!(app.active(cx).read_with(cx, |t, _| t.marks()), [0, 1, 2]);
     let at = shown(cx).find("第三段").unwrap();
-    view.update(cx, |_, cx| cx.emit(triscript::markdown::MarkdownEvent::Jump(at)));
+    view.update(cx, |_, cx| cx.emit(yantai::markdown::MarkdownEvent::Jump(at)));
     cx.run_until_parked();
     assert_eq!(app.active(cx).read_with(cx, |t, cx| t.editor.read(cx).cursor_position().line), 4);
 
@@ -804,7 +804,7 @@ async fn finds_text_in_the_project(cx: &mut TestAppContext) {
     let find = app.workspace.read_with(cx, |w, _| w.find_panel().clone());
     let hits: Vec<_> = find.read_with(cx, |f, _| f.files().iter().map(|f| f.hits.len()).collect());
     assert_eq!(hits, [2, 1], "没保存的内容也搜得到");
-    find.update(cx, |_, cx| cx.emit(triscript::find::FindEvent::Open(a.clone(), 1, 14..20)));
+    find.update(cx, |_, cx| cx.emit(yantai::find::FindEvent::Open(a.clone(), 1, 14..20)));
     cx.run_until_parked();
     let selected = app.active(cx).read_with(cx, |tab, cx| {
         let editor = tab.editor.read(cx);
@@ -815,7 +815,7 @@ async fn finds_text_in_the_project(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn creates_and_renames_in_the_tree(cx: &mut TestAppContext) {
-    use triscript::sidebar::FilesEvent;
+    use yantai::sidebar::FilesEvent;
     let app = App0::new(cx);
     let old = app.file("a.md", "x");
     let dir = old.parent().unwrap().to_owned();
@@ -1009,7 +1009,7 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
         settle(cx);
         let errors = app.workspace.read_with(cx, |w, cx| {
             assert!(!w.dock().read(cx).is_dock_open(DockPlacement::Bottom), "写的时候不弹出问题面板");
-            w.problems().read(cx).count(triscript_tex::log::Level::Error)
+            w.problems().read(cx).count(yantai_tex::log::Level::Error)
         });
         (errors, pdf.read_with(cx, |pdf, _| pdf.page_count()))
     };
@@ -1079,7 +1079,7 @@ impl App0 {
         self.git(cx).read_with(cx, |git, _| git.error().map(str::to_owned))
     }
 
-    fn git_file(&self, cx: &mut TestAppContext, name: &str) -> triscript_git::File {
+    fn git_file(&self, cx: &mut TestAppContext, name: &str) -> yantai_git::File {
         self.git(cx).read_with(cx, |git, _| {
             git.ready().unwrap().1.files.iter().find(|f| f.path == Path::new(name)).cloned().expect("有改动")
         })

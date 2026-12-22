@@ -1,4 +1,4 @@
-//! Triscript 的界面。
+//! YanTai 的界面。
 
 pub mod actions;
 pub mod complete;
@@ -22,7 +22,7 @@ use gpui_kit::component::notification::NotificationType;
 use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use gpui_kit::*;
 use i18n::{Lang, Msg, fill, t};
-use triscript_core::recovery::{Orphan, Recovery};
+use yantai_core::recovery::{Orphan, Recovery};
 
 use session::{Session, path_from};
 use workspace::Workspace;
@@ -171,7 +171,7 @@ pub fn load_session() -> (Session, Vec<Orphan>, Vec<String>) {
         return (Session::new(None, None), vec![], vec![]);
     };
     let mut errors = vec![];
-    let state = match host::state::State::load(dirs.data.join("state.json")) {
+    let state = match host::state::State::load(dirs.data.join(host::dirs::STATE)) {
         Ok(loaded) => {
             if let Some(path) = loaded.damaged {
                 errors.push(path.display().to_string());

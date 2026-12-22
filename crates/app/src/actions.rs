@@ -10,7 +10,7 @@ use i18n::{Msg, t};
 use crate::session::Session;
 
 actions!(
-    triscript,
+    yantai,
     [
         /// 新建文件。
         NewFile,
@@ -79,7 +79,7 @@ actions!(
 
 /// 打开一个最近的项目。
 #[derive(Clone, PartialEq, Action)]
-#[action(namespace = triscript, no_json)]
+#[action(namespace = yantai, no_json)]
 pub struct OpenRecent(pub PathBuf);
 
 /// 菜单里列出几个最近的项目。

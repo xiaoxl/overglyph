@@ -1,6 +1,6 @@
 //! 运行 Git 命令，让面板、状态栏和打开着的文件跟上。
 
-use triscript_git::{self as git, Change, Error, File, Repo, Status};
+use yantai_git::{self as git, Change, Error, File, Repo, Status};
 
 use super::*;
 use crate::git::{DiffEvent, DiffView, Form, GitEvent, GitPanel, State};

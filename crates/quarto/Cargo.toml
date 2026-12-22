@@ -1,5 +1,5 @@
 [package]
-name = "triscript-quarto"
+name = "yantai-quarto"
 description = "调用本机的 q2 或 Quarto 1 渲染，不依赖界面"
 version.workspace = true
 edition.workspace = true
@@ -9,8 +9,8 @@ publish.workspace = true
 
 [dependencies]
 host = { path = "../host" }
-triscript-core = { path = "../core" }
-triscript-tex = { path = "../tex" }
+yantai-core = { path = "../core" }
+yantai-tex = { path = "../tex" }
 
 [dev-dependencies]
 tempfile = "3"

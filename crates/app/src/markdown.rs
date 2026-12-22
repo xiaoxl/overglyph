@@ -12,9 +12,9 @@ use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, h_fle
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, t};
-use triscript_core::language::Language;
-use triscript_core::render::{self, Prepared, Words};
-use triscript_math::Macros;
+use yantai_core::language::Language;
+use yantai_core::render::{self, Prepared, Words};
+use yantai_math::Macros;
 
 use crate::actions::{Build, ToggleSync};
 use crate::math::{self, MathPlugin, SharedMacros};

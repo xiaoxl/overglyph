@@ -1,6 +1,6 @@
 [package]
 name = "i18n"
-description = "Triscript 的界面文字：中文和英文，编译时检查"
+description = "YanTai 的界面文字：中文和英文，编译时检查"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

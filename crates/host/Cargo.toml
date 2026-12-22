@@ -1,6 +1,6 @@
 [package]
 name = "host"
-description = "Triscript 的本机服务：程序目录、原子写文件、程序状态、诊断日志"
+description = "YanTai 的本机服务：程序目录、原子写文件、程序状态、诊断日志"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
