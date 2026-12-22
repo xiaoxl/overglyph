@@ -32,6 +32,8 @@ pub struct Session {
     projects: Vec<Project>,
     /// 保存时自动编译。
     pub auto_build: bool,
+    /// 打开 Markdown 时自动显示预览。
+    pub preview: bool,
     /// 选中时标出正文和 PDF 里对应的行。
     pub sync: bool,
     next_id: u64,
@@ -48,6 +50,7 @@ impl Session {
         let projects = state.as_ref().and_then(|s| s.get("projects")?.as_array()).into_iter().flatten();
         let projects = projects.filter_map(|p| serde_json::from_value(p.clone()).ok()).collect();
         Session {
+            preview: on("preview"),
             auto_build,
             sync,
             projects,

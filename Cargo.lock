@@ -8772,14 +8772,19 @@ dependencies = [
  "host",
  "i18n",
  "image",
+ "ratex-font",
+ "ratex-katex-fonts",
+ "ratex-types",
  "serde",
  "serde_json",
  "sys-locale",
  "tempfile",
  "tree-sitter",
  "triscript-core",
+ "triscript-math",
  "triscript-pdf",
  "triscript-tex",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -8791,6 +8796,15 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "triscript-math"
+version = "0.0.1"
+dependencies = [
+ "ratex-layout",
+ "ratex-parser",
+ "ratex-types",
 ]
 
 [[package]]

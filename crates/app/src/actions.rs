@@ -44,6 +44,8 @@ actions!(
         ToggleAutoBuild,
         /// 在 PDF 里找到光标所在的行。
         ShowInPdf,
+        /// 打开或关闭 Markdown 预览。
+        ToggleMarkdown,
         /// 开关选中时标出对应的行。
         ToggleSync,
         /// 显示或隐藏问题面板。
@@ -100,6 +102,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("\\"), SplitRight, None),
         KeyBinding::new(main!("b"), ToggleSidebar, None),
         KeyBinding::new(main!("alt-b"), Build, None),
+        KeyBinding::new(main!("shift-v"), ToggleMarkdown, None),
         KeyBinding::new(main!("alt-j"), ShowInPdf, None),
         KeyBinding::new(main!("shift-m"), ToggleProblems, None),
         KeyBinding::new("alt-z", ToggleWrap, None),
@@ -164,6 +167,7 @@ pub fn set_menus(cx: &mut App) {
             Menu::new(t(Msg::MenuView)).items([
                 item(Msg::CommandToggleSidebar, &ToggleSidebar),
                 item(Msg::PanelProblems, &ToggleProblems),
+                item(Msg::CommandToggleMarkdown, &ToggleMarkdown),
                 item(Msg::CommandToggleWrap, &ToggleWrap).checked(wrap),
                 item(Msg::CommandToggleDark, &ToggleDark).checked(cx.theme().mode.is_dark()),
                 item(Msg::CommandLanguage, &SwitchLanguage),

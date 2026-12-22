@@ -6,3 +6,4 @@ pub mod language;
 pub mod outline;
 pub mod project;
 pub mod recovery;
+pub mod render;

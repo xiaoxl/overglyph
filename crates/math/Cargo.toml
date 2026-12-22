@@ -1,0 +1,17 @@
+[package]
+name = "triscript-math"
+description = "数学公式：收集宏、预处理、用 RaTeX 排版，不依赖界面"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ratex-layout = "=0.1.16"
+ratex-parser = "=0.1.16"
+ratex-types = "=0.1.16"
+
+
+[lints]
+workspace = true

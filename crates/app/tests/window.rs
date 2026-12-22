@@ -39,7 +39,9 @@ impl App0 {
         cx.executor().allow_parking();
         let dir = tempfile::tempdir().unwrap();
         let (recovery, _) = Recovery::open(&dir.path().join("recovery")).unwrap();
-        let state = host::state::State::load(dir.path().join("state.json")).unwrap().state;
+        let mut state = host::state::State::load(dir.path().join("state.json")).unwrap().state;
+        // 预览会多占一个分区，只在测它的时候打开
+        state.set("preview", false.into()).unwrap();
         cx.update(|cx| {
             gpui_kit::init(cx);
             triscript::init(Session::new(Some(state), Some(recovery)), cx);
@@ -714,4 +716,54 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     app.act(cx, Build);
     settle(cx);
     assert_eq!(app.workspace.read_with(cx, |w, _| w.pdfs().len()), 1);
+}
+
+#[gpui_kit::test]
+async fn previews_markdown_beside_the_text(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    app.act(cx, ToggleMarkdown);
+    let md = app.file("a.md", "# 标题\n\n公式 $x^2$ 和**重点**\n\n第三段\n");
+    let tex = app.file("b.tex", "x");
+    app.open(cx, &[&md]);
+    let settle = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+    };
+    settle(cx);
+    assert_eq!(app.groups(cx), [1, 1], "预览在旁边");
+    let view = app.workspace.read_with(cx, |w, _| w.markdown().cloned()).expect("自动打开预览");
+    let shown = |cx: &mut TestAppContext| view.read_with(cx, |v, _| v.prepared().text.clone());
+    assert!(shown(cx).starts_with("# 标题"));
+
+    app.type_text(cx, "新的");
+    settle(cx);
+    assert!(shown(cx).starts_with("新的# 标题"), "边写边更新");
+
+    // 预览里选中一段，正文标出来；双击跳过去
+    view.update(cx, |_, cx| cx.emit(triscript::markdown::MarkdownEvent::Selected(8..30)));
+    cx.run_until_parked();
+    assert_eq!(app.active(cx).read_with(cx, |t, _| t.marks()), [0, 1, 2]);
+    let at = shown(cx).find("第三段").unwrap();
+    view.update(cx, |_, cx| cx.emit(triscript::markdown::MarkdownEvent::Jump(at)));
+    cx.run_until_parked();
+    assert_eq!(app.active(cx).read_with(cx, |t, cx| t.editor.read(cx).cursor_position().line), 4);
+
+    // 切到别的格式时预览不变，Markdown 都关了预览才关
+    app.open(cx, &[&tex]);
+    settle(cx);
+    assert!(shown(cx).starts_with("新的"));
+    app.open(cx, &[&md]);
+    app.act(cx, Save);
+    app.act(cx, CloseTab);
+    settle(cx);
+    assert!(app.workspace.read_with(cx, |w, _| w.markdown().is_none()));
+
+    // 用户关掉以后不再自动打开
+    app.open(cx, &[&md]);
+    assert!(app.workspace.read_with(cx, |w, _| w.markdown().is_some()));
+    app.act(cx, ToggleMarkdown);
+    app.act(cx, CloseTab);
+    app.open(cx, &[&md]);
+    settle(cx);
+    assert!(app.workspace.read_with(cx, |w, _| w.markdown().is_none()));
 }

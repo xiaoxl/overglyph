@@ -30,6 +30,7 @@ use triscript_tex::target;
 
 use crate::actions::*;
 use crate::editor::{Source, Tab, TabEvent};
+use crate::markdown::{MarkdownEvent, MarkdownView};
 use crate::preview::{PdfEvent, PdfView};
 use crate::problems::{Problems, ProblemsEvent};
 use crate::session::Session;
@@ -37,6 +38,8 @@ use crate::sidebar::{Files, FilesEvent, GoToLine, Outline, display_name};
 
 /// 停止输入多久后更新大纲。
 const OUTLINE_DELAY: Duration = Duration::from_millis(200);
+
+mod aside;
 
 /// 编译到了哪一步。
 #[derive(Clone, Copy, PartialEq)]
@@ -72,6 +75,11 @@ pub struct Workspace {
     problems: Entity<Problems>,
     /// 打开着的 PDF。
     pdfs: Vec<Entity<PdfView>>,
+    markdown: Option<Entity<MarkdownView>>,
+    /// 上次让预览对齐到哪个标签的哪一行；`None` 表示接下来的滚动是预览引起的。
+    scrolled: Option<(EntityId, Option<usize>)>,
+    /// 上次在预览里标出了哪个标签的哪一段。
+    selected_source: Option<(EntityId, std::ops::Range<usize>)>,
     build: BuildState,
     /// 取消最近一次编译。
     cancel: Cancel,
@@ -165,6 +173,9 @@ impl Workspace {
             main: None,
             problems,
             pdfs: vec![],
+            markdown: None,
+            scrolled: None,
+            selected_source: None,
             build: BuildState::Idle,
             cancel: Cancel::default(),
             build_task: Task::ready(()),
@@ -422,7 +433,7 @@ impl Workspace {
     pub fn show(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
         self.dock.update(cx, |dock, cx| dock.select_panel(PanelId::from(tab.entity_id()), window, cx));
         tab.focus_handle(cx).focus(window, cx);
-        self.activate(tab.clone(), cx);
+        self.activate(tab.clone(), window, cx);
     }
 
     /// 建一个标签，放在 `after` 后面；没有给就放在当前标签后面。
@@ -436,17 +447,18 @@ impl Workspace {
         let tab = cx.new(|cx| Tab::new(source, window, cx));
         self.classify(&tab, cx);
         self._subscriptions.push(cx.subscribe_in(&tab, window, |this, tab, event, window, cx| match event {
-            TabEvent::Focused => this.activate(tab.clone(), cx),
+            TabEvent::Focused => this.activate(tab.clone(), window, cx),
             // 别的组里露出一个标签（例如拆分以后），不影响当前标签
             TabEvent::Shown => {
                 let group = |tab| this.node_of(tab, cx);
                 if this.active.as_ref().and_then(group).is_none_or(|node| group(tab) == Some(node)) {
-                    this.activate(tab.clone(), cx);
+                    this.activate(tab.clone(), window, cx);
                 }
             }
             TabEvent::Changed => {
                 if this.active.as_ref() == Some(tab) {
                     this.update_outline(OUTLINE_DELAY, cx);
+                    this.update_markdown(window, cx);
                 }
                 cx.notify();
             }
@@ -460,6 +472,7 @@ impl Workspace {
             move |this, _, cx| {
                 if let Some(tab) = tab.upgrade().filter(|tab| this.active.as_ref() == Some(tab)) {
                     this.sync_selection(&tab, cx);
+                    this.sync_markdown(&tab, cx);
                 }
                 cx.notify();
             }
@@ -530,7 +543,7 @@ impl Workspace {
         let target = match old.as_ref().and_then(|old| self.group_of(old, cx)) {
             Some((node, _, at)) => Some(InsertTarget::Tabs { node, ix: Some(at + 1), activate: true }),
             // PDF 旁边已经有一栏了，不再多分一栏
-            None => match self.pdf_group(writing, cx) {
+            None => match self.aside_group(writing, cx) {
                 Some((node, n)) => Some(InsertTarget::Tabs { node, ix: Some(n), activate: true }),
                 None => self.node_of(tab, cx).map(|node| InsertTarget::Split {
                     node,
@@ -875,35 +888,10 @@ impl Workspace {
         if let Some(pdf) = self.pdfs.iter().find(|pdf| pdf.read(cx).path() == path) {
             return pdf.update(cx, |pdf, cx| pdf.reload(outdated, cx));
         }
-        let writing = self.active.clone();
-        let beside = writing.as_ref().and_then(|writing| {
-            let side = self.side(cx).filter(|side| side != writing).and_then(|side| self.group_of(&side, cx));
-            side.map(|(node, panels, _)| (node, panels.len())).or_else(|| self.pdf_group(writing, cx))
-        });
         let pdf = cx.new(|cx| PdfView::new(path, cx));
         self._subscriptions.push(cx.subscribe_in(&pdf, window, Self::on_pdf));
         self.pdfs.push(pdf.clone());
-        let id = PanelId::from(pdf.entity_id());
-        let group = writing.as_ref().and_then(|tab| self.node_of(tab, cx));
-        self.dock.update(cx, |dock, cx| {
-            dock.add_panel_view(panel_handle(pdf), DockPlacement::Center, None, window, cx);
-            let target = match (beside, group) {
-                (Some((node, n)), _) => InsertTarget::Tabs { node, ix: Some(n), activate: true },
-                (None, Some(node)) => InsertTarget::Split { node, placement: Placement::Right, size: None },
-                (None, None) => return,
-            };
-            dock.move_panel(id, target, window, cx);
-        });
-        if let Some(writing) = writing {
-            self.show(&writing, window, cx);
-        }
-    }
-
-    /// 不和 `writing` 在一起的 PDF 在哪一组，那一组有几个标签。
-    fn pdf_group(&self, writing: &Entity<Tab>, cx: &App) -> Option<(NodeId, usize)> {
-        let here = self.node_of(writing, cx);
-        let groups = self.pdfs.iter().filter_map(|pdf| self.group_of_panel(PanelId::from(pdf.entity_id()), cx));
-        groups.map(|(node, panels, _)| (node, panels.len())).find(|(node, _)| Some(*node) != here)
+        self.place_aside(pdf.entity_id().into(), panel_handle(pdf), window, cx);
     }
 
     fn on_pdf(&mut self, pdf: &Entity<PdfView>, event: &PdfEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -985,7 +973,11 @@ impl Workspace {
                 pdf.update(cx, |pdf, cx| pdf.mark(vec![], false, cx));
             }
             self.mark_sources(&[], window, cx);
+            if let Some(view) = &self.markdown {
+                view.update(cx, |view, cx| view.mark(0..0, cx));
+            }
         }
+        self.selected_source = None;
         self.set_state("sync", json!(sync), window, cx);
     }
 
@@ -1022,10 +1014,11 @@ impl Workspace {
         }
     }
 
-    fn activate(&mut self, tab: Entity<Tab>, cx: &mut Context<Self>) {
+    fn activate(&mut self, tab: Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
         if self.active.as_ref() != Some(&tab) && self.tabs.contains(&tab) {
             self.active = Some(tab);
             self.update_outline(Duration::ZERO, cx);
+            self.update_markdown(window, cx);
             cx.notify();
         }
     }
@@ -1355,6 +1348,7 @@ impl Workspace {
             self.active = self.tabs.last().cloned();
             self.update_outline(Duration::ZERO, cx);
         }
+        self.update_markdown(window, cx);
         self.remember(window, cx);
         cx.notify();
     }
@@ -1681,6 +1675,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &CancelBuild, _, cx| this.cancel_build(cx)))
             .on_action(cx.listener(|this, _: &ToggleAutoBuild, window, cx| this.toggle_auto_build(window, cx)))
             .on_action(cx.listener(|this, _: &ShowInPdf, window, cx| this.show_in_pdf(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleMarkdown, window, cx| this.toggle_markdown(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSync, window, cx| this.toggle_sync(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleProblems, window, cx| this.toggle_problems(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {

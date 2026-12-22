@@ -82,6 +82,8 @@ pub struct Tab {
     pub reference: bool,
     /// 是参考文件，但用户说了要改。
     pub allowed: bool,
+    /// 要滚到这一行在顶端，还能试几帧。
+    scroll: Option<(usize, u8)>,
     /// 和 PDF 上选中的内容对应的行，从 0 开始，已排序。
     marks: Rc<RefCell<Vec<usize>>>,
     /// 磁盘上的内容；`None` 表示磁盘上没有或已经不同，一定要保存。
@@ -135,6 +137,7 @@ impl Tab {
             conflict: false,
             reference: false,
             allowed: false,
+            scroll: None,
             marks,
             saved,
             number,
@@ -171,6 +174,41 @@ impl Tab {
             }
             cx.notify();
         });
+    }
+
+    /// 滚到这一行（从 0 开始）在顶端，光标不动。
+    pub fn scroll_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.scroll = Some((line, 8));
+        self.scroll_step(window, cx);
+    }
+
+    /// 正在滚到某一行。
+    pub fn scrolling(&self) -> bool {
+        self.scroll.is_some()
+    }
+
+    /// 自动换行让各行高度不同，要画出来才知道，所以先估计再校正。
+    fn scroll_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((line, left)) = self.scroll else { return };
+        let done = self.editor.update(cx, |e, cx| {
+            let Some(top) = e.visible_row_range().map(|rows| rows.start) else { return true };
+            let Some(area) = e.row_bounds(top).map(|b| (b.origin.y, b.size.height)) else { return true };
+            let by = match e.row_bounds(line) {
+                Some(row) => row.origin.y - area.0,
+                None => area.1 * (line as f32 - top as f32),
+            };
+            if by.abs() < px(2.) {
+                return true;
+            }
+            let before = e.scroll_y_f64();
+            let to = (before - f64::from(f32::from(by))).min(0.);
+            e.set_scroll_y_f64(to, cx);
+            to == before
+        });
+        self.scroll = if done { None } else { left.checked_sub(1).map(|left| (line, left)) };
+        if self.scroll.is_some() {
+            cx.on_next_frame(window, |this, window, cx| this.scroll_step(window, cx));
+        }
     }
 
     /// 标出来的行，从 0 开始。

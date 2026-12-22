@@ -13,8 +13,13 @@ codebook-tree-sitter-latex = "=0.6.1"
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "tree-sitter-markdown", "tree-sitter-yaml", "tree-sitter-css", "tree-sitter-html", "tree-sitter-javascript", "tree-sitter-toml", "tree-sitter-python"] }
 host = { path = "../host" }
 i18n = { path = "../i18n" }
+ratex-font = "=0.1.16"
+ratex-katex-fonts = "=0.1.16"
+ratex-types = "=0.1.16"
+ttf-parser = "0.25"
 image = { version = "0.25", default-features = false }
 triscript-core = { path = "../core" }
+triscript-math = { path = "../math" }
 triscript-pdf = { path = "../pdf" }
 triscript-tex = { path = "../tex" }
 serde = "1"
