@@ -18,9 +18,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Triscript-windows-x64
+          name: YanTai-windows-x64
           path: app
-          run-id: 51184714928
+          run-id: 51191119906
           github-token: ${{ github.token }}
       - name: 安装 TeX
         shell: pwsh
