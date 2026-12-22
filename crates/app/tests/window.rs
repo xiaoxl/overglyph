@@ -10,11 +10,13 @@ use i18n::{Lang, Msg, t};
 use tempfile::TempDir;
 use triscript::actions::*;
 use triscript::editor::Tab;
+use triscript::git::{GitEvent, GitPanel, State};
 use triscript::session::Session;
 use triscript::sidebar::FilesEvent;
 use triscript::workspace::Workspace;
 use triscript_core::project::Kind;
 use triscript_core::recovery::Recovery;
+use triscript_git::Change;
 
 struct App0 {
     dir: TempDir,
@@ -1019,4 +1021,209 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     editor.update(cx, |e, cx| e.set_selected_range(0..e.value().len(), cx));
     app.type_text(cx, "One.\\newpage Two.\\newpage Three.\\end{document}");
     assert_eq!(state(cx), (0, 3));
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git").current_dir(dir).args(args).output().unwrap();
+    assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// 只在这个仓库里设好名字，不碰本机的设置。
+fn sign(dir: &Path, name: &str) {
+    for (key, value) in
+        [("user.name", name), ("user.email", "t@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+    {
+        git(dir, &["config", key, value]);
+    }
+}
+
+impl App0 {
+    fn git(&self, cx: &mut TestAppContext) -> Entity<GitPanel> {
+        self.workspace.read_with(cx, |w, _| w.git_panel().clone())
+    }
+
+    /// 在 Git 面板里做一件事，等它做完。
+    fn git_do(&self, cx: &mut TestAppContext, event: GitEvent) {
+        self.git(cx).update(cx, |_, cx| cx.emit(event));
+        self.git_done(cx);
+    }
+
+    fn git_done(&self, cx: &mut TestAppContext) {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if !self.git(cx).read_with(cx, |git, _| git.busy()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        settle(cx);
+        assert!(!self.git(cx).read_with(cx, |git, _| git.busy()));
+    }
+
+    fn git_commit(&self, cx: &mut TestAppContext, message: &str) {
+        let git = self.git(cx);
+        self.update(cx, |_, window, cx| git.update(cx, |git, cx| git.set_message(message, window, cx)));
+        self.git_do(cx, GitEvent::Commit);
+    }
+
+    fn git_files(&self, cx: &mut TestAppContext) -> Vec<(String, Change)> {
+        self.git(cx).read_with(cx, |git, _| {
+            let (_, status) = git.ready().expect("可以用 Git");
+            status.files.iter().map(|f| (f.path.to_string_lossy().replace('\\', "/"), f.change)).collect()
+        })
+    }
+
+    fn git_error(&self, cx: &mut TestAppContext) -> Option<String> {
+        self.git(cx).read_with(cx, |git, _| git.error().map(str::to_owned))
+    }
+
+    fn git_file(&self, cx: &mut TestAppContext, name: &str) -> triscript_git::File {
+        self.git(cx).read_with(cx, |git, _| {
+            git.ready().unwrap().1.files.iter().find(|f| f.path == Path::new(name)).cloned().expect("有改动")
+        })
+    }
+}
+
+#[gpui_kit::test]
+async fn keeps_a_paper_in_git(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let dir = app.projects().a;
+    app.open(cx, &[&dir]);
+    settle(cx);
+    assert_eq!(app.git(cx).read_with(cx, |git, _| git.state().clone()), State::NoRepo);
+
+    app.git_do(cx, GitEvent::Init);
+    sign(&dir, "甲");
+    let added = |name: &str| (name.to_owned(), Change::Added);
+    assert_eq!(app.git_files(cx), [added(".gitignore"), added("main.tex"), added("x.md")]);
+
+    // 没有选的不提交；打开着的先保存
+    app.open(cx, &[&dir.join("main.tex")]);
+    app.type_text(cx, "% 开头\n");
+    app.git(cx).update(cx, |git, cx| git.choose(Path::new("x.md"), false, cx));
+    app.git_commit(cx, "第一次");
+    assert_eq!(app.git_error(cx), None);
+    assert_eq!(git(&dir, &["log", "--format=%s"]), "第一次");
+    assert_eq!(git(&dir, &["show", "HEAD:main.tex"]), "% 开头\n\\documentclass{article}");
+    assert_eq!(app.git_files(cx), [added("x.md")]);
+    assert_eq!(app.git(cx).read_with(cx, |git, cx| git.message(cx)), "", "提交以后说明清空");
+
+    // 对比跟着保存更新
+    app.type_text(cx, "新的一行\n");
+    app.act(cx, Save);
+    settle(cx);
+    let file = app.git_file(cx, "main.tex");
+    assert_eq!(file.change, Change::Modified);
+    app.git_do(cx, GitEvent::Show(file.clone()));
+    let rows = |cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| w.diff().expect("打开了对比").read(cx).rows().len())
+    };
+    let before = rows(cx);
+    assert!(before > 0);
+    app.type_text(cx, "又一行\n");
+    app.act(cx, Save);
+    settle(cx);
+    assert_eq!(rows(cx), before + 1);
+
+    // 放弃修改：先问，打开着的跟着变
+    app.git(cx).update(cx, |_, cx| cx.emit(GitEvent::Discard(file.clone())));
+    settle(cx);
+    cx.simulate_prompt_answer(t(Msg::PromptCancel));
+    settle(cx);
+    assert!(app.text(cx).contains("又一行"), "取消就什么也不做");
+    app.git(cx).update(cx, |_, cx| cx.emit(GitEvent::Discard(file)));
+    settle(cx);
+    cx.simulate_prompt_answer(t(Msg::GitDiscardOk));
+    app.git_done(cx);
+    assert_eq!(app.text(cx), "% 开头\n\\documentclass{article}");
+    assert!(!app.dirty(cx));
+    assert_eq!(rows(cx), 0, "和上次提交一样了");
+}
+
+#[gpui_kit::test]
+async fn shares_a_paper_through_a_remote(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let dir = app.projects().a;
+    let (remote, other) = (app.dir.path().join("remote.git"), app.dir.path().join("other"));
+    git(app.dir.path(), &["init", "--bare", "-b", "main", "remote.git"]);
+    app.open(cx, &[&dir, &dir.join("x.md")]);
+    settle(cx);
+    app.git_do(cx, GitEvent::Init);
+    git(&dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    sign(&dir, "甲");
+    app.git_commit(cx, "第一次");
+    app.git_do(cx, GitEvent::Connect(remote.to_string_lossy().into_owned()));
+    app.git_do(cx, GitEvent::Push);
+    assert_eq!(app.git_error(cx), None);
+
+    // 别人改了，拉下来以后打开着的文件跟着变
+    git(app.dir.path(), &["clone", "-q", "remote.git", "other"]);
+    sign(&other, "乙");
+    let theirs = |text: &str| {
+        std::fs::write(other.join("x.md"), text).unwrap();
+        git(&other, &["commit", "-qam", "乙的修改"]);
+        git(&other, &["push", "-q"]);
+    };
+    theirs("乙写的");
+    app.git_do(cx, GitEvent::Pull);
+    assert_eq!(app.git_error(cx), None);
+    assert_eq!(app.text(cx), "乙写的");
+
+    // 两边改了同一行：推不上去，拉的时候先问，再列出冲突
+    theirs("乙又写的");
+    app.type_text(cx, "甲：");
+    app.act(cx, Save);
+    settle(cx);
+    app.git_commit(cx, "甲的修改");
+    app.git_do(cx, GitEvent::Push);
+    assert_eq!(app.git_error(cx).as_deref(), Some(t(Msg::GitRejected)));
+    let conflict = |cx: &mut TestAppContext| {
+        app.git_do(cx, GitEvent::Pull);
+        cx.simulate_prompt_answer(t(Msg::GitMergeOk));
+        app.git_done(cx);
+        assert_eq!(app.git_error(cx), None);
+        assert_eq!(app.git_files(cx), [("x.md".to_owned(), Change::Conflict)]);
+        assert!(app.text(cx).contains("<<<<<<< "), "打开着的文件里能看到冲突");
+    };
+    conflict(cx);
+
+    // 放弃合并，回到原来
+    app.git(cx).update(cx, |_, cx| cx.emit(GitEvent::AbortMerge));
+    settle(cx);
+    cx.simulate_prompt_answer(t(Msg::GitAbort));
+    app.git_done(cx);
+    assert_eq!(app.text(cx), "甲：乙写的");
+    assert_eq!(app.git_files(cx), []);
+
+    // 再来一次，还有标记时不让提交，改好了才行
+    conflict(cx);
+    app.git_do(cx, GitEvent::Commit);
+    assert!(app.git_error(cx).is_some_and(|e| e.contains("x.md")));
+    std::fs::write(dir.join("x.md"), "一起写的").unwrap();
+    app.git_do(cx, GitEvent::Commit);
+    assert_eq!(app.git_error(cx), None);
+    app.git_do(cx, GitEvent::Push);
+    assert_eq!(app.git_error(cx), None);
+    git(&other, &["pull", "-q"]);
+    assert_eq!(read(&other.join("x.md")), "一起写的");
+}
+
+#[gpui_kit::test]
+async fn runs_git_only_where_allowed(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let dir = app.projects().a;
+    git(&dir, &["init", "-q"]);
+    // 仓库的设置可以让 `git status` 运行程序
+    git(&dir, &["config", "core.fsmonitor", "touch ran; false"]);
+    app.open(cx, &[&dir]);
+    settle(cx);
+    let allowed = |cx: &mut TestAppContext| app.git(cx).read_with(cx, |git, _| git.ready().is_some());
+    assert!(!allowed(cx));
+    assert!(!dir.join("ran").exists(), "没有允许，什么都不运行");
+    git(&dir, &["config", "--unset", "core.fsmonitor"]);
+    app.git_do(cx, GitEvent::Allow);
+    assert!(allowed(cx));
+    // 记住了，下次不再问
+    assert!(cx.read(|cx| cx.global::<Session>().allows_git()(&dir)));
 }

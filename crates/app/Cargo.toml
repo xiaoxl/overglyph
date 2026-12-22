@@ -25,6 +25,7 @@ notify = "9.0"
 trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
 image = { version = "0.25", default-features = false }
 triscript-core = { path = "../core" }
+triscript-git = { path = "../git" }
 triscript-math = { path = "../math" }
 triscript-pdf = { path = "../pdf" }
 triscript-quarto = { path = "../quarto" }

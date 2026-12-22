@@ -8,7 +8,8 @@ impl Workspace {
     fn aside(&self) -> impl Iterator<Item = PanelId> {
         let pdfs = self.pdfs.iter().map(|pdf| PanelId::from(pdf.entity_id()));
         let markdown = self.markdown.iter().map(|view| PanelId::from(view.entity_id()));
-        pdfs.chain(markdown).chain(self.web.iter().map(|web| PanelId::from(web.entity_id())))
+        let diff = self.diff.iter().map(|diff| PanelId::from(diff.entity_id()));
+        pdfs.chain(markdown).chain(diff).chain(self.web.iter().map(|web| PanelId::from(web.entity_id())))
     }
 
     /// 不和 `writing` 在一起的面板在哪一组，那一组有几个标签。

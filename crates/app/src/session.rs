@@ -110,8 +110,7 @@ impl Session {
 
     /// 用户信任这个文件所在的文件夹，可以编译。
     pub fn trusts(&self, file: &Path) -> bool {
-        let trusted = self.get("trusted").and_then(Value::as_array).into_iter().flatten().filter_map(path_from);
-        trusted.into_iter().any(|folder| project::contains(&folder, file))
+        self.folders("trusted").iter().any(|folder| project::contains(folder, file))
     }
 
     /// 记住用户信任这个文件夹。
@@ -119,6 +118,27 @@ impl Session {
         let mut trusted = self.get("trusted").and_then(Value::as_array).cloned().unwrap_or_default();
         trusted.push(serde_json::to_value(folder).map_err(io::Error::other)?);
         self.set("trusted", trusted)
+    }
+
+    fn folders(&self, key: &str) -> Vec<PathBuf> {
+        self.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(path_from).collect()
+    }
+
+    /// 能不能在一个仓库里运行 Git。可以单独允许，不必连里面的代码也信任；信任编译的当然也可以。
+    pub fn allows_git(&self) -> impl Fn(&Path) -> bool + Send + use<> {
+        let (repos, trusted) = (self.folders("git"), self.folders("trusted"));
+        move |repo| {
+            repos.iter().any(|other| other == repo) || trusted.iter().any(|folder| project::contains(folder, repo))
+        }
+    }
+
+    /// 记住用户允许在这个仓库里运行 Git。
+    pub fn allow_git(&mut self, folder: &Path) -> io::Result<()> {
+        let mut folders = self.folders("git");
+        if !folders.iter().any(|other| other == folder) {
+            folders.push(folder.to_owned());
+        }
+        self.set("git", folders)
     }
 
     /// 恢复功能现在是不是好的。

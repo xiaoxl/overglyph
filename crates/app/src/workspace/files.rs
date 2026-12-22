@@ -21,7 +21,7 @@ impl Workspace {
                 let _ = changes.try_recv();
                 let seen = this.update_in(cx, |this, window, cx| {
                     this.refresh_files(cx);
-                    this.check_disk(window, cx);
+                    this.check_disk(true, window, cx);
                 });
                 if seen.is_err() {
                     break;

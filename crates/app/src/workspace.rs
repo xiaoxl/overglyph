@@ -33,6 +33,7 @@ use crate::actions::*;
 use crate::complete::Library;
 use crate::editor::{Source, Tab, TabEvent};
 use crate::find::{Find, FindEvent};
+use crate::git::{DiffView, GitPanel};
 use crate::markdown::{MarkdownEvent, MarkdownView};
 use crate::preview::{PdfEvent, PdfView};
 use crate::problems::{Problems, ProblemsEvent};
@@ -47,6 +48,7 @@ const OUTLINE_DELAY: Duration = Duration::from_millis(200);
 mod aside;
 mod build;
 mod files;
+mod git;
 
 /// 编译到了哪一步。
 #[derive(Clone, Copy, PartialEq)]
@@ -119,6 +121,14 @@ pub struct Workspace {
     synced: Option<(EntityId, std::ops::RangeInclusive<usize>)>,
     outline: Entity<Outline>,
     find: Entity<Find>,
+    git: Entity<GitPanel>,
+    /// 停止正在运行的 Git 命令。
+    git_cancel: Cancel,
+    /// 正在看有什么变化；看完还要不要再看一次。
+    git_looking: bool,
+    git_look_again: bool,
+    diff: Option<Entity<DiffView>>,
+    diff_task: Task<()>,
     /// 补全用的标签、文献和文件。
     library: Rc<RefCell<Library>>,
     indexing: Task<()>,
@@ -151,6 +161,8 @@ impl Workspace {
         let problems = cx.new(Problems::new);
         let find = cx.new(|cx| Find::new(window, cx));
         let find_panel = panel_handle(find.clone());
+        let git = cx.new(|cx| GitPanel::new(window, cx));
+        let git_panel = panel_handle(git.clone());
         let (files_panel, references_panel) = (panel_handle(files.clone()), panel_handle(references.clone()));
         let outline_panel = panel_handle(outline.clone());
         let layout = DockLayout::v_split()
@@ -158,7 +170,8 @@ impl Workspace {
                 DockLayout::tabs()
                     .panel_view(files_panel, cx)
                     .panel_view(references_panel, cx)
-                    .panel_view(find_panel, cx),
+                    .panel_view(find_panel, cx)
+                    .panel_view(git_panel, cx),
                 None,
             )
             .child(DockLayout::tabs().panel_view(outline_panel, cx), Some(px(280.)));
@@ -177,6 +190,7 @@ impl Workspace {
             cx.subscribe_in(&files, window, Self::on_files),
             cx.subscribe_in(&references, window, Self::on_files),
             cx.subscribe_in(&find, window, Self::on_find),
+            cx.subscribe_in(&git, window, Self::on_git),
             cx.subscribe_in(&problems, window, |this, _, ProblemsEvent::Open(path, line), window, cx| {
                 this.go_to(path.clone(), line.map(|line| line - 1), window, cx);
             }),
@@ -204,7 +218,7 @@ impl Workspace {
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.refresh_files(cx);
-                    this.check_disk(window, cx);
+                    this.check_disk(true, window, cx);
                 } else {
                     // 去看别的窗口了，不用等
                     for tab in this.tabs.clone() {
@@ -250,6 +264,12 @@ impl Workspace {
             synced: None,
             outline,
             find,
+            git,
+            git_cancel: Cancel::default(),
+            git_looking: false,
+            git_look_again: false,
+            diff: None,
+            diff_task: Task::ready(()),
             library: Rc::default(),
             indexing: Task::ready(()),
             watch: None,
@@ -388,8 +408,12 @@ impl Workspace {
         for tab in self.tabs.clone() {
             self.classify(&tab, cx);
         }
+        if let Some(diff) = self.diff.take() {
+            self.dock.update(cx, |dock, cx| dock.remove_panel(diff, window, cx));
+        }
         self.detect(cx);
         self.update_library(cx);
+        self.refresh_git(cx);
         let files = project.files.clone();
         let result = cx.global_mut::<Session>().remember_project(project, true);
         self.report_state(result, window, cx);
@@ -786,6 +810,7 @@ impl Workspace {
         self.references.update(cx, |files, cx| files.refresh(cx));
         self.detect(cx);
         self.update_library(cx);
+        self.refresh_git(cx);
     }
 
     /// 重新看看是什么项目。
@@ -1109,7 +1134,7 @@ impl Workspace {
                 if checked.await.unwrap_or(false) {
                     if how == Saving::Auto {
                         // 提示用户，等用户自己决定
-                        this.update_in(cx, |this, window, cx| this.check_disk(window, cx))?;
+                        this.update_in(cx, |this, window, cx| this.check_disk(true, window, cx))?;
                         return Ok(false);
                     }
                     let answer = this.update_in(cx, |_, window, cx| {
@@ -1163,6 +1188,7 @@ impl Workspace {
                     } else {
                         this.detect(cx);
                         this.update_library(cx);
+                        this.refresh_git(cx);
                     }
                     let auto = cx.global::<Session>().auto_build && !this.saving_all && !this.closing;
                     if auto && this.builds_on_save(&path) && !tab.read(cx).reference {
@@ -1219,8 +1245,8 @@ impl Workspace {
         self.notify_user(NotificationType::Error, text, window, cx);
     }
 
-    /// 看看打开着的文件有没有被别的程序改过。
-    fn check_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 看看打开着的文件有没有被别的程序改过。`tell` 是重新读取以后要不要告诉用户。
+    fn check_disk(&mut self, tell: bool, window: &mut Window, cx: &mut Context<Self>) {
         let watched: Vec<_> = self
             .tabs
             .iter()
@@ -1268,7 +1294,7 @@ impl Workspace {
                         }
                         Some(loaded) if !dirty => {
                             tab.update(cx, |tab, cx| tab.reload(loaded, window, cx));
-                            if locked {
+                            if locked || !tell {
                                 continue;
                             }
                             Msg::NoticeReloaded
@@ -1527,6 +1553,7 @@ impl Workspace {
         } else {
             bar.left(div().text_color(cx.theme().warning).child(t(Msg::StatusRecoveryOff)))
         };
+        let bar = self.git_status(bar, cx);
         let bar = match &self.active {
             Some(tab) => Self::document_status(bar, tab.read(cx), cx),
             None => bar,
@@ -1723,6 +1750,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ToggleAutoSave, window, cx| this.toggle_auto_save(window, cx)))
             .on_action(cx.listener(|this, _: &ShowInPdf, window, cx| this.show_in_pdf(window, cx)))
             .on_action(cx.listener(|this, _: &FindInFiles, window, cx| this.find_in_files(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowGit, window, cx| this.show_git(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleWeb, window, cx| this.toggle_web(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleMarkdown, window, cx| this.toggle_markdown(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSync, window, cx| this.toggle_sync(window, cx)))
@@ -1739,7 +1767,7 @@ impl Render for Workspace {
             }))
             .child(title_bar)
             .child(div().relative().flex_1().min_h_0().child(self.dock.clone()).when(
-                self.tabs.is_empty() && self.pdfs.is_empty() && self.web.is_none(),
+                self.tabs.is_empty() && self.pdfs.is_empty() && self.web.is_none() && self.diff.is_none(),
                 |d| {
                     d.child(
                         h_flex()

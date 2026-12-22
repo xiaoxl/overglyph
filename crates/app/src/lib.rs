@@ -4,6 +4,7 @@ pub mod actions;
 pub mod complete;
 pub mod editor;
 pub mod find;
+pub mod git;
 pub mod markdown;
 pub mod math;
 pub mod preview;

@@ -114,11 +114,19 @@ pub fn diff(old: &str, new: &str) -> Vec<Row> {
     let mut out = Rows::default();
     let groups = lines.grouped_ops(CONTEXT);
     let mut seen = 0;
+    // 只有一行时，说跳过了一行还不如直接显示
+    let skip = |out: &mut Rows, from: usize, to: usize| match to.saturating_sub(from) {
+        0 => {}
+        1 => {
+            out.at = from;
+            out.push(Tag::Same, b[from]);
+            out.flush();
+        }
+        n => out.rows.push(Row::Gap(n)),
+    };
     for group in &groups {
         let start = group.first().map_or(0, |op| op.new_range().start);
-        if start > seen {
-            out.rows.push(Row::Gap(start - seen));
-        }
+        skip(&mut out, seen, start);
         out.at = start;
         for op in group {
             let (from, to) = (a[op.old_range()].concat(), b[op.new_range()].concat());
@@ -134,8 +142,8 @@ pub fn diff(old: &str, new: &str) -> Vec<Row> {
         }
         seen = group.last().map_or(seen, |op| op.new_range().end);
     }
-    if !groups.is_empty() && b.len() > seen {
-        out.rows.push(Row::Gap(b.len() - seen));
+    if !groups.is_empty() {
+        skip(&mut out, seen, b.len());
     }
     out.rows
 }
@@ -205,6 +213,7 @@ mod tests {
         assert_eq!(rows.first().unwrap(), "… 8");
         assert_eq!(rows[4], "11 {+new one+}");
         assert_eq!(rows.last().unwrap(), "… 6");
+        assert_eq!(show("0\n1\n2\n3\n", "0\n1\n2\nx\n")[0], "0 0", "只隔一行时直接显示");
         assert_eq!(show("a\nb\n", "a\n"), ["0 a", "- [-b-]"]);
         assert_eq!(show("", "a\nb"), ["0 {+a+}", "1 {+b+}"]);
         assert_eq!(show("a\nb", ""), ["- [-a-]", "- [-b-]"]);

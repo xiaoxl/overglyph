@@ -6,6 +6,7 @@
 - LaTeX：保存后自动编译、问题列表、PDF 和正文互相定位；命令、环境、引用、文献和文件名的补全
 - PDF：搜索、复制文字、点击链接
 - Markdown 和 Quarto：带公式的即时预览；Quarto 保存后自动渲染成网页或 PDF
+- Git：新建仓库、提交、推送、拉取，看每个文件改了什么，连接 GitHub
 
 设计和没做完的部分见 [设计文档](docs/DESIGN.md)。
 
@@ -19,4 +20,4 @@
 cargo run --release -p triscript -- 文件或文件夹
 ```
 
-需要 Rust；Windows 上还需要 Visual Studio 的 C++ 生成工具，Linux 上需要 `libwebkit2gtk-4.1-dev`。编译 LaTeX 需要 TeX Live，或者 MiKTeX 加上 Perl。渲染 Quarto 需要 q2 或 Quarto 1，都装了时先用 q2。
+需要 Rust；Windows 上还需要 Visual Studio 的 C++ 生成工具，Linux 上需要 `libwebkit2gtk-4.1-dev`。编译 LaTeX 需要 TeX Live，或者 MiKTeX 加上 Perl。渲染 Quarto 需要 q2 或 Quarto 1，都装了时先用 q2。用 Git 面板需要装 Git；Windows 版的 Git 自带登录 GitHub 的窗口。

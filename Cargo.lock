@@ -8800,6 +8800,7 @@ dependencies = [
  "trash",
  "tree-sitter",
  "triscript-core",
+ "triscript-git",
  "triscript-math",
  "triscript-pdf",
  "triscript-quarto",

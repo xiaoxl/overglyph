@@ -56,6 +56,8 @@ actions!(
         ToggleMarkdown,
         /// 在整个项目里搜索。
         FindInFiles,
+        /// 打开 Git 面板。
+        ShowGit,
         /// 打开或关闭网页面板。
         ToggleWeb,
         /// 开关选中时标出对应的行。
@@ -116,6 +118,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("alt-b"), Build, None),
         KeyBinding::new(main!("shift-v"), ToggleMarkdown, None),
         KeyBinding::new(main!("shift-f"), FindInFiles, None),
+        KeyBinding::new(main!("shift-g"), ShowGit, None),
         KeyBinding::new(main!("f"), FindPdf, Some("Pdf")),
         KeyBinding::new(main!("c"), CopyPdf, Some("Pdf && !Input")),
         KeyBinding::new(main!("alt-j"), ShowInPdf, None),
@@ -187,6 +190,7 @@ pub fn set_menus(cx: &mut App) {
             Menu::new(t(Msg::MenuView)).items([
                 item(Msg::CommandToggleSidebar, &ToggleSidebar),
                 item(Msg::PanelProblems, &ToggleProblems),
+                item(Msg::CommandShowGit, &ShowGit),
                 item(Msg::CommandToggleMarkdown, &ToggleMarkdown),
                 item(Msg::CommandToggleWeb, &ToggleWeb),
                 item(Msg::CommandToggleWrap, &ToggleWrap).checked(wrap),
