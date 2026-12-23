@@ -24,7 +24,7 @@ jobs:
         with:
           name: Overglyph-windows-x64
           path: app
-          run-id: 51402099573
+          run-id: 51406261313
           github-token: ${{ github.token }}
       - name: 安装 TeX
         if: env.TOOLS == 'true'
@@ -59,7 +59,12 @@ jobs:
         run: |
           "==== 引擎"
           cargo test -p quicktex --test real -- --test-threads 2
+          cargo test -p quicktex --test real -- --test-threads 1 pdflatex xelatex
           cargo test -p overglyph --test window -- waiting unsaved remembers
-      - name: 操作
+      - name: 只有 uv 的 Python 时
         shell: pwsh
-        run: .github/try/windows.ps1
+        run: |
+          cargo build -q --release -p overglyph-terminal --example slow
+          "==== plain"
+          $env:PATH = "C:/Windows/System32"
+          target/release/examples/slow.exe C:/ | Select-String "Python "
