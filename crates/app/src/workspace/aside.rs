@@ -58,7 +58,7 @@ impl Workspace {
         web.update(cx, |web, cx| web.open_url(url, window, cx));
         self.dock.update(cx, |dock, cx| dock.select(web.entity_id(), cx));
         if let Some(writing) = self.active.clone() {
-            writing.focus_handle(cx).focus(window, cx);
+            self.show(&writing, window, cx);
         }
     }
 
@@ -151,19 +151,23 @@ impl Workspace {
             MarkdownEvent::Jump(at) => {
                 let line = line(*at, cx);
                 self.show(&tab, window, cx);
-                let editor = tab.read(cx).editor.clone();
-                editor.update(cx, |e, cx| e.set_cursor_position(Position::new(line as u32, 0), window, cx));
+                self.put_cursor(&tab, line, window, cx);
+                self.raise(&tab, cx);
             }
             MarkdownEvent::Scrolled(at) if sync => {
                 let line = line(*at, cx);
                 // 编辑器滚动以后不要再反过来滚预览
                 self.scrolled = Some((tab.entity_id(), None));
-                tab.update(cx, |tab, cx| tab.scroll_to_line(line, window, cx));
+                self.in_window_of(&tab, window, cx, |window, cx| {
+                    tab.update(cx, |tab, cx| tab.scroll_to_line(line, window, cx));
+                });
             }
             MarkdownEvent::Selected(range) if sync || range.is_empty() => {
                 let lines =
                     if range.is_empty() { vec![] } else { (line(range.start, cx)..=line(range.end - 1, cx)).collect() };
-                tab.update(cx, |tab, cx| tab.mark(lines, window, cx));
+                self.in_window_of(&tab, window, cx, |window, cx| {
+                    tab.update(cx, |tab, cx| tab.mark(lines, window, cx));
+                });
             }
             MarkdownEvent::Scrolled(_) | MarkdownEvent::Selected(_) => {}
             MarkdownEvent::Open(path) => self.open_paths(vec![path.clone()], window, cx),

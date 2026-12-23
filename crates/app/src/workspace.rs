@@ -48,8 +48,10 @@ mod aside;
 mod build;
 mod files;
 mod follow;
+
 mod git;
 mod live;
+mod out;
 mod pictures;
 mod settings;
 
@@ -111,8 +113,8 @@ pub struct Workspace {
     rendered_pdfs: HashMap<PathBuf, PathBuf>,
     /// 每个文件上次看的是哪一种预览。
     watched: HashMap<EntityId, PanelId>,
-    /// 预览区刚才显示的面板。
-    previewed: Option<PanelId>,
+    /// 刚才显示着哪些预览。
+    previewed: Vec<PanelId>,
     /// 上次让预览对齐到哪个标签的哪一行；`None` 表示接下来的滚动是预览引起的。
     scrolled: Option<(EntityId, Option<usize>)>,
     /// 上次在预览里标出了哪个标签的哪一段。
@@ -188,9 +190,9 @@ impl Workspace {
                 this.go_to(path.clone(), line.map(|line| line - 1), window, cx);
             }),
             cx.subscribe_in(&outline, window, |this, _, GoToLine(line), window, cx| {
-                if let Some(tab) = &this.active {
-                    let editor = tab.read(cx).editor.clone();
-                    editor.update(cx, |e, cx| e.set_cursor_position(Position::new(*line as u32, 0), window, cx));
+                if let Some(tab) = this.active.clone() {
+                    this.put_cursor(&tab, *line, window, cx);
+                    this.raise(&tab, cx);
                 }
             }),
             cx.subscribe_in(&dock, window, |this, _, _: &Changed, window, cx| {
@@ -208,16 +210,7 @@ impl Workspace {
                 }
             }),
             cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() {
-                    this.reload_settings(window, cx);
-                    this.refresh_files(cx);
-                    this.check_disk(true, window, cx);
-                } else {
-                    // 去看别的窗口了，不用等
-                    for tab in this.tabs.clone() {
-                        this.auto_save(&tab, window, cx);
-                    }
-                }
+                this.window_switched(window.is_window_active(), window, cx);
             }),
             cx.observe_window_appearance(window, |_, _, cx| {
                 if cx.global::<Session>().settings().theme == Look::Auto {
@@ -229,6 +222,7 @@ impl Workspace {
         window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |this, cx| this.should_close(window, cx)).unwrap_or(true)
         });
+        out::frame_windows(&dock, window, cx);
         let this = (window.window_handle(), cx.weak_entity());
         cx.global_mut::<Session>().windows.push(this);
         let focus = cx.focus_handle();
@@ -253,7 +247,7 @@ impl Workspace {
             rendered: None,
             rendered_pdfs: HashMap::new(),
             watched: HashMap::new(),
-            previewed: None,
+            previewed: vec![],
             scrolled: None,
             selected_source: None,
             build: BuildState::Idle,
@@ -484,7 +478,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Some(tab) = self.find(&path, cx) {
-            return if beside { self.show_beside(&tab, window, cx) } else { self.show(&tab, window, cx) };
+            if beside {
+                self.show_beside(&tab, window, cx);
+            } else {
+                self.show(&tab, window, cx);
+            }
+            return self.raise(&tab, cx);
         }
         // 参考文件只读，别的窗口里打开着也没关系
         if !self.is_reference(&path, cx) && focus_in_other_window(&path, window, cx) {
@@ -541,6 +540,7 @@ impl Workspace {
         let opened = match self.find(&path, cx) {
             Some(tab) => {
                 self.show(&tab, window, cx);
+                self.raise(&tab, cx);
                 Task::ready(())
             }
             None => self.open(vec![path.clone()], false, window, cx),
@@ -549,9 +549,9 @@ impl Workspace {
             opened.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let (Some(tab), Some(line)) = (this.find(&path, cx), line) {
+                    this.put_cursor(&tab, line, window, cx);
                     let editor = tab.read(cx).editor.clone();
                     editor.update(cx, |e, cx| {
-                        e.set_cursor_position(Position::new(line as u32, 0), window, cx);
                         let (start, len) = (e.cursor(), e.text().len());
                         // 搜索以后可能又改过
                         let part = (start + part.start).min(len)..(start + part.end).min(len);
@@ -625,7 +625,7 @@ impl Workspace {
                     let selected = tab.read(cx).selected_lines(cx).map(|lines| (tab.entity_id(), lines));
                     if this.chosen != selected {
                         if selected.is_some() && !tab.read(cx).marks().is_empty() {
-                            tab.update(cx, |tab, cx| tab.mark(vec![], window, cx));
+                            tab.update(cx, |tab, cx| tab.mark(vec![], window, cx)); // 只清掉，不滚动
                         }
                         this.chosen = selected;
                     }
@@ -946,7 +946,7 @@ impl Workspace {
         for tab in self.tabs.clone() {
             let mut lines = marks.remove(&tab.entity_id()).unwrap_or_default();
             lines.sort_unstable();
-            tab.update(cx, |tab, cx| tab.mark(lines, window, cx));
+            self.in_window_of(&tab, window, cx, |window, cx| tab.update(cx, |tab, cx| tab.mark(lines, window, cx)));
         }
     }
 
@@ -1412,7 +1412,7 @@ impl Workspace {
             // 接着看同一组里露出来的那个；那一组没有了，就看别的组
             let groups = self.dock.read(cx).groups(cx);
             let shown = groups.iter().filter(|group| group.zone == Zone::Edit);
-            let shown = shown.max_by_key(|group| Some(group.node) == node).and_then(|group| group.shown);
+            let shown = shown.min_by_key(|group| (Some(group.node) != node, group.out)).and_then(|group| group.shown);
             match self.tabs.iter().find(|tab| Some(tab.entity_id()) == shown).cloned() {
                 Some(tab) => self.show(&tab, window, cx),
                 None => {
@@ -1507,7 +1507,10 @@ impl Workspace {
         let Some(tab) = self.active.as_ref().map(|tab| tab.read(cx)).filter(|tab| !tab.locked()) else { return };
         let language = tab.language;
         let editor = tab.editor.clone();
-        if !editor.focus_handle(cx).is_focused(window) || !editor.read(cx).selected_range().is_empty() {
+        let mut focused = false;
+        let Some(active) = self.active.clone() else { return };
+        self.in_window_of(&active, window, cx, |window, cx| focused = editor.focus_handle(cx).is_focused(window));
+        if !focused || !editor.read(cx).selected_range().is_empty() {
             return;
         }
         let (text, cursor) = (editor.read(cx).text().to_string(), editor.read(cx).cursor());
@@ -1760,51 +1763,8 @@ impl Render for Workspace {
             .child(self.menu_bar.clone())
             .child(div().pr_4().text_sm().text_color(cx.theme().muted_foreground).child(title));
 
-        v_flex()
-            .size_full()
+        out::commands(v_flex().size_full(), cx.weak_entity(), window.window_handle())
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &NewFile, window, cx| this.new_file(window, cx)))
-            .on_action(cx.listener(|this, _: &OpenFile, window, cx| this.ask_open(Ask::Files, window, cx)))
-            .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.ask_open(Ask::Project, window, cx)))
-            .on_action(cx.listener(|this, _: &AddReference, window, cx| this.ask_open(Ask::Reference, window, cx)))
-            .on_action(cx.listener(|this, OpenRecent(path): &OpenRecent, window, cx| {
-                this.open_paths(vec![path.clone()], window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Save, window, cx| this.save_active(false, window, cx)))
-            .on_action(cx.listener(|this, _: &SaveAs, window, cx| this.save_active(true, window, cx)))
-            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                if let Some(tab) = this.active.clone() {
-                    this.close(vec![tab], window, cx).detach();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(true, window, cx)))
-            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(false, window, cx)))
-            .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split(Beside::Right, window, cx)))
-            .on_action(cx.listener(|this, _: &SplitDown, window, cx| this.split(Beside::Below, window, cx)))
-            .on_action(cx.listener(|this, _: &Build, window, cx| this.build(true, window, cx)))
-            .on_action(cx.listener(|this, _: &BuildPdf, window, cx| this.build_as(true, true, window, cx)))
-            .on_action(cx.listener(|this, _: &CancelBuild, _, cx| this.cancel_build(cx)))
-            .on_action(cx.listener(|this, _: &ToggleAutoBuild, window, cx| this.toggle_auto_build(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleAutoSave, window, cx| this.toggle_auto_save(window, cx)))
-            .on_action(cx.listener(|this, _: &ShowInPdf, window, cx| this.show_in_pdf(window, cx)))
-            .on_action(cx.listener(|this, _: &FindInFiles, window, cx| this.find_in_files(window, cx)))
-            .on_action(cx.listener(|this, _: &ShowGit, window, cx| this.show_git(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleLive, window, cx| this.toggle_live(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleWeb, window, cx| this.toggle_web(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleMarkdown, window, cx| this.toggle_markdown(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleSync, window, cx| this.toggle_sync(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleProblems, _, cx| this.toggle_problems(cx)))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                this.dock.update(cx, |dock, cx| dock.set_open(Edge::Left, !dock.is_open(Edge::Left, cx), cx));
-            }))
-            .on_action(cx.listener(|this, _: &ToggleComment, window, cx| this.toggle_comment(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleWrap, window, cx| this.toggle_wrap(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleDark, window, cx| this.toggle_dark(window, cx)))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
-            .on_action(cx.listener(|this, _: &FontLarger, window, cx| this.zoom(Some(1.), window, cx)))
-            .on_action(cx.listener(|this, _: &FontSmaller, window, cx| this.zoom(Some(-1.), window, cx)))
-            .on_action(cx.listener(|this, _: &FontReset, window, cx| this.zoom(None, window, cx)))
-            .on_action(cx.listener(|this, _: &SwitchLanguage, window, cx| this.switch_language(window, cx)))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.open_paths(paths.paths().to_vec(), window, cx);
             }))

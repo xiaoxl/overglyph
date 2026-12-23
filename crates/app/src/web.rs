@@ -59,8 +59,12 @@ pub struct WebPanel {
     active: bool,
     /// 正在拖动标签，网页会盖住能放在哪里的提示。
     dragged_over: bool,
+    /// 画在哪个窗口里。
+    window: WindowId,
+    /// 重建网页时要用。
+    send: async_channel::Sender<Page>,
     // 要比网页活得久
-    _context: Option<WebContext>,
+    context: Option<WebContext>,
     _subscriptions: Vec<Subscription>,
     _pages: Task<()>,
 }
@@ -75,7 +79,7 @@ impl WebPanel {
         // Windows 上默认写在程序旁边，那里不一定能写。Linux 要先准备好 GTK 才能建，用它默认的就行
         let folder = || host::dirs::app_dirs().map(|dirs| dirs.data.join("web"));
         let mut context = (!cfg!(target_os = "linux")).then(|| WebContext::new(folder()));
-        let view = build(context.as_mut(), root.clone(), send, window, cx).map(|view| cx.new(|_| view));
+        let view = build(context.as_mut(), root.clone(), send.clone(), window, cx).map(|view| cx.new(|_| view));
         let address = cx.new(|cx| InputState::new(window, cx).placeholder(t(Msg::WebAddress)));
         let subscriptions = vec![cx.subscribe_in(&address, window, |this, address, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
@@ -99,7 +103,9 @@ impl WebPanel {
             title: "".into(),
             active: true,
             dragged_over: false,
-            _context: context,
+            window: window.window_handle().window_id(),
+            send,
+            context,
             _subscriptions: subscriptions,
             _pages: pages,
         }
@@ -230,6 +236,25 @@ impl WebPanel {
         cx.has_active_drag() || cfg!(windows) && ["PopupMenu", "Popover", "Dialog"].iter().any(|name| above(name))
     }
 
+    /// 标签换到了另一个窗口，网页是系统的控件，要自己跟过去。
+    fn follow_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let here = window.window_handle().window_id();
+        if std::mem::replace(&mut self.window, here) == here {
+            return;
+        }
+        if self.view.as_ref().is_ok_and(|view| reparent(view.read(cx), window)) {
+            return;
+        }
+        // 搬不过去就在新窗口里重新打开
+        let view = build(self.context.as_mut(), self.root.clone(), self.send.clone(), window, cx);
+        self.view = view.map(|mut view| {
+            if !self.url.is_empty() {
+                view.load_url(&self.url);
+            }
+            cx.new(|_| view)
+        });
+    }
+
     fn update_visible(&self, window: &Window, cx: &mut Context<Self>) {
         let Ok(view) = &self.view else { return };
         let show = self.active && !self.dragged_over && !Self::covered(window, cx);
@@ -270,6 +295,21 @@ impl WebPanel {
                     .on_click(cx.listener(|this, _, _, cx| this.open_outside(cx))),
             )
     }
+}
+
+/// 把网页原样搬到这个窗口，不用重新加载。返回搬过去没有。
+#[cfg(windows)]
+fn reparent(view: &WebView, window: &Window) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use wry::WebViewExtWindows as _;
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return false };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return false };
+    view.raw().reparent(handle.hwnd.get()).is_ok()
+}
+
+#[cfg(not(windows))]
+fn reparent(_: &WebView, _: &Window) -> bool {
+    false
 }
 
 fn build(
@@ -461,6 +501,7 @@ impl Panel for WebPanel {
 
 impl Render for WebPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_window(window, cx);
         // 菜单开没开，这一帧画完才知道
         cx.on_next_frame(window, |this, window, cx| this.update_visible(window, cx));
         let page = match &self.view {

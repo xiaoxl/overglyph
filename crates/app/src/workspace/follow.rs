@@ -5,9 +5,10 @@ use overglyph_tex::target;
 use super::*;
 
 impl Workspace {
-    /// 预览区现在显示的面板。
-    fn shown_preview(&self, cx: &App) -> Option<PanelId> {
-        self.dock.read(cx).group_in(Zone::Preview, cx)?.shown
+    /// 各个窗口里正显示着的预览。
+    fn shown_previews(&self, cx: &App) -> Vec<PanelId> {
+        let groups = self.dock.read(cx).groups(cx);
+        groups.into_iter().filter(|group| group.zone == Zone::Preview).filter_map(|group| group.shown).collect()
     }
 
     /// 这个文件的预览，最终的效果在前。
@@ -32,15 +33,18 @@ impl Workspace {
         pdfs.chain(web).chain(markdown.map(|view| view.entity_id())).collect()
     }
 
-    /// 让预览区显示正在写的文件。同一个文件有几种预览时，用上次看的那一种。
+    /// 让预览显示正在写的文件，预览在哪个窗口就在哪里显示。同一个文件有几种预览时，用上次看的那一种。
     pub(super) fn follow_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active.clone().filter(|tab| !tab.read(cx).reference) else { return };
-        let Some(shown) = self.shown_preview(cx) else { return };
+        let shown = self.shown_previews(cx);
         let candidates = self.previews_of(&tab, cx);
         let last = self.watched.get(&tab.entity_id()).copied().filter(|id| candidates.contains(id));
-        if last.is_some_and(|last| last != shown) || !candidates.contains(&shown) {
+        let seen = |id: &PanelId| shown.contains(id);
+        if !last.as_ref().map_or_else(|| candidates.iter().any(seen), seen) {
             if let Some(id) = last.or(candidates.first().copied()) {
                 self.dock.update(cx, |dock, cx| dock.select(id, cx));
+            } else if self.dock.read(cx).group_in(Zone::Preview, cx).is_none() {
+                // 主窗口的预览区没有打开，不替用户打开
             } else if let Some(path) = tab.read(cx).path.clone().filter(|path| is_tex_source(path)) {
                 self.show_built_pdf(path, window, cx);
             }
@@ -49,16 +53,14 @@ impl Workspace {
 
     /// 记住这个文件在看哪一种预览。
     pub(super) fn remember_preview(&mut self, cx: &App) {
-        let shown = self.shown_preview(cx);
+        let shown = self.shown_previews(cx);
         // 快速预览只有一个，换文件时它跟着变，不是用户选了它
-        if std::mem::replace(&mut self.previewed, shown) == shown {
-            return;
-        }
-        if let Some(tab) = &self.active
-            && let Some(shown) = shown
-            && self.previews_of(tab, cx).contains(&shown)
+        let before = std::mem::replace(&mut self.previewed, shown);
+        let new = self.previewed.iter().find(|id| !before.contains(id)).copied();
+        if let (Some(tab), Some(new)) = (&self.active, new)
+            && self.previews_of(tab, cx).contains(&new)
         {
-            self.watched.insert(tab.entity_id(), shown);
+            self.watched.insert(tab.entity_id(), new);
         }
     }
 

@@ -6011,6 +6011,7 @@ dependencies = [
  "ratex-font",
  "ratex-katex-fonts",
  "ratex-types",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "sys-locale",

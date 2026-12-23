@@ -12,7 +12,7 @@ A fast, lightweight desktop editor for LaTeX, Markdown and Quarto, written in Ru
 - **Quarto** – live web preview and PDF output, both synced with the source in both directions
 - **Images** – paste a screenshot and it is saved into the project with the right syntax inserted
 - **Git** – commit, push, pull and review changes
-- Tabs, split view, project-wide search, autosave and crash recovery
+- Tabs, split view, tabs that move into their own windows, project-wide search, autosave and crash recovery
 
 ## Install
 

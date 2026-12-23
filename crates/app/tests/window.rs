@@ -130,6 +130,18 @@ impl App0 {
     }
 }
 
+/// 面板所在的窗口。
+fn place(app: &App0, cx: &mut TestAppContext, id: PanelId) -> AnyWindowHandle {
+    app.workspace.read_with(cx, |w, cx| w.dock().read(cx).window_of(id, cx)).expect("窗口开好了")
+}
+
+fn take_out(app: &App0, cx: &mut TestAppContext, id: PanelId) -> AnyWindowHandle {
+    app.update(cx, |w, window, cx| w.dock().clone().update(cx, |dock, cx| dock.take_out(id, window, cx)));
+    let out = place(app, cx, id);
+    assert_ne!(out, app.window);
+    out
+}
+
 /// 两个项目 a、b 和一个资料文件夹。
 struct Projects {
     a: PathBuf,
@@ -1652,5 +1664,134 @@ async fn previews_stay_apart_and_follow(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let again = pdf(cx, "a").expect("不用重新编译");
     assert_eq!(shown(cx)[1], again);
+    assert_eq!(app.groups(cx), [2, 2]);
+}
+
+#[gpui_kit::test]
+async fn documents_can_have_their_own_window(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let paths = ["a", "b", "c"].map(|n| app.file(&format!("{n}.md"), &format!("{n}\nsecond\n")));
+    app.open(cx, &[&paths[0], &paths[1]]);
+    let b = app.active(cx).entity_id();
+    let out = take_out(&app, cx, b);
+    assert_eq!(app.groups(cx), [1, 1]);
+    assert_eq!(app.active(cx).entity_id(), b, "拆出去的还是当前标签");
+
+    // 在那边打字，命令也能用
+    cx.simulate_input(out, "x");
+    cx.run_until_parked();
+    assert_eq!(app.text(cx), "xb\nsecond\n");
+    cx.dispatch_action(out, Save);
+    cx.run_until_parked();
+    assert_eq!(read(&paths[1]), "xb\nsecond\n");
+
+    // 新打开的放在主窗口，跳转去它已经在的窗口
+    app.open(cx, &[&paths[2]]);
+    assert_eq!(app.groups(cx), [2, 1]);
+    app.type_text(cx, "y");
+    assert_eq!(app.text(cx), "yc\nsecond\n");
+    app.update(cx, |w, window, cx| w.go_to(paths[1].clone(), Some(1), window, cx));
+    cx.simulate_input(out, "z");
+    cx.run_until_parked();
+    assert_eq!(app.text(cx), "xb\nzsecond\n");
+    assert_eq!(app.groups(cx), [2, 1]);
+
+    // 关窗口：没保存的先问
+    let close = |cx: &mut TestAppContext| {
+        app.workspace.update(cx, |w, cx| {
+            let dock = w.dock().clone();
+            let id = dock.read(cx).groups(cx).into_iter().find_map(|group| group.out).expect("有拆出来的窗口");
+            let _ = out.update(cx, |_, window, cx| dock.update(cx, |dock, cx| dock.ask_close_out(id, window, cx)));
+        });
+        cx.run_until_parked();
+    };
+    close(cx);
+    cx.simulate_prompt_answer(t(Msg::PromptCancel));
+    cx.run_until_parked();
+    assert_eq!(app.groups(cx), [2, 1]);
+    close(cx);
+    cx.simulate_prompt_answer(t(Msg::PromptSave));
+    cx.run_until_parked();
+    assert_eq!(read(&paths[1]), "xb\nzsecond\n");
+    assert_eq!(app.names(cx), ["a.md", "c.md"]);
+    assert_eq!(cx.windows().len(), 1, "空的窗口自己关掉");
+
+    // 都拆出去再放回来，主窗口空过也能放回原处
+    let ids = app.workspace.read_with(cx, |w, _| w.tabs().iter().map(|tab| tab.entity_id()).collect::<Vec<_>>());
+    for id in &ids {
+        take_out(&app, cx, *id);
+    }
+    assert_eq!(app.groups(cx), [1, 1]);
+    assert_eq!(cx.windows().len(), 3);
+    for _ in &ids {
+        app.update(cx, |w, _, cx| {
+            w.dock().clone().update(cx, |dock, cx| {
+                let out = dock.groups(cx).into_iter().find_map(|group| group.out).unwrap();
+                dock.bring_back(out, cx);
+            });
+        });
+    }
+    assert_eq!(app.groups(cx), [2]);
+    assert_eq!(cx.windows().len(), 1);
+
+    // 主窗口关了，拆出来的也关
+    take_out(&app, cx, ids[0]);
+    app.act(cx, Save);
+    app.update(cx, |w, window, cx| w.close_window(window, cx)).detach();
+    let App0 { workspace, .. } = app;
+    drop(workspace);
+    if cx.has_pending_prompt() {
+        cx.simulate_prompt_answer(t(Msg::PromptDiscard));
+    }
+    cx.run_until_parked();
+    cx.update(|_| {});
+    cx.run_until_parked();
+    assert!(cx.windows().is_empty());
+}
+
+#[gpui_kit::test]
+async fn previews_can_have_their_own_window(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    let text = |n: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{n}\n\\end{{document}}\n");
+    let papers = ["a", "b"].map(|n| app.file(&format!("{n}.tex"), &text(n)));
+    app.open(cx, &[app.dir.path(), &papers[0], &papers[1]]);
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    wait_for_build(&app, cx).await;
+    let b = app.workspace.read_with(cx, |w, _| w.pdfs()[0].entity_id());
+    let out = take_out(&app, cx, b);
+
+    // 再编译还在那个窗口里更新；别的文件的预览在主窗口打开
+    app.act(cx, Build);
+    wait_for_build(&app, cx).await;
+    assert_eq!(app.workspace.read_with(cx, |w, _| w.pdfs().len()), 1);
+    assert_eq!(place(&app, cx, b), out);
+    app.open(cx, &[&papers[0]]);
+    app.act(cx, Build);
+    wait_for_build(&app, cx).await;
+    assert_eq!(app.groups(cx), [2, 1, 1]);
+
+    // 从那边双击跳到正文，焦点在主窗口的正文里
+    let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
+    pdf.update(cx, |_, cx| cx.emit(overglyph::preview::PdfEvent::Jump(papers[1].clone(), 3)));
+    cx.run_until_parked();
+    app.type_text(cx, "%");
+    assert!(app.text(cx).contains("\n%b\n"), "{}", app.text(cx));
+    app.act(cx, Save);
+
+    // 那个窗口关掉以后，再编译就在主窗口里打开
+    app.workspace.update(cx, |w, cx| {
+        let dock = w.dock().clone();
+        let id = dock.read(cx).groups(cx).into_iter().find_map(|group| group.out).unwrap();
+        let _ = out.update(cx, |_, window, cx| dock.update(cx, |dock, cx| dock.ask_close_out(id, window, cx)));
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(app.groups(cx), [2, 1]);
+    app.act(cx, Build);
+    wait_for_build(&app, cx).await;
     assert_eq!(app.groups(cx), [2, 2]);
 }

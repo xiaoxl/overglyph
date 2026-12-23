@@ -18,6 +18,11 @@ problems = "问题"
 build_log = "编译日志"
 
 [dock]
+take_out = "移到新窗口"
+other_window = "另一个窗口"
+bring_back = "放回主窗口"
+home_edit = "把正文拖到这里"
+home_preview = "把预览拖到这里"
 close_all = "全部关闭"
 close_others = "关闭其他"
 close_right = "关闭右边的"
