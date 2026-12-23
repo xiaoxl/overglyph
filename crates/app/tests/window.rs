@@ -3,14 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui_kit::component::Placement;
-use gpui_kit::component::dock::{DockPlacement, InsertTarget, PaneRef, PanelId};
 use gpui_kit::{
     Action, AnyWindowHandle, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths,
-    Focusable as _, Image, ImageFormat, TestAppContext, Window, px, size,
+    Focusable as _, Image, ImageFormat, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window, point, px,
+    size,
 };
 use i18n::{Lang, Msg, t};
 use overglyph::actions::*;
+use overglyph::dock::{Beside, Edge, PanelId};
 use overglyph::editor::Tab;
 use overglyph::git::{GitEvent, GitPanel, State};
 use overglyph::session::Session;
@@ -49,14 +49,14 @@ impl App0 {
         state.set("preview", false.into()).unwrap();
         // 只在测它的时候打开，免得别的测试等着等着就存了
         state.set("auto_save", false.into()).unwrap();
-        state.set("lang", "zh".into()).unwrap();
+        state.set("lang", "en".into()).unwrap();
         cx.update(|cx| {
             gpui_kit::init(cx);
             let mut session = Session::new(Some(state), Some(recovery));
             session.use_settings(dir.path().join("settings.toml"));
             overglyph::init(session, cx);
         });
-        overglyph::set_language(Lang::Zh);
+        overglyph::set_language(Lang::En);
         let (window, workspace) = new_window(cx);
         App0 { dir, window, workspace }
     }
@@ -110,16 +110,36 @@ impl App0 {
 
     /// 每个分区里有几个标签。
     fn groups(&self, cx: &mut TestAppContext) -> Vec<usize> {
-        self.workspace.read_with(cx, |w, cx| {
-            let mut found = vec![];
-            w.dock().read(cx).layout(DockPlacement::Center).unwrap().root().walk(&mut |node| {
-                if let PaneRef::Tabs { panels, .. } = node.kind() {
-                    found.push(panels.len());
-                }
-            });
-            found
-        })
+        self.workspace
+            .read_with(cx, |w, cx| w.dock().read(cx).groups(cx).iter().map(|group| group.panels.len()).collect())
     }
+
+    /// 用鼠标把一个标签拖到另一个标签上，再往下 `below` 那么远。
+    fn drag(&self, cx: &mut TestAppContext, panel: PanelId, onto: PanelId, below: f32) {
+        let center = |cx: &mut TestAppContext, id| {
+            self.workspace.read_with(cx, |w, cx| w.dock().read(cx).tab_bounds(id, cx)).expect("标签画出来了").center()
+        };
+        let (from, to) = (center(cx, panel), center(cx, onto) + point(px(0.), px(below)));
+        let mut cx = VisualTestContext::from_window(self.window, cx);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        for step in 1..=10 {
+            cx.simulate_mouse_move(from + (to - from) * (step as f32 / 10.), MouseButton::Left, Modifiers::none());
+        }
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+    }
+}
+
+/// 面板所在的窗口。
+fn place(app: &App0, cx: &mut TestAppContext, id: PanelId) -> AnyWindowHandle {
+    app.workspace.read_with(cx, |w, cx| w.dock().read(cx).window_of(id, cx)).expect("窗口开好了")
+}
+
+fn take_out(app: &App0, cx: &mut TestAppContext, id: PanelId) -> AnyWindowHandle {
+    app.update(cx, |w, window, cx| w.dock().clone().update(cx, |dock, cx| dock.take_out(id, window, cx)));
+    let out = place(app, cx, id);
+    assert_ne!(out, app.window);
+    out
 }
 
 /// 两个项目 a、b 和一个资料文件夹。
@@ -295,15 +315,12 @@ async fn split_and_merge(cx: &mut TestAppContext) {
     app.type_text(cx, "1");
     assert_eq!(app.text(cx), "1b", "拆开以后焦点还在这个标签里");
 
-    // 和用鼠标拖动走的是同一个接口：把 a 拖到 b 的下边
-    app.update(cx, |w, window, cx| {
-        let id = |tab: &Entity<Tab>| PanelId::from(tab.entity_id());
-        let (a, b) = (id(&w.tabs()[0]), id(&w.tabs()[1]));
-        w.dock().clone().update(cx, |dock, cx| {
-            let node = dock.layout(DockPlacement::Center).unwrap().find_panel_node(b).unwrap();
-            dock.split_at(node, a, Placement::Bottom, window, cx);
-        });
-    });
+    // 拖到另一组里，再分到下边
+    let ids = app.workspace.read_with(cx, |w, _| [0, 1].map(|i| w.tabs()[i].entity_id()));
+    app.drag(cx, ids[0], ids[1], 0.);
+    assert_eq!(app.groups(cx), [2]);
+    app.act(cx, SplitDown);
+    assert_eq!(app.groups(cx).len(), 2);
     app.type_text(cx, "2");
     assert_eq!(app.text(cx), "2a", "拖动的标签成为当前标签，焦点也跟过去");
     app.act(cx, gpui_kit::component::input::Undo);
@@ -438,7 +455,7 @@ async fn view_options_are_remembered(cx: &mut TestAppContext) {
         "以前的选择也搬过来：{settings}"
     );
     assert!(state.get("files").unwrap().to_string().contains("a.md"));
-    let left_open = app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_dock_open(DockPlacement::Left));
+    let left_open = app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_open(Edge::Left, cx));
     assert!(!left_open);
 }
 
@@ -653,9 +670,8 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     let errors = |cx: &mut TestAppContext| {
         app.workspace.read_with(cx, |w, cx| w.problems().read(cx).count(overglyph_tex::log::Level::Error))
     };
-    let problems_open = |cx: &mut TestAppContext| {
-        app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_dock_open(DockPlacement::Bottom))
-    };
+    let problems_open =
+        |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_open(Edge::Bottom, cx));
     assert_eq!((errors(cx), problems_open(cx)), (1, true));
 
     // 点问题跳到出错的文件
@@ -722,9 +738,9 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     assert_eq!((app.text(cx).starts_with("\\documentclass"), line(cx)), (true, 2));
 
     // 关掉 PDF 面板，再编译又会打开
-    app.update(cx, |w, window, cx| {
+    app.update(cx, |w, _, cx| {
         let pdf = w.pdfs()[0].clone();
-        w.dock().clone().update(cx, |dock, cx| dock.remove_panel(pdf, window, cx));
+        w.dock().clone().update(cx, |dock, cx| dock.remove(pdf.entity_id(), cx));
     });
     assert!(app.workspace.read_with(cx, |w, _| w.pdfs().is_empty()));
     app.act(cx, Build);
@@ -1018,7 +1034,7 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
         cx.run_until_parked();
         settle(cx);
         let errors = app.workspace.read_with(cx, |w, cx| {
-            assert!(!w.dock().read(cx).is_dock_open(DockPlacement::Bottom), "写的时候不弹出问题面板");
+            assert!(!w.dock().read(cx).is_open(Edge::Bottom, cx), "写的时候不弹出问题面板");
             w.problems().read(cx).count(overglyph_tex::log::Level::Error)
         });
         (errors, pdf.read_with(cx, |pdf, _| pdf.page_count()))
@@ -1260,10 +1276,11 @@ async fn follows_the_settings_file(cx: &mut TestAppContext) {
     app.open(cx, &[&folder]);
     app.act(cx, OpenSettings);
     let text = app.text(cx);
-    assert!(text.contains("# 自动换行\nwrap = true") && text.contains("auto_save = false"), "{text}");
+    assert!(text.contains("# Wrap long lines\nwrap = true") && text.contains("auto_save = false"), "{text}");
     let locked = app.active(cx).read_with(cx, |tab, _| tab.locked());
     assert!(!locked, "设置文件在项目以外，也能直接改");
 
+    // 界面语言是所有测试共用的，要写明，不然会跟随系统，影响同时在跑的别的测试
     let write = |app: &App0, cx: &mut TestAppContext, text: &str| {
         let editor = app.active(cx).read_with(cx, |tab, _| tab.editor.clone());
         app.update(cx, |_, window, cx| editor.update(cx, |e, cx| e.set_value(text.to_owned(), window, cx)));
@@ -1278,12 +1295,16 @@ async fn follows_the_settings_file(cx: &mut TestAppContext) {
     write(
         &app,
         cx,
-        "# 我的\neditor_font = \"Fira Code\"\neditor_font_size = 20\ntheme = \"dark\"\ntab_width = 4\nauto_save = false\n",
+        "# 我的\neditor_font = \"Fira Code\"\neditor_font_size = 20\ntheme = \"dark\"\ntab_width = 4\nauto_save = false\nlanguage = \"en\"\n",
     );
     assert_eq!(font(cx), ("Fira Code".to_owned(), px(20.), true));
 
     // 写错一项，别的照样生效，这一项保持原样
-    write(&app, cx, "editor_font_size = \"大\"\ntheme = \"light\"\ntab_width = 4\nauto_save = false\n");
+    write(
+        &app,
+        cx,
+        "editor_font_size = \"大\"\ntheme = \"light\"\ntab_width = 4\nauto_save = false\nlanguage = \"en\"\n",
+    );
     let (name, size, dark) = font(cx);
     assert_eq!((name == "Fira Code", size, dark), (false, px(20.), false));
 
@@ -1582,63 +1603,47 @@ async fn previews_stay_apart_and_follow(cx: &mut TestAppContext) {
     // 每一组里显示的面板
     let shown = |cx: &mut TestAppContext| {
         app.workspace.read_with(cx, |w, cx| {
-            let mut found = vec![];
-            w.dock().read(cx).layout(DockPlacement::Center).unwrap().root().walk(&mut |node| {
-                if let PaneRef::Tabs { panels, active_ix } = node.kind() {
-                    found.push(panels[active_ix]);
-                }
-            });
-            found
+            w.dock().read(cx).groups(cx).iter().map(|group| group.shown.unwrap()).collect::<Vec<_>>()
         })
     };
     let pdf = |cx: &mut TestAppContext, name: &str| {
         app.workspace.read_with(cx, |w, cx| {
             let found = w.pdfs().iter().find(|p| p.read(cx).path().ends_with(format!("{name}/out/{name}.pdf")));
-            found.map(|p| PanelId::from(p.entity_id()))
+            found.map(|p| p.entity_id())
         })
     };
     let (a, b) = (pdf(cx, "a").unwrap(), pdf(cx, "b").unwrap());
     assert_eq!(shown(cx)[1], a);
     app.open(cx, &[&papers[1]]);
     assert_eq!(shown(cx)[1], b, "换文件，预览跟着换");
-    app.open(cx, &[&papers[0]]);
+    app.act(cx, CloseTab);
+    assert_eq!(shown(cx)[1], a, "关掉一个，预览跟到接着看的那个");
+    app.type_text(cx, "%");
+    assert!(app.text(cx).starts_with('%'), "焦点也在那里");
+    app.act(cx, gpui_kit::component::input::Undo);
+    app.open(cx, &[&papers[1], &papers[0]]);
     assert_eq!(shown(cx)[1], a);
 
-    // 拖到另一区的，回到自己那一区
-    let drag = |cx: &mut TestAppContext, panel: PanelId, onto: PanelId| {
-        app.update(cx, |w, window, cx| {
-            w.dock().clone().update(cx, |dock, cx| {
-                let node = dock.layout(DockPlacement::Center).unwrap().find_panel_node(onto).unwrap();
-                dock.move_panel(panel, InsertTarget::Tabs { node, ix: None, activate: true }, window, cx);
-            });
-        });
-    };
-    let source = PanelId::from(app.active(cx).entity_id());
-    drag(cx, a, source);
-    assert_eq!(app.groups(cx), [2, 2]);
-    drag(cx, source, b);
-    assert_eq!(app.groups(cx), [2, 2]);
-    assert_eq!(pdf(cx, "a"), Some(a));
+    // 拖到另一区的标签上、内容上，都放不进去
+    let source = app.active(cx).entity_id();
+    for (from, onto) in [(a, source), (source, a)] {
+        for below in [0., 200.] {
+            app.drag(cx, from, onto, below);
+            assert_eq!(app.groups(cx), [2, 2]);
+            assert_eq!(shown(cx), [source, a]);
+        }
+    }
 
-    // 在预览区里可以拆开，夹到编辑区中间的并回来
-    let split = |cx: &mut TestAppContext, panel: PanelId, onto: PanelId, placement: Placement| {
-        app.update(cx, |w, window, cx| {
-            w.dock().clone().update(cx, |dock, cx| {
-                let node = dock.layout(DockPlacement::Center).unwrap().find_panel_node(onto).unwrap();
-                dock.split_at(node, panel, placement, window, cx);
-            });
-        });
-    };
-    split(cx, a, b, Placement::Bottom);
+    // 在预览区里可以拆开，再拖回去
+    app.update(cx, |w, _, cx| w.dock().clone().update(cx, |dock, cx| dock.split(a, Beside::Below, cx)));
     assert_eq!(app.groups(cx), [2, 1, 1]);
-    split(cx, a, source, Placement::Bottom);
+    app.drag(cx, a, b, 0.);
     assert_eq!(app.groups(cx), [2, 2]);
-    split(cx, source, a, Placement::Right);
-    assert_eq!(app.groups(cx), [2, 2]);
+    assert_eq!(shown(cx), [source, a]);
 
     // 快速预览是两个文件共用的，切回来仍然是上次看的 PDF
     let choose = |cx: &mut TestAppContext, panel: PanelId| {
-        app.update(cx, |w, window, cx| w.dock().clone().update(cx, |dock, cx| dock.select_panel(panel, window, cx)));
+        app.update(cx, |w, _, cx| w.dock().clone().update(cx, |dock, cx| dock.select(panel, cx)));
     };
     app.act(cx, ToggleMarkdown);
     app.open(cx, &[&papers[0]]);
@@ -1650,14 +1655,143 @@ async fn previews_stay_apart_and_follow(cx: &mut TestAppContext) {
 
     // 关掉的预览，换回那个文件时用编译好的重新打开
     app.open(cx, &[&papers[1]]);
-    app.update(cx, |w, window, cx| {
-        let view = w.pdfs().iter().find(|p| PanelId::from(p.entity_id()) == a).unwrap().clone();
-        w.dock().clone().update(cx, |dock, cx| dock.remove_panel(view, window, cx));
+    app.update(cx, |w, _, cx| {
+        let view = w.pdfs().iter().find(|p| p.entity_id() == a).unwrap().clone();
+        w.dock().clone().update(cx, |dock, cx| dock.remove(view.entity_id(), cx));
     });
     app.open(cx, &[&papers[0]]);
     cx.executor().timer(Duration::from_millis(500)).await;
     cx.run_until_parked();
     let again = pdf(cx, "a").expect("不用重新编译");
     assert_eq!(shown(cx)[1], again);
+    assert_eq!(app.groups(cx), [2, 2]);
+}
+
+#[gpui_kit::test]
+async fn documents_can_have_their_own_window(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let paths = ["a", "b", "c"].map(|n| app.file(&format!("{n}.md"), &format!("{n}\nsecond\n")));
+    app.open(cx, &[&paths[0], &paths[1]]);
+    let b = app.active(cx).entity_id();
+    let out = take_out(&app, cx, b);
+    assert_eq!(app.groups(cx), [1, 1]);
+    assert_eq!(app.active(cx).entity_id(), b, "拆出去的还是当前标签");
+
+    // 在那边打字，命令也能用
+    cx.simulate_input(out, "x");
+    cx.run_until_parked();
+    assert_eq!(app.text(cx), "xb\nsecond\n");
+    cx.dispatch_action(out, Save);
+    cx.run_until_parked();
+    assert_eq!(read(&paths[1]), "xb\nsecond\n");
+
+    // 新打开的放在主窗口，跳转去它已经在的窗口
+    app.open(cx, &[&paths[2]]);
+    assert_eq!(app.groups(cx), [2, 1]);
+    app.type_text(cx, "y");
+    assert_eq!(app.text(cx), "yc\nsecond\n");
+    app.update(cx, |w, window, cx| w.go_to(paths[1].clone(), Some(1), window, cx));
+    cx.simulate_input(out, "z");
+    cx.run_until_parked();
+    assert_eq!(app.text(cx), "xb\nzsecond\n");
+    assert_eq!(app.groups(cx), [2, 1]);
+
+    // 关窗口：没保存的先问
+    let close = |cx: &mut TestAppContext| {
+        app.workspace.update(cx, |w, cx| {
+            let dock = w.dock().clone();
+            let id = dock.read(cx).groups(cx).into_iter().find_map(|group| group.out).expect("有拆出来的窗口");
+            let _ = out.update(cx, |_, window, cx| dock.update(cx, |dock, cx| dock.ask_close_out(id, window, cx)));
+        });
+        cx.run_until_parked();
+    };
+    close(cx);
+    cx.simulate_prompt_answer(t(Msg::PromptCancel));
+    cx.run_until_parked();
+    assert_eq!(app.groups(cx), [2, 1]);
+    close(cx);
+    cx.simulate_prompt_answer(t(Msg::PromptSave));
+    cx.run_until_parked();
+    assert_eq!(read(&paths[1]), "xb\nzsecond\n");
+    assert_eq!(app.names(cx), ["a.md", "c.md"]);
+    assert_eq!(cx.windows().len(), 1, "空的窗口自己关掉");
+
+    // 都拆出去再放回来，主窗口空过也能放回原处
+    let ids = app.workspace.read_with(cx, |w, _| w.tabs().iter().map(|tab| tab.entity_id()).collect::<Vec<_>>());
+    for id in &ids {
+        take_out(&app, cx, *id);
+    }
+    assert_eq!(app.groups(cx), [1, 1]);
+    assert_eq!(cx.windows().len(), 3);
+    for _ in &ids {
+        app.update(cx, |w, _, cx| {
+            w.dock().clone().update(cx, |dock, cx| {
+                let out = dock.groups(cx).into_iter().find_map(|group| group.out).unwrap();
+                dock.bring_back(out, cx);
+            });
+        });
+    }
+    assert_eq!(app.groups(cx), [2]);
+    assert_eq!(cx.windows().len(), 1);
+
+    // 主窗口关了，拆出来的也关
+    take_out(&app, cx, ids[0]);
+    app.act(cx, Save);
+    app.update(cx, |w, window, cx| w.close_window(window, cx)).detach();
+    let App0 { workspace, .. } = app;
+    drop(workspace);
+    if cx.has_pending_prompt() {
+        cx.simulate_prompt_answer(t(Msg::PromptDiscard));
+    }
+    cx.run_until_parked();
+    cx.update(|_| {});
+    cx.run_until_parked();
+    assert!(cx.windows().is_empty());
+}
+
+#[gpui_kit::test]
+async fn previews_can_have_their_own_window(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    let text = |n: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{n}\n\\end{{document}}\n");
+    let papers = ["a", "b"].map(|n| app.file(&format!("{n}.tex"), &text(n)));
+    app.open(cx, &[app.dir.path(), &papers[0], &papers[1]]);
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    wait_for_build(&app, cx).await;
+    let b = app.workspace.read_with(cx, |w, _| w.pdfs()[0].entity_id());
+    let out = take_out(&app, cx, b);
+
+    // 再编译还在那个窗口里更新；别的文件的预览在主窗口打开
+    app.act(cx, Build);
+    wait_for_build(&app, cx).await;
+    assert_eq!(app.workspace.read_with(cx, |w, _| w.pdfs().len()), 1);
+    assert_eq!(place(&app, cx, b), out);
+    app.open(cx, &[&papers[0]]);
+    app.act(cx, Build);
+    wait_for_build(&app, cx).await;
+    assert_eq!(app.groups(cx), [2, 1, 1]);
+
+    // 从那边双击跳到正文，焦点在主窗口的正文里
+    let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
+    pdf.update(cx, |_, cx| cx.emit(overglyph::preview::PdfEvent::Jump(papers[1].clone(), 3)));
+    cx.run_until_parked();
+    app.type_text(cx, "%");
+    assert!(app.text(cx).contains("\n%b\n"), "{}", app.text(cx));
+    app.act(cx, Save);
+
+    // 那个窗口关掉以后，再编译就在主窗口里打开
+    app.workspace.update(cx, |w, cx| {
+        let dock = w.dock().clone();
+        let id = dock.read(cx).groups(cx).into_iter().find_map(|group| group.out).unwrap();
+        let _ = out.update(cx, |_, window, cx| dock.update(cx, |dock, cx| dock.ask_close_out(id, window, cx)));
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(app.groups(cx), [2, 1]);
+    app.act(cx, Build);
+    wait_for_build(&app, cx).await;
     assert_eq!(app.groups(cx), [2, 2]);
 }

@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,6 +14,7 @@ use i18n::{Msg, fill, t};
 use overglyph_git::diff::{Row, Tag};
 use overglyph_git::{Change, File, Repo, Status};
 
+use crate::dock::{Panel, Zone};
 use crate::sidebar::display_name;
 
 /// 在 GitHub 上新建仓库的网页。
@@ -89,7 +89,6 @@ pub struct GitPanel {
 }
 
 impl EventEmitter<GitEvent> for GitPanel {}
-impl EventEmitter<PanelEvent> for GitPanel {}
 
 impl GitPanel {
     /// 还没有打开文件夹。
@@ -453,30 +452,14 @@ impl Focusable for GitPanel {
     }
 }
 
-impl BasePanel for GitPanel {
-    fn panel_name(&self) -> &'static str {
-        "Git"
-    }
-
-    fn closable(&self, _: &App) -> bool {
-        false
-    }
-
-    fn zoomable(&self, _: &App) -> bool {
-        false
-    }
-}
-
 impl Panel for GitPanel {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "Git"
+    const ZONE: Zone = Zone::Side;
+
+    fn title(&self) -> SharedString {
+        "Git".into()
     }
 
-    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
-        None
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
+    fn closable(&self) -> bool {
         false
     }
 }
@@ -532,7 +515,6 @@ pub struct DiffView {
 }
 
 impl EventEmitter<DiffEvent> for DiffView {}
-impl EventEmitter<PanelEvent> for DiffView {}
 
 impl DiffView {
     /// 空的，等 [`DiffView::set`] 给出内容。
@@ -649,31 +631,15 @@ impl Focusable for DiffView {
     }
 }
 
-impl BasePanel for DiffView {
-    fn panel_name(&self) -> &'static str {
-        "Diff"
-    }
-
-    fn zoomable(&self, _: &App) -> bool {
-        false
-    }
-
-    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(DiffEvent::Closed);
-    }
-}
-
 impl Panel for DiffView {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        fill(t(Msg::GitDiffTitle), &[("name", &display_name(&self.path))])
+    const ZONE: Zone = Zone::Preview;
+
+    fn title(&self) -> SharedString {
+        fill(t(Msg::GitDiffTitle), &[("name", &display_name(&self.path))]).into()
     }
 
-    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
-        None
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
-        false
+    fn on_closed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(DiffEvent::Closed);
     }
 }
 

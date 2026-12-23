@@ -151,12 +151,7 @@ impl Workspace {
         });
         let selected = selected.filter(|text| !text.is_empty() && !text.contains('\n'));
         let find = self.find.clone();
-        self.dock.update(cx, |dock, cx| {
-            if !dock.is_dock_open(DockPlacement::Left) {
-                dock.toggle_dock(DockPlacement::Left, window, cx);
-            }
-            dock.select_panel(PanelId::from(find.entity_id()), window, cx);
-        });
+        self.dock.update(cx, |dock, cx| dock.select(find.entity_id(), cx));
         find.update(cx, |find, cx| find.focus_input(selected, window, cx));
     }
 

@@ -7,7 +7,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
@@ -19,6 +18,7 @@ use overglyph_pdf::{Bitmap, Document, Ready};
 use overglyph_tex::synctex::{Spot, SyncTex};
 
 use crate::actions::{CopyPdf, FindPdf, ToggleSync};
+use crate::dock::{Panel, Zone};
 use crate::session::Session;
 use crate::sidebar::display_name;
 
@@ -93,7 +93,6 @@ struct FindBar {
 }
 
 impl EventEmitter<PdfEvent> for PdfView {}
-impl EventEmitter<PanelEvent> for PdfView {}
 
 /// 各页放在哪里。
 #[derive(Debug, PartialEq)]
@@ -794,32 +793,16 @@ impl Focusable for PdfView {
     }
 }
 
-impl BasePanel for PdfView {
-    fn panel_name(&self) -> &'static str {
-        "Pdf"
+impl Panel for PdfView {
+    const ZONE: Zone = Zone::Preview;
+
+    fn title(&self) -> SharedString {
+        display_name(&self.path).into()
     }
 
-    fn zoomable(&self, _: &App) -> bool {
-        false
-    }
-
-    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_closed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.release(cx);
         cx.emit(PdfEvent::Closed);
-    }
-}
-
-impl Panel for PdfView {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        display_name(&self.path)
-    }
-
-    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
-        None
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
-        false
     }
 }
 

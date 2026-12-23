@@ -263,12 +263,16 @@ impl Workspace {
             }
             WebEvent::Scrolled(line) if sync => {
                 follow(self);
-                tab.update(cx, |tab, cx| tab.scroll_to_line(line - 1, window, cx));
+                self.in_window_of(&tab, window, cx, |window, cx| {
+                    tab.update(cx, |tab, cx| tab.scroll_to_line(line - 1, window, cx));
+                });
             }
             WebEvent::Selected(Some(lines)) if sync => {
                 follow(self);
                 let lines = (lines.start() - 1..*lines.end()).collect();
-                tab.update(cx, |tab, cx| tab.mark(lines, window, cx));
+                self.in_window_of(&tab, window, cx, |window, cx| {
+                    tab.update(cx, |tab, cx| tab.mark(lines, window, cx));
+                });
             }
             WebEvent::Selected(None) => tab.update(cx, |tab, cx| tab.mark(vec![], window, cx)),
             _ => {}

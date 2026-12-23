@@ -3,13 +3,13 @@
 use std::path::PathBuf;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
 use overglyph_tex::log::{Level, Problem};
 
+use crate::dock::{Panel, Zone};
 use crate::sidebar::display_name;
 
 /// 用户在问题面板里做的事。
@@ -26,7 +26,6 @@ pub struct Problems {
 }
 
 impl EventEmitter<ProblemsEvent> for Problems {}
-impl EventEmitter<PanelEvent> for Problems {}
 
 impl Problems {
     /// 空的面板。
@@ -87,34 +86,18 @@ impl Focusable for Problems {
     }
 }
 
-impl BasePanel for Problems {
-    fn panel_name(&self) -> &'static str {
-        "Problems"
-    }
-
-    fn closable(&self, _: &App) -> bool {
-        false
-    }
-
-    fn zoomable(&self, _: &App) -> bool {
-        false
-    }
-}
-
 impl Panel for Problems {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    const ZONE: Zone = Zone::Bottom;
+
+    fn title(&self) -> SharedString {
         if self.items.is_empty() {
-            t(Msg::PanelProblems).to_owned()
+            t(Msg::PanelProblems).into()
         } else {
-            fill(t(Msg::ProblemsTitle), &[("n", &self.items.len())])
+            fill(t(Msg::ProblemsTitle), &[("n", &self.items.len())]).into()
         }
     }
 
-    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
-        None
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
+    fn closable(&self) -> bool {
         false
     }
 }
