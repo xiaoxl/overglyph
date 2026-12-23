@@ -9,6 +9,7 @@ pub mod find;
 pub mod git;
 pub mod markdown;
 pub mod math;
+pub mod photos;
 pub mod picture;
 pub mod plots;
 pub mod preview;

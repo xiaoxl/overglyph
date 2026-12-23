@@ -2028,6 +2028,35 @@ fn view_focus(app: &App0, window: &Window, cx: &gpui_kit::App) -> bool {
     app.workspace.read(cx).plots().unwrap().focus_handle(cx).is_focused(window)
 }
 
+/// 预览里的大照片缩小以后才放进内存；文件变了就换成新的。
+#[gpui_kit::test]
+async fn shows_photos_at_the_size_of_the_preview(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let (path, photo) = (app.dir.path().join("a.md"), app.dir.path().join("照 片.jpg"));
+    std::fs::write(&path, "# 图\n\n![说明](照%20片.jpg)\n").unwrap();
+    image::RgbImage::new(3000, 1500).save(&photo).unwrap();
+    app.open(cx, &[&path]);
+    app.act(cx, ToggleMarkdown);
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    let until = |cx: &mut TestAppContext, what: &str, done: &dyn Fn((i32, i32)) -> bool| {
+        loop {
+            let view = app.workspace.read_with(cx, |w, _| w.markdown().cloned());
+            let size = view.and_then(|v| v.read_with(cx, |v, cx| v.photos().read(cx).size(&photo)));
+            if size.is_some_and(done) {
+                return;
+            }
+            assert!(std::time::Instant::now() < end, "没有等到 {what}：{size:?}");
+            std::thread::sleep(Duration::from_millis(20));
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.update_window(app.window, |_, window, _| window.refresh()).unwrap();
+            cx.run_until_parked();
+        }
+    };
+    until(cx, "缩小的照片", &|(w, h)| w % 256 == 0 && w < 2000 && w == h * 2);
+    image::RgbImage::new(200, 50).save(&photo).unwrap();
+    until(cx, "换过的照片", &|size| size == (200, 50));
+}
+
 /// 本机平时用的 Python。
 fn usual_python() -> Option<PathBuf> {
     use overglyph_terminal::environment::{Chosen, Environment};

@@ -10,6 +10,7 @@ use i18n::{Msg, t};
 use overglyph_terminal::plots::Plot;
 
 use crate::dock::{Panel, Zone};
+use crate::photos::shrink;
 
 /// 最多留多少张，再多就忘掉最早的。
 const KEEP: usize = 200;
@@ -44,16 +45,9 @@ pub struct PlotsView {
 
 impl EventEmitter<PlotsEvent> for PlotsView {}
 
-/// 缩小到能放进 `space`，不放大。直接让显卡缩小，细线会断断续续。
-fn draw(png: &[u8], space: (u32, u32)) -> image::ImageResult<RenderImage> {
-    let mut picture = image::load_from_memory_with_format(png, image::ImageFormat::Png)?;
-    if picture.width() > space.0 || picture.height() > space.1 {
-        picture = picture.resize(space.0.max(1), space.1.max(1), image::imageops::FilterType::CatmullRom);
-    }
-    let mut pixels = picture.into_rgba8();
-    // 界面库要的是 BGRA，透明度已经乘进去；图都不透明，所以只换顺序
-    pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
-    Ok(RenderImage::new(vec![image::Frame::new(pixels)]))
+fn draw(png: &[u8], space: (u32, u32)) -> Result<RenderImage, String> {
+    let picture = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    shrink(picture, space.0, space.1)
 }
 
 impl PlotsView {

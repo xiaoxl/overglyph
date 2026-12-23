@@ -10,21 +10,47 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 
 use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_interpret::util::TransformExt as _;
 use hayro::hayro_syntax::Pdf;
+use hayro::hayro_syntax::page::Page;
 use hayro::vello_cpu::color::palette::css::WHITE;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use hayro::vello_cpu::kurbo::Affine;
+use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
+use hayro::{RenderCache, RenderSettings, render_into};
 
 use text::{Entry, PageText, Reader};
 
-/// 一页最多渲染成多少像素；放得更大时把画面拉大，免得占用几百 MB。
+/// 一次最多渲染成多少像素，免得占用几百 MB；超过时整页的画面会比要的小。
 const MAX_PIXELS: f32 = 16e6;
 
-/// 一页的画面。
-pub struct Bitmap {
+/// 一页里的一块，单位是像素。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    /// 左边。
+    pub x: u32,
+    /// 上边。
+    pub y: u32,
+    /// 宽。
+    pub width: u32,
+    /// 高。
+    pub height: u32,
+}
+
+/// 要渲染什么。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Want {
     /// 第几页，从 0 开始。
     pub page: usize,
-    /// 要求的宽度；画面可能比它小。
-    pub wanted: u32,
+    /// 整页有多少像素宽。
+    pub width: u32,
+    /// 只要这一块；`None` 是整页。
+    pub part: Option<Part>,
+}
+
+/// 一页或者一块的画面。
+pub struct Bitmap {
+    /// 要的是什么；整页的画面可能比要的小。
+    pub want: Want,
     /// 画面的宽度。
     pub width: u32,
     /// 画面的高度。
@@ -45,8 +71,8 @@ pub enum Ready {
 
 #[derive(Default)]
 struct Wanted {
-    /// 还要渲染的页和宽度，先要的在前。
-    pages: Vec<(usize, u32)>,
+    /// 还要渲染的，先要的在前。
+    pages: Vec<Want>,
     /// 没有要渲染的页时，读出所有页的文字。
     text: bool,
     closed: bool,
@@ -83,8 +109,8 @@ impl Document {
         &self.pages
     }
 
-    /// 现在需要哪些页、各多少像素宽，重要的在前。以前要过、还没开始的不再渲染。
-    pub fn want(&self, pages: Vec<(usize, u32)>) {
+    /// 现在需要哪些，重要的在前。以前要过、还没开始的不再渲染。
+    pub fn want(&self, pages: Vec<Want>) {
         self.shared.0.lock().unwrap().pages = pages;
         self.shared.1.notify_one();
     }
@@ -136,7 +162,7 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
             }
             (!state.pages.is_empty()).then(|| state.pages.remove(0))
         };
-        let Some((index, wanted)) = next else {
+        let Some(want) = next else {
             if !std::mem::replace(&mut outlined, true) {
                 done(Ready::Outline(
                     catch_unwind(AssertUnwindSafe(|| reader.borrow_mut().outline())).unwrap_or_default(),
@@ -148,17 +174,14 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
             }
             continue;
         };
+        let index = want.page;
         let Some(page) = pages.get(index) else { continue };
         let (w, h) = page.render_dimensions();
         if !(w > 0. && h > 0.) {
             continue;
         }
-        let scale = (wanted as f32 / w).min((MAX_PIXELS / (w * h)).sqrt());
-        let size = PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE };
         // 一页有问题不影响其他页
-        let drawn = catch_unwind(AssertUnwindSafe(|| {
-            render(page, &cache, &InterpreterSettings::default(), &RenderSettings::default(), &size)
-        }));
+        let drawn = catch_unwind(AssertUnwindSafe(|| draw(page, &cache, want)));
         let Ok(pixmap) = drawn else {
             cache = RenderCache::new();
             continue;
@@ -167,13 +190,28 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
         for p in bgra.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
         }
-        done(Ready::Image(Bitmap {
-            page: index,
-            wanted,
-            width: u32::from(pixmap.width()),
-            height: u32::from(pixmap.height()),
-            bgra,
-        }));
+        done(Ready::Image(Bitmap { want, width: u32::from(pixmap.width()), height: u32::from(pixmap.height()), bgra }));
         read(index, &mut unread);
     }
+}
+
+/// 画一页或者一块，底色是白的。
+fn draw<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, want: Want) -> Pixmap {
+    let (w, h) = page.render_dimensions();
+    let mut scale = want.width as f32 / w;
+    if want.part.is_none() {
+        scale = scale.min((MAX_PIXELS / (w * h)).sqrt());
+    }
+    let whole = Part { x: 0, y: 0, width: (w * scale) as u32, height: (h * scale) as u32 };
+    let part = want.part.unwrap_or(whole);
+    let side = |length: u32| length.clamp(1, u32::from(u16::MAX)) as u16;
+    let mut context = RenderContext::new(side(part.width), side(part.height));
+    let place = Affine::translate((-f64::from(part.x), -f64::from(part.y))) * Affine::scale(f64::from(scale));
+    let place = place * page.initial_transform(true).to_kurbo();
+    render_into(page, cache, &InterpreterSettings::default(), &RenderSettings::default(), &mut context, place);
+    context.flush();
+    let mut pixmap = Pixmap::new(context.width(), context.height());
+    let settings = RasterizerSettings { target_init: TargetInit::Clear(WHITE), ..Default::default() };
+    context.render_with(&mut pixmap, &mut Resources::default(), settings);
+    pixmap
 }
