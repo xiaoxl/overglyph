@@ -91,6 +91,7 @@ function Start-App($exe) {
   [void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 720, $true); Start-Sleep 1
 }
 Get-Command arf, R, python, ipython, pwsh, bash -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)  $($_.Source)" }
+"PATH 里的 R：$(where.exe R 2>&1)"
 Start-App app/Overglyph.exe; Cost "没有终端"
 "==== R"
 Click 330 110; 1..4 | ForEach-Object { Keys "^{ENTER}" 300 }; Start-Sleep 6; Shot "1r"; Cost "R"
@@ -104,7 +105,7 @@ Keys "^+{``}" 5000; Keys "echo hello中文; python --version{ENTER}" 2500; Shot 
 Keys "exit{ENTER}" 2500; Shot "6exit"; Said "退出命令行"
 Get-CimInstance Win32_Process | Where-Object { $_.Name -match "^(arf|python|OpenConsole|pwsh|R|Rterm)\.exe" } | ForEach-Object { "  运行着 $($_.Name) $($_.ParentProcessId)" }
 "==== 点加号"
-Click 906 509; Shot "7menu"; Keys "{ESC}" 300
+Click 931 519; Shot "7menu"; Keys "{ESC}" 300
 "==== 关闭"
 Click 400 200; Keys "%{F4}" 3000; "程序还在: $(-not $app.HasExited)"
 Get-CimInstance Win32_Process | Where-Object { $_.Name -match "arf|python|Rterm" } | ForEach-Object { "  留下了 $($_.Name) $($_.CommandLine)" }

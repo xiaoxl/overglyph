@@ -38,8 +38,8 @@ jobs:
           if (-not $pick) { throw "没有合适的文件" }
           curl.exe -fsSL -o arf.zip $pick.browser_download_url
           if ($LASTEXITCODE) { throw "下载失败" }
-          7z x arf.zip -oC:/arf -y | Select-Object -Last 2
-          $bin = (Get-ChildItem C:/arf -Recurse -Filter arf.exe | Select-Object -First 1).DirectoryName
+          7z x arf.zip -oC:/tools/arf/bin -y | Select-Object -Last 2
+          $bin = (Get-ChildItem C:/tools/arf/bin -Recurse -Filter arf.exe | Select-Object -First 1).DirectoryName
           if (-not $bin) { throw "没有 arf" }
           $bin >> $env:GITHUB_PATH
       - name: 终端的测试
