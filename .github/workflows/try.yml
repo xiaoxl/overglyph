@@ -20,7 +20,7 @@ jobs:
         with:
           name: Overglyph-windows-x64
           path: app
-          run-id: 51199005873
+          run-id: 51216255765
           github-token: ${{ github.token }}
       - name: 安装 TeX
         shell: pwsh
