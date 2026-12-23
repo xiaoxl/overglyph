@@ -77,32 +77,29 @@ function Open-Web {
 }
 
 "==== plain"
-$dir = "C:\work\环境 one"; New-Item -ItemType Directory -Force $dir | Out-Null
-Push-Location $dir; uv init --quiet --bare --name paper; uv add --quiet ipython; Pop-Location
-[IO.File]::WriteAllText("$dir\a.qmd", "---`ntitle: 环境`nformat: html`n---`n`n``````{python}`nimport sys`nprint(sys.prefix)`n```````n")
+$dir = "C:\work\画图 one"; New-Item -ItemType Directory -Force $dir | Out-Null
+[IO.File]::WriteAllText("$dir\a.qmd", "---`ntitle: 画图`n---`n`n``````{r}`nlibrary(ggplot2)`nggplot(mtcars, aes(wt, mpg, colour = factor(cyl))) + geom_point(size = 3) + labs(title = `"油耗和车重`")`n```````n`n``````{python}`nimport matplotlib.pyplot as plt`nplt.plot([1, 3, 2], label=`"line`")`nplt.legend()`nplt.show()`n```````n")
 New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\overglyph\data" | Out-Null
 [IO.File]::WriteAllText("$env:LOCALAPPDATA\overglyph\data\state.json", '{"lang":"zh"}')
-$env:PATH = "C:\tools\q2;$env:PATH"
 $script:app = Start-Process app/Overglyph.exe -ArgumentList "`"$dir`"", "`"$dir\a.qmd`"" -PassThru
 foreach ($i in 1..60) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { Start-Sleep 1; Keys "{ENTER}" 1500; break }; Start-Sleep -Milliseconds 200 }
 Start-Sleep 3
 $w = Wins | Select-Object -First 1
 [void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 720, $true); Start-Sleep 1
-Click 330 210; Shot "1open"; Cost "打开"
-"==== 渲染，没有 Jupyter"
-Keys "^%b" 9000; Shot "2nojupyter"
-"==== 安装"
-foreach ($y in 690, 670, 650, 630, 610, 590) { Click 350 $y }
-Start-Sleep 2; Shot "3install"
-foreach ($i in 1..45) { if ((Get-Content "$dir\a.html" -Raw -ErrorAction SilentlyContinue) -match '\.venv') { break }; Start-Sleep 1 }
-Start-Sleep 2; Shot "4rendered"; Get-Content "$dir\pyproject.toml"
-"==== 控制台"
-Click 330 238; Keys "^+{ENTER}" 7000; Shot "5console"
-"==== 换环境"
-[IO.File]::WriteAllText("$dir\.overglyph.toml", "python = `"conda:base`"`n"); Start-Sleep 3; Shot "6changed"
-[IO.File]::WriteAllText("$dir\.overglyph.toml", "python = `"conda:gone`"`n"); Start-Sleep 3; Shot "7gone"
+Click 330 190; Shot "1open"; Cost "打开"
+"==== R"
+Keys "^+{ENTER}" 14000; Shot "2ggplot"
+Click 380 400; Shot "3where"
+Click 330 260; Keys "^+{ENTER}" 1000; Click 330 275; Keys "^+{ENTER}" 14000; Shot "4python"
+Cost "两张图"
+"临时文件夹: $((Get-ChildItem $env:TEMP -Filter 'overglyph-*').Count)"
+"==== 复制"
+Add-Type -AssemblyName System.Windows.Forms
+Click 730 76; Shot "5copy"
+"剪贴板里有图: $([System.Windows.Forms.Clipboard]::ContainsImage())"
 "==== 关闭"
 Click 400 200; Keys "%{F4}" 3000; "程序还在: $(-not $app.HasExited)"
+"关闭以后留下的临时文件夹: $((Get-ChildItem $env:TEMP -Filter 'overglyph-*').Count)"
 Get-CimInstance Win32_Process | Where-Object { $_.Name -match "arf|python|Rterm" } | ForEach-Object { "  留下了 $($_.Name) $($_.CommandLine)" }
 if (-not $app.HasExited) { Stop-Process -Id $app.Id }
 exit 0

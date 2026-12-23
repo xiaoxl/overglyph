@@ -24,14 +24,14 @@ jobs:
         with:
           name: Overglyph-windows-x64
           path: app
-          run-id: 51315264014
+          run-id: 51347778996
           github-token: ${{ github.token }}
       - name: 安装 arf 和 IPython
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python -m pip install --quiet ipython
+          python -m pip install --quiet ipython matplotlib
           $assets = (Invoke-RestMethod https://api.github.com/repos/eitsupi/arf/releases/latest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }).assets
           $assets.name
           $pick = $assets | Where-Object { $_.name -match 'windows.*\.zip$' -and $_.name -notmatch 'aarch64|arm' } | Select-Object -First 1
@@ -54,7 +54,7 @@ jobs:
           curl.exe -fsSL -o quarto.zip $pick.browser_download_url
           if ($LASTEXITCODE) { throw "下载失败" }
           7z x quarto.zip -oC:/tools/quarto -y | Select-Object -Last 2
-          Rscript -e "install.packages(c('renv', 'knitr', 'rmarkdown', 'reticulate'), repos = 'https://cloud.r-project.org', type = 'binary', quiet = TRUE)"
+          Rscript -e "install.packages(c('renv', 'knitr', 'rmarkdown', 'reticulate', 'ggplot2'), repos = 'https://cloud.r-project.org', type = 'binary', quiet = TRUE)"
           python -m venv C:/q2
           C:/q2/Scripts/pip.exe install --quiet quarto2
           New-Item -ItemType Directory C:/tools/q2 | Out-Null
@@ -70,7 +70,7 @@ jobs:
           $quarto = (Get-ChildItem C:/tools/quarto -Recurse -Filter quarto.exe | Select-Object -First 1).DirectoryName
           foreach ($tool in @($quarto)) {
             $env:PATH = "$tool;$old"
-            foreach ($kind in "uv", "conda") {
+            foreach ($kind in "renv", "venv") {
               "==== $kind $tool"
               $env:OVERGLYPH_ENVIRONMENTS = $kind
               cargo test --quiet -p overglyph --test environments -- $kind --exact --nocapture
