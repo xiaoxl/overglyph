@@ -1275,14 +1275,14 @@ async fn follows_the_settings_file(cx: &mut TestAppContext) {
     write(
         &app,
         cx,
-        "# 我的\neditor_font = \"Consolas\"\neditor_font_size = 20\ntheme = \"dark\"\ntab_width = 4\nauto_save = false\n",
+        "# 我的\neditor_font = \"Fira Code\"\neditor_font_size = 20\ntheme = \"dark\"\ntab_width = 4\nauto_save = false\n",
     );
-    assert_eq!(font(cx), ("Consolas".to_owned(), px(20.), true));
+    assert_eq!(font(cx), ("Fira Code".to_owned(), px(20.), true));
 
     // 写错一项，别的照样生效，这一项保持原样
     write(&app, cx, "editor_font_size = \"大\"\ntheme = \"light\"\ntab_width = 4\nauto_save = false\n");
     let (name, size, dark) = font(cx);
-    assert_eq!((name == "Consolas", size, dark), (false, px(20.), false));
+    assert_eq!((name == "Fira Code", size, dark), (false, px(20.), false));
 
     app.act(cx, FontLarger);
     assert_eq!(font(cx).1, px(21.));

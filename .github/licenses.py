@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 
+sys.stdout.reconfigure(encoding="utf-8")  # 英文 Windows 上默认写不出中文
 out, *rest = sys.argv[1:]
 target = rest[0] if rest else "x86_64-pc-windows-msvc"
 run = ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target]
