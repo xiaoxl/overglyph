@@ -1,7 +1,7 @@
 //! 一个窗口：菜单栏、侧栏、标签区、状态栏，以及打开、保存、关闭的流程。
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -111,6 +111,10 @@ pub struct Workspace {
     rendered: Option<PathBuf>,
     /// 哪些 `.qmd` 做成了 PDF，和 PDF 在哪里。PDF 开着时，保存后更新它。
     rendered_pdfs: HashMap<PathBuf, PathBuf>,
+    /// 哪些文件渲染成了网页，和网页在哪里。
+    made_pages: HashMap<PathBuf, PathBuf>,
+    /// 打开以后找过渲染结果的标签；每次打开只主动显示一次。
+    looked: HashSet<EntityId>,
     /// 每个文件上次看的是哪一种预览。
     watched: HashMap<EntityId, PanelId>,
     /// 刚才显示着哪些预览。
@@ -246,6 +250,8 @@ impl Workspace {
             live: None,
             rendered: None,
             rendered_pdfs: HashMap::new(),
+            made_pages: HashMap::new(),
+            looked: HashSet::new(),
             watched: HashMap::new(),
             previewed: vec![],
             scrolled: None,
@@ -403,6 +409,7 @@ impl Workspace {
         self.problems.update(cx, |problems, cx| problems.set(vec![], None, cx));
         self.rendered = None;
         self.rendered_pdfs.clear();
+        self.made_pages.clear();
         self.stop_live(cx);
         self.find.update(cx, |find, cx| find.clear(cx));
         for pdf in std::mem::take(&mut self.pdfs) {

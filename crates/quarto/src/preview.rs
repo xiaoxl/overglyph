@@ -85,6 +85,42 @@ pub fn project(file: &Path) -> Option<(PathBuf, PathBuf)> {
     })
 }
 
+/// 以前渲染好的 PDF 和网页，最近做的在前：先看项目的输出文件夹，再看文件旁边。
+pub fn made(file: &Path) -> Vec<PathBuf> {
+    let output = project(file).and_then(|(root, config)| {
+        let folder = output_folder(&std::fs::read_to_string(config).ok()?)?;
+        Some(root.join(folder).join(file.strip_prefix(&root).ok()?))
+    });
+    let newest = |extensions: &[&str]| {
+        let paths = output.iter().map(PathBuf::as_path).chain([file]);
+        let paths = paths.flat_map(|path| extensions.iter().map(|extension| path.with_extension(extension)));
+        // 两处都有时，旁边的是以前留下的
+        paths.filter(|path| path != file).find_map(|path| {
+            let about = path.metadata().ok().filter(|about| about.is_file())?;
+            Some((about.modified().ok()?, path))
+        })
+    };
+    let mut found: Vec<_> = [newest(&["pdf"]), newest(&["html", "htm"])].into_iter().flatten().collect();
+    found.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+    found.into_iter().map(|(_, path)| path).collect()
+}
+
+/// 项目配置里的输出文件夹；没有写就按项目类型。`None` 表示放在文件旁边。
+fn output_folder(yaml: &str) -> Option<String> {
+    let lines = yaml.lines().skip_while(|line| !line.starts_with("project:")).skip(1);
+    let lines: Vec<_> = lines.take_while(|line| line.is_empty() || line.starts_with([' ', '#'])).collect();
+    let value = |key: &str| {
+        let value = lines.iter().find_map(|line| line.trim().strip_prefix(key)?.strip_prefix(':'))?;
+        let value = value.split(" #").next()?.trim().trim_matches(['"', '\'']);
+        (!value.is_empty()).then(|| value.to_owned())
+    };
+    value("output-dir").or_else(|| match value("type")?.as_str() {
+        "website" => Some("_site".to_owned()),
+        "book" => Some("_book".to_owned()),
+        _ => None,
+    })
+}
+
 /// 一个实时预览。丢掉它，程序就结束。
 pub struct Preview {
     cancel: Cancel,
@@ -242,5 +278,31 @@ mod tests {
         let config = dir.path().join("a/_quarto.yml");
         std::fs::write(&config, "").unwrap();
         assert_eq!(project(&file), Some((dir.path().join("a"), config)));
+    }
+
+    #[test]
+    fn finds_what_was_made_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, text: &str, age: u64| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            let time = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+            path
+        };
+        let doc = file("s/a.qmd", "", 0);
+        assert!(made(&doc).is_empty());
+        let pdf = file("s/a.pdf", "", 20);
+        let old = file("s/a.html", "", 30);
+        assert_eq!(made(&doc), [pdf.clone(), old]);
+        file("_quarto.yml", "project:\n  type: website\n", 0);
+        let page = file("_site/s/a.html", "", 10);
+        assert_eq!(made(&doc), [page, pdf]);
+
+        let folder = |yaml: &str| output_folder(yaml);
+        assert_eq!(folder("project:\n  type: book\n  output-dir: \"docs\" # 发布\n").as_deref(), Some("docs"));
+        assert_eq!(folder("project:\n  type: book\n").as_deref(), Some("_book"));
+        assert_eq!(folder("format:\n  type: website\n"), None);
     }
 }

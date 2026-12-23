@@ -283,7 +283,13 @@ impl Workspace {
         let Some(folder) = self.root(cx).map(Path::to_owned) else { return };
         if cx.global::<Session>().should_ask_trust(&folder) {
             cx.spawn_in(window, async move |this, cx| {
-                let _ = Self::prompt_trust(&this, &folder, cx).await;
+                if Self::prompt_trust(&this, &folder, cx).await.unwrap_or(false) {
+                    // 信任以后才能显示网页，再找一次
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.looked.clear();
+                        this.follow_preview(window, cx);
+                    });
+                }
             })
             .detach();
         }
@@ -340,6 +346,9 @@ impl Workspace {
                 }
             }
             Some(path) if has_extension(&path, &["html", "htm"]) && self.live.is_none() => {
+                if let Some(source) = self.rendered.clone() {
+                    self.made_pages.insert(source, path.clone());
+                }
                 self.show_page(&path, window, cx)
             }
             // 保存时自动更新的，不用每次都说

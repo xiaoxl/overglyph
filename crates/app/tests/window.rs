@@ -1667,6 +1667,76 @@ async fn previews_stay_apart_and_follow(cx: &mut TestAppContext) {
     assert_eq!(app.groups(cx), [2, 2]);
 }
 
+/// 打开文件以后，等它找完以前渲染好的结果。
+async fn look(cx: &mut TestAppContext) {
+    cx.executor().timer(Duration::from_millis(500)).await;
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+async fn shows_what_was_rendered_before(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let pdf = |app: &App0, cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| w.pdfs().iter().map(|p| p.read(cx).path().to_owned()).collect::<Vec<_>>())
+    };
+    let page = |app: &App0, cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| w.web().and_then(|web| web.read(cx).file()))
+    };
+    let shown = |app: &App0, cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| {
+            let groups = w.dock().read(cx).groups(cx);
+            groups.last().and_then(|group| group.shown).unwrap()
+        })
+    };
+    let web = |app: &App0, cx: &mut TestAppContext| app.workspace.read_with(cx, |w, _| w.web().unwrap().entity_id());
+
+    // LaTeX：没有编译过，预览区没有开，也直接打开
+    let tex = app.file("t.tex", "\\documentclass{article}\n\\begin{document}\na\n\\end{document}\n");
+    let plain = app.file("plain.tex", "\\documentclass{article}\n\\begin{document}\nb\n\\end{document}\n");
+    let built = app.file("t.pdf", "not really");
+    app.open(cx, &[&plain]);
+    look(cx).await;
+    assert_eq!(app.groups(cx), [1], "没有渲染过的不打开");
+    app.open(cx, &[&tex]);
+    look(cx).await;
+    assert_eq!(pdf(&app, cx), [built]);
+    assert_eq!(app.groups(cx), [2, 1]);
+    app.type_text(cx, "%");
+    assert!(app.text(cx).starts_with('%'), "焦点还在正文");
+    app.act(cx, gpui_kit::component::input::Undo);
+
+    // 用户关掉以后，换来换去不会再弹出来
+    let view = app.workspace.read_with(cx, |w, _| w.pdfs()[0].entity_id());
+    app.update(cx, |w, _, cx| w.dock().clone().update(cx, |dock, cx| dock.remove(view, cx)));
+    app.open(cx, &[&plain]);
+    app.open(cx, &[&tex]);
+    look(cx).await;
+    assert_eq!(app.groups(cx), [2]);
+
+    // 网页要信任以后才显示；快速预览让到后面
+    let one = app.file("one.qmd", "# One\n");
+    let two = app.file("two.md", "# Two\n");
+    let pages = ["one.html", "two.html"].map(|name| app.file(name, "<p>x</p>"));
+    app.open(cx, &[&one]);
+    look(cx).await;
+    assert_eq!(page(&app, cx), None);
+    app.act(cx, CloseTab);
+    let folder = app.dir.path().to_owned();
+    cx.update(|cx| cx.global_mut::<overglyph::session::Session>().trust(&folder).unwrap());
+    app.open(cx, &[&one]);
+    look(cx).await;
+    assert_eq!(page(&app, cx), Some(pages[0].clone()));
+    assert_eq!(shown(&app, cx), web(&app, cx));
+    app.open(cx, &[&two]);
+    look(cx).await;
+    assert_eq!(page(&app, cx), Some(pages[1].clone()));
+    // 换回来还是它自己的网页
+    app.open(cx, &[&one]);
+    look(cx).await;
+    assert_eq!(page(&app, cx), Some(pages[0].clone()));
+    assert_eq!(shown(&app, cx), web(&app, cx));
+}
+
 #[gpui_kit::test]
 async fn documents_can_have_their_own_window(cx: &mut TestAppContext) {
     let app = App0::new(cx);
