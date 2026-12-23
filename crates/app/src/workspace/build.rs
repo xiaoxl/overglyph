@@ -317,7 +317,7 @@ impl Workspace {
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
         // 用户要编译时，出错就打开问题面板，改好了再收起来。自动编译常常是写到一半，只在状态栏里说
-        let open = self.dock.read(cx).is_open(Edge::Bottom, cx);
+        let open = self.dock.read(cx).is_shown(self.problems.entity_id(), cx);
         if failed && asked && !open {
             self.toggle_problems(cx);
             self.opened_problems = true;

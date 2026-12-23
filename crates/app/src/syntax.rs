@@ -23,9 +23,11 @@ const LATEX: &str = r#"
 
 /// Quarto 代码块写成 ```` ```{python} ````，语法树里连花括号一起当作语言名，所以按这个名字再登记一次。
 /// 带选项时（`{python echo=false}`）名字在空格处断开，没有右括号。
-const CHUNKS: [(&str, &str); 8] = [
+const CHUNKS: [(&str, &str); 10] = [
     ("{python}", "python"),
     ("{python", "python"),
+    ("{r}", "r"),
+    ("{r", "r"),
     ("{=latex}", "latex"),
     ("{=tex}", "latex"),
     ("{=html}", "html"),
@@ -40,6 +42,8 @@ pub fn register() {
     let latex = LanguageConfig::new("latex", codebook_tree_sitter_latex::LANGUAGE.into(), vec![], LATEX, "", "");
     registry.register("latex", &latex);
     registry.register("tex", &latex);
+    let r = tree_sitter_r::HIGHLIGHTS_QUERY;
+    registry.register("r", &LanguageConfig::new("r", tree_sitter_r::LANGUAGE.into(), vec![], r, "", ""));
 
     if let Some(mut inline) = registry.language("markdown_inline") {
         inline.highlights = format!("{}\n(latex_block) @number\n", inline.highlights).into();
@@ -98,6 +102,8 @@ mod tests {
             (Language::Markdown, "# 标题\n\n正文 `code` 和 $x^2$\n", "x^2"),
             (Language::Quarto, "---\ntitle: 1.5\n---\n\n正文\n", "title"),
             (Language::Quarto, "```{python}\nimport os\n```\n", "import"),
+            (Language::Quarto, "```{r}\nx <- \"a\"\n```\n", "\"a\""),
+            (Language::R, "f <- function(x) x # c\n", "function"),
             (Language::Quarto, "```{python echo=false}\nimport os\n```\n", "import"),
             (Language::Quarto, "```{=latex}\n\\foo\n```\n", "foo"),
             (Language::Yaml, "title: 1\n", "title"),

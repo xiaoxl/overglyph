@@ -1,6 +1,7 @@
 # 界面文字，中文。改这里要同时改 en.toml，对不上时编译失败。
 
 [menu]
+terminal = "终端"
 file = "文件"
 edit = "编辑"
 view = "查看"
@@ -43,6 +44,12 @@ build_failed = "编译出错"
 recovery_off = "崩溃恢复不可用"
 
 [command]
+show_terminal = "显示终端"
+new_r = "新建 R 控制台"
+new_python = "新建 Python 控制台"
+new_shell = "新建命令行"
+run_code = "运行选中的代码"
+run_all = "运行整块或整个文件"
 build_pdf = "渲染成 PDF"
 live = "Quarto 实时预览"
 settings = "设置…"
@@ -306,6 +313,8 @@ failed = "设置没有存下来，只在这次运行里有效：{error}"
 broken = "设置文件格式不对，请先改好"
 
 [setting]
+r = "终端里的 R：程序的名字或路径，例如 arf、radian、R。留空自动找，装了 arf 就用 arf"
+python = "终端里的 Python：程序的名字或路径。留空自动找，项目里有 .venv 就用它；装了 IPython 就用 IPython"
 picture_folder = "粘贴的图片存在哪个文件夹，从主文件或正文所在的地方算起。截图放在里面的 pics/日期/时间.png"
 language = "界面语言：auto（跟着系统）、zh、en"
 theme = "明暗：auto（跟着系统）、light、dark"
@@ -322,3 +331,13 @@ auto_build = "保存后自动编译"
 latex_engine = "LaTeX 引擎：lualatex、xelatex、pdflatex。项目里选过的，或者文件里用 % !TEX program 写明的优先"
 preview = "打开 Markdown 时自动显示预览"
 sync = "选中时标出正文和 PDF 里对应的行"
+
+[terminal]
+new = "新建终端"
+ended = "程序出错结束了"
+restart = "重新启动"
+failed = "没能启动 {name}：{error}"
+no_r = "找不到 R。装好以后再试，或者在设置里用 r 指定"
+no_python = "找不到 Python。装好以后再试，或者在设置里用 python 指定"
+no_shell = "找不到命令行程序"
+no_code = "光标不在 R 或 Python 代码里"

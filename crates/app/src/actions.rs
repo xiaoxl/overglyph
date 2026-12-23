@@ -71,6 +71,18 @@ actions!(
         ToggleSync,
         /// 显示或隐藏问题面板。
         ToggleProblems,
+        /// 显示终端，或者回到正文。
+        ShowTerminal,
+        /// 新建 R 控制台。
+        NewR,
+        /// 新建 Python 控制台。
+        NewPython,
+        /// 新建命令行。
+        NewShell,
+        /// 运行选中的代码，或者光标所在的语句。
+        RunCode,
+        /// 运行整个代码块或整个文件。
+        RunAll,
         /// 显示或隐藏侧栏。
         ToggleSidebar,
         /// 开关自动换行。
@@ -141,6 +153,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("c"), CopyPdf, Some("Pdf && !Input")),
         KeyBinding::new(main!("alt-j"), ShowInPdf, None),
         KeyBinding::new(main!("shift-m"), ToggleProblems, None),
+        KeyBinding::new("ctrl-`", ShowTerminal, None),
+        KeyBinding::new("ctrl-shift-`", NewShell, None),
+        KeyBinding::new(main!("enter"), RunCode, Some("Document > Input")),
+        KeyBinding::new(main!("shift-enter"), RunAll, Some("Document > Input")),
         KeyBinding::new(main!("/"), ToggleComment, None),
         KeyBinding::new(main!(","), OpenSettings, None),
         KeyBinding::new(main!("="), FontLarger, None),
@@ -213,6 +229,16 @@ pub fn set_menus(cx: &mut App) {
                 sep(),
                 item(Msg::CommandShowInPdf, &ShowInPdf),
                 item(Msg::CommandToggleSync, &ToggleSync).checked(sync),
+            ]),
+            Menu::new(t(Msg::MenuTerminal)).items([
+                item(Msg::CommandRunCode, &RunCode),
+                item(Msg::CommandRunAll, &RunAll),
+                sep(),
+                item(Msg::CommandNewR, &NewR),
+                item(Msg::CommandNewPython, &NewPython),
+                item(Msg::CommandNewShell, &NewShell),
+                sep(),
+                item(Msg::CommandShowTerminal, &ShowTerminal),
             ]),
             Menu::new(t(Msg::MenuView)).items([
                 item(Msg::CommandToggleSidebar, &ToggleSidebar),

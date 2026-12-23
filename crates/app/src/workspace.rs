@@ -26,6 +26,7 @@ use overglyph_tex::target;
 
 use crate::actions::*;
 use crate::complete::Library;
+use crate::console::Console;
 use crate::dock::{Beside, Changed, Dock, Edge, NodeId, PanelId, Zone};
 use crate::editor::{Source, Tab, TabEvent};
 use crate::find::{Find, FindEvent};
@@ -46,6 +47,7 @@ const OUTLINE_DELAY: Duration = Duration::from_millis(200);
 
 mod aside;
 mod build;
+mod console;
 mod files;
 mod follow;
 
@@ -100,6 +102,12 @@ pub struct Workspace {
     /// 上次编译的主文件。
     main: Option<PathBuf>,
     problems: Entity<Problems>,
+    /// 终端，最近用过的在后。
+    consoles: Vec<Entity<Console>>,
+    /// 正在打开的控制台，和打开以后要运行的代码。
+    opening: Vec<(overglyph_terminal::program::Kind, Vec<String>)>,
+    /// 本机能在终端里用的程序。
+    programs: Vec<overglyph_terminal::program::Program>,
     /// 打开着的 PDF。
     pdfs: Vec<Entity<PdfView>>,
     markdown: Option<Entity<MarkdownView>>,
@@ -224,6 +232,7 @@ impl Workspace {
             weak.update(cx, |this, cx| this.should_close(window, cx)).unwrap_or(true)
         });
         out::frame_windows(&dock, window, cx);
+        console::put_button(&dock, cx);
         let this = (window.window_handle(), cx.weak_entity());
         cx.global_mut::<Session>().windows.push(this);
         let focus = cx.focus_handle();
@@ -240,6 +249,9 @@ impl Workspace {
             mains: vec![],
             main: None,
             problems,
+            consoles: vec![],
+            opening: vec![],
+            programs: vec![],
             pdfs: vec![],
             markdown: None,
             web: None,
@@ -288,6 +300,7 @@ impl Workspace {
         if cx.global::<Session>().watch {
             this.start_watching(window, cx);
         }
+        this.find_programs(cx);
         this
     }
 
@@ -418,6 +431,7 @@ impl Workspace {
         self.detect(cx);
         self.update_library(cx);
         self.refresh_git(cx);
+        self.find_programs(cx);
         let files = project.files.clone();
         let result = cx.global_mut::<Session>().remember_project(project, true);
         self.report_state(result, window, cx);
@@ -895,7 +909,16 @@ impl Workspace {
     }
 
     fn toggle_problems(&mut self, cx: &mut Context<Self>) {
-        self.dock.update(cx, |dock, cx| dock.set_open(Edge::Bottom, !dock.is_open(Edge::Bottom, cx), cx));
+        let id = self.problems.entity_id();
+        self.dock.update(cx, |dock, cx| {
+            if dock.is_shown(id, cx) {
+                dock.set_open(Edge::Bottom, false, cx);
+            } else {
+                // 那里可能正显示着终端
+                dock.set_open(Edge::Bottom, true, cx);
+                dock.select(id, cx);
+            }
+        });
     }
 
     // ---- PDF ----

@@ -497,6 +497,6 @@ impl Render for Tab {
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_size(cx.theme().mono_font_size),
         );
-        v_flex().size_full().bg(cx.theme().background).children(bar).child(editor)
+        v_flex().size_full().key_context("Document").bg(cx.theme().background).children(bar).child(editor)
     }
 }

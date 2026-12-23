@@ -12,6 +12,7 @@ A fast, lightweight desktop editor for LaTeX, Markdown and Quarto, written in Ru
 - **Markdown** – instant preview with math
 - **Quarto** – live web preview and PDF output, both synced with the source in both directions
 - **Images** – paste a screenshot and it is saved into the project with the right syntax inserted
+- **R and Python consoles** – run the current statement, selection or chunk with Ctrl+Enter in a built-in terminal; no Jupyter needed
 - **Git** – commit, push, pull and review changes
 - Tabs, split view, tabs that move into their own windows, project-wide search, autosave and crash recovery
 
@@ -26,6 +27,8 @@ Overglyph uses the tools already on your computer:
 | LaTeX | TeX Live, or MiKTeX with Perl |
 | Quarto | [Quarto](https://quarto.org) 2 (`q2`) or 1 |
 | Git panel | Git |
+| R console | R; [arf](https://github.com/eitsupi/arf) is used when installed |
+| Python console | Python; IPython is used when installed |
 
 ## Build from source
 

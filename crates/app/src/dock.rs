@@ -46,7 +46,7 @@ pub enum Zone {
 pub enum Edge {
     /// 侧栏。
     Left,
-    /// 问题面板。
+    /// 问题和终端。
     Bottom,
 }
 
@@ -170,7 +170,6 @@ impl<P: Panel> DockPanelView for Handle<P> {
     fn title(&self, _: &Window, cx: &App) -> AnyElement {
         let panel = self.0.read(cx);
         if let Some(icon) = panel.icon() {
-            // 数字叠在图标右上角，几个标签一样宽
             // 数字叠在图标右上角，几个标签一样宽
             let (count, size) = match panel.count() {
                 0 => (None, 0.),
@@ -317,8 +316,12 @@ pub struct Dock {
     can_leave: Arc<AtomicBool>,
     version: u64,
     dragging: bool,
+    /// 底部标签后面的按钮。
+    bottom_button: Option<BottomButton>,
     _subscription: Subscription,
 }
+
+type BottomButton = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 impl EventEmitter<Changed> for Dock {}
 
@@ -335,12 +338,12 @@ fn rule(zone: Zone) -> ItemPolicyRule {
         Zone::Side => ("side", ClosePolicy::Disabled),
         Zone::Edit => ("edit", ClosePolicy::Confirm),
         Zone::Preview => ("preview", ClosePolicy::Confirm),
-        Zone::Bottom => ("bottom", ClosePolicy::Disabled),
+        Zone::Bottom => ("bottom", ClosePolicy::Confirm),
     };
     let out = matches!(zone, Zone::Edit | Zone::Preview);
     ItemPolicyRule {
         floatable: Some(out),
-        // 侧栏和问题面板位置固定
+        // 侧栏和底部位置固定
         draggable: Some(out),
         ..ItemPolicyRule::default().with_class(DockClassId::new(class)).with_close(close)
     }
@@ -410,6 +413,7 @@ impl Dock {
             can_leave,
             version: 0,
             dragging: false,
+            bottom_button: None,
         };
         for panel in side.into_iter().flatten().chain(bottom) {
             dock.register(panel, cx);
@@ -434,6 +438,11 @@ impl Dock {
             })
             .with_root(frame);
         self.workspace.update(cx, |w, _| w.set_pop_out_window_customizer(customizer));
+    }
+
+    /// 底部标签后面放什么按钮。
+    pub fn set_bottom_button(&mut self, button: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) {
+        self.bottom_button = Some(Rc::new(button));
     }
 
     /// 主窗口关了，拆出来的也都关掉。
@@ -573,6 +582,12 @@ impl Dock {
 
     /// 主窗口这一区的最后一个标签，都没有就是占位标签。
     fn end_of(&self, zone: Zone, cx: &App) -> ItemId {
+        if zone == Zone::Bottom {
+            let space = self.workspace.read(cx).dockspace();
+            let bottom = self.panels.iter().filter(|(_, slot)| slot.zone == zone).map(|(id, _)| item(*id));
+            let last = bottom.max_by_key(|id| space.item_location(*id).map(|at| at.tab_index));
+            return last.unwrap_or(self.homes[0]);
+        }
         let last = self.group_in(zone, cx).and_then(|group| group.panels.last().copied());
         last.map_or(self.homes[usize::from(zone == Zone::Preview)], item)
     }
@@ -627,6 +642,17 @@ impl Dock {
     pub fn shown_in(&self, out: OutId, cx: &App) -> Option<(PanelId, SharedString)> {
         let id = self.groups(cx).into_iter().find(|group| group.out == Some(out))?.shown?;
         Some((id, self.workspace.read(cx).panel(item(id))?.title_text(cx)))
+    }
+
+    /// 这个面板正露在外面：标签在前面，那一边也没有收起来。
+    pub fn is_shown(&self, id: PanelId, cx: &App) -> bool {
+        let active = self.workspace.read(cx).dockspace().item_location(item(id)).is_some_and(|at| at.active);
+        let open = |zone| match zone {
+            Zone::Side => self.is_open(Edge::Left, cx),
+            Zone::Bottom => self.is_open(Edge::Bottom, cx),
+            _ => true,
+        };
+        active && self.panels.get(&id).is_some_and(|slot| open(slot.zone))
     }
 
     /// 关掉一个面板，不问。
@@ -767,12 +793,20 @@ impl DockChromeSkin for Skin {
             return title;
         }
         let mut style = self.resolve_style(cx);
-        let side = ctx.collapsible_edge_dock.is_some_and(|(side, _)| side == DockSide::Left);
+        let edge = ctx.collapsible_edge_dock.map(|(side, _)| side);
+        let side = edge == Some(DockSide::Left);
         style.metrics.show_tab_list_button = !side;
         let collapsible_edge_dock = ctx.collapsible_edge_dock.filter(|_| !side);
         // 它自带的“放回去”不认识我们的占位标签，用自己的
         let ctx = TabBarRenderContext { collapsible_edge_dock, can_dock_surface_back: false, ..ctx };
         let mut skin = GpuiKitDockSkin::default().with_style(style);
+        if edge == Some(DockSide::Bottom) {
+            let dock = self.dock.clone();
+            skin = skin.with_tab_bar_trailing(move |_, window, cx| {
+                let button = dock.upgrade()?.read(cx).bottom_button.clone()?;
+                Some(button(window, cx))
+            });
+        }
         if ctx.surface != MAIN_SURFACE {
             let (dock, out) = (self.dock.clone(), ctx.surface);
             skin = skin.with_tab_bar_trailing(move |_, _, _| {

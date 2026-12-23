@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod complete;
+pub mod console;
 pub mod dock;
 pub mod editor;
 pub mod find;
@@ -11,6 +12,7 @@ pub mod math;
 pub mod picture;
 pub mod preview;
 pub mod problems;
+pub mod run;
 pub mod session;
 pub mod settings;
 pub mod sidebar;
@@ -31,7 +33,7 @@ use overglyph_core::settings::Problem;
 use session::{Session, path_from};
 use workspace::Workspace;
 
-gpui_kit::assets::icon_assets!(MoreIcons, [Regex, FilePlus, FolderPlus, Files, GitBranch]);
+gpui_kit::assets::icon_assets!(MoreIcons, [Regex, FilePlus, FolderPlus, Files, GitBranch, Plus]);
 
 /// 界面库默认的图标，加上我们另外用到的。
 pub struct Icons;

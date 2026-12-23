@@ -1,6 +1,7 @@
 # Interface text, English. Keep in step with zh.toml: a mismatch fails the build.
 
 [menu]
+terminal = "Terminal"
 file = "File"
 edit = "Edit"
 view = "View"
@@ -43,6 +44,12 @@ build_failed = "Build failed"
 recovery_off = "Crash recovery unavailable"
 
 [command]
+show_terminal = "Show Terminal"
+new_r = "New R Console"
+new_python = "New Python Console"
+new_shell = "New Command Line"
+run_code = "Run Selected Code"
+run_all = "Run Chunk or File"
 build_pdf = "Render as PDF"
 live = "Quarto Live Preview"
 settings = "Settings…"
@@ -306,6 +313,8 @@ failed = "The setting was not saved and lasts only until you quit: {error}"
 broken = "the settings file has a syntax error; fix it first"
 
 [setting]
+r = "R in the terminal: a program name or path, such as arf, radian or R. Empty finds one, arf first"
+python = "Python in the terminal: a program name or path. Empty finds one, the project's .venv first, and uses IPython when it is installed"
 picture_folder = "Folder for pasted pictures, relative to the main file or the document. Screenshots go to pics/date/time.png inside it"
 language = "Interface language: auto (follow the system), zh, en"
 theme = "Appearance: auto (follow the system), light, dark"
@@ -322,3 +331,13 @@ auto_build = "Build after saving"
 latex_engine = "LaTeX engine: lualatex, xelatex, pdflatex. A choice made for the project or a % !TEX program line comes first"
 preview = "Show the preview when a Markdown file opens"
 sync = "Highlight matching lines in the source and the PDF on selection"
+
+[terminal]
+new = "New Terminal"
+ended = "The program ended with an error"
+restart = "Restart"
+failed = "Could not start {name}: {error}"
+no_r = "R was not found. Install it and try again, or set r in the settings"
+no_python = "Python was not found. Install it and try again, or set python in the settings"
+no_shell = "No command line program was found"
+no_code = "The cursor is not in R or Python code"

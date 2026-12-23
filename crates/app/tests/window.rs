@@ -1892,3 +1892,78 @@ async fn previews_can_have_their_own_window(cx: &mut TestAppContext) {
     wait_for_build(&app, cx).await;
     assert_eq!(app.groups(cx), [2, 2]);
 }
+
+/// 真的启动 Python：运行正文里的代码，变量留着，光标往下走，焦点不离开正文。
+#[gpui_kit::test]
+async fn runs_code_in_a_console(cx: &mut TestAppContext) {
+    use overglyph_terminal::program::{Kind, Wanted, find};
+    if !find(None, &Wanted::default()).iter().any(|program| program.kind == Kind::Python) {
+        return;
+    }
+    let app = App0::new(cx);
+    let root = app.dir.path().join("项目");
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("a.qmd");
+    std::fs::write(&path, "正文\n\n```{python}\ndef f(a):\n    return a * 2\n\nx = 20 + 1\nprint(f(x))\n```\n")
+        .unwrap();
+    cx.update(|cx| cx.global_mut::<Session>().trust(&root)).unwrap();
+    app.open(cx, &[&root, &path]);
+    app.act(cx, RunCode);
+    assert_eq!(app.workspace.read_with(cx, |w, _| w.consoles().len()), 0, "光标在正文里，没有可以运行的");
+
+    let editor = app.active(cx).read_with(cx, |tab, _| tab.editor.clone());
+    let line = |cx: &mut TestAppContext| editor.read_with(cx, |e, _| e.cursor_position().line);
+    let window = app.window;
+    cx.update_window(window, |_, window, cx| {
+        editor.update(cx, |e, cx| e.set_cursor_position(gpui_kit::component::input::Position::new(4, 0), window, cx));
+    })
+    .unwrap();
+    for next in [6, 7, 7] {
+        app.act(cx, RunCode);
+        assert_eq!(line(cx), next);
+    }
+    let shown = |cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| w.consoles().first().map(|c| c.read(cx).text())).unwrap_or_default()
+    };
+    let end = std::time::Instant::now() + Duration::from_secs(40);
+    while !shown(cx).lines().any(|line| line.trim() == "42") {
+        assert!(std::time::Instant::now() < end, "没有等到结果：\n{}", shown(cx));
+        std::thread::sleep(Duration::from_millis(50));
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.update_window(window, |_, window, _| window.refresh()).unwrap();
+        cx.run_until_parked();
+    }
+    let console = app.workspace.read_with(cx, |w, _| w.consoles()[0].clone());
+    assert_eq!(app.workspace.read_with(cx, |w, _| w.consoles().len()), 1, "几段代码用同一个控制台");
+    let focused = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| console.focus_handle(cx).is_focused(window)).unwrap()
+    };
+    assert!(!focused(cx));
+
+    // 换到终端，打字进的是终端，快捷键也归它；再按一次回到正文
+    app.act(cx, ShowTerminal);
+    assert!(focused(cx));
+    let before = app.text(cx);
+    cx.simulate_keystrokes(window, "q q ctrl-w");
+    cx.run_until_parked();
+    assert_eq!(app.text(cx), before);
+    assert_eq!(app.names(cx).len(), 1, "Ctrl+W 不关正文的标签");
+    app.act(cx, ShowTerminal);
+    assert!(!focused(cx));
+    let open =
+        |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_open(Edge::Bottom, cx));
+    assert!(!open(cx));
+
+    // 问题面板和终端在一起，按哪个显示哪个
+    app.act(cx, ToggleProblems);
+    let problems = app.workspace.read_with(cx, |w, _| w.problems().entity_id());
+    let id = console.entity_id();
+    let front = |cx: &mut TestAppContext, id| app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_shown(id, cx));
+    assert!(front(cx, problems) && !front(cx, id));
+    app.act(cx, ShowTerminal);
+    assert!(front(cx, id));
+    app.act(cx, ToggleProblems);
+    assert!(front(cx, problems) && open(cx));
+    app.act(cx, ToggleProblems);
+    assert!(!open(cx));
+}
