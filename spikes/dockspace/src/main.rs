@@ -3,10 +3,11 @@
 //! `dockspike a.pdf`。每件要紧的事都写到标准输出，脚本靠它判断。
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use dockspace::{
-    Axis, DockClassId, DockLayout, DockNode, DockPolicy, DockRoot, DockSurface, ItemId, ItemPolicyRule, MAIN_ROOT,
-    MAIN_SURFACE,
+    Axis, ClosePolicy, DockClassId, DockLayout, DockNode, DockPolicy, DockRoot, DockSurface, ItemId, ItemPolicyRule,
+    MAIN_ROOT, MAIN_SURFACE, TabKey,
 };
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::*;
@@ -25,6 +26,8 @@ enum Content {
     Editor(Entity<EditorState>),
     Pdf(Entity<PdfView>),
     Web(Option<Entity<WebView>>),
+    /// 固定在预览区，预览都拖走以后这一区也还在，才拖得回来。
+    Blank,
 }
 
 struct Pane {
@@ -93,6 +96,7 @@ impl Render for Pane {
             Content::Pdf(view) => view.clone().into_any_element(),
             Content::Web(Some(view)) => view.clone().into_any_element(),
             Content::Web(None) => div().child("no web view").into_any_element(),
+            Content::Blank => div().p_4().child("Previews appear here").into_any_element(),
         };
         div().size_full().track_focus(&self.focus).child(content)
     }
@@ -120,6 +124,24 @@ struct Shell {
     surface: Entity<DockSurfaceView>,
 }
 
+/// 每个标签中点在屏幕上的位置，给脚本用。
+fn places(workspace: &Entity<DockWorkspace>, cx: &mut App) -> String {
+    let w = workspace.read(cx);
+    let mut tabs = vec![];
+    for item in w.dockspace().all_items() {
+        let Some(at) = w.dockspace().item_location(item) else { continue };
+        let Some(tab) = w.measured_tab_bounds(at.surface, at.node, TabKey::Item(item)) else { continue };
+        let Some(handle) = w.surface_window_handle(at.surface) else { continue };
+        tabs.push((item, tab.center(), handle));
+    }
+    tabs.into_iter()
+        .filter_map(|(item, center, handle)| {
+            let at = handle.update(cx, |_, window, _| window.bounds().origin + center).ok()?;
+            Some(format!(" {}:{:.0},{:.0}", item.get(), f32::from(at.x), f32::from(at.y)))
+        })
+        .collect()
+}
+
 impl Shell {
     fn new(pdf: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = |name: &'static str, window: &mut Window, cx: &mut Context<Self>| {
@@ -139,10 +161,12 @@ impl Shell {
         let pdf = cx.new(|cx| Pane::new("PDF", Content::Pdf(view), cx));
         let web = cx.new(|cx| Pane::new("Web", Content::Web(None), cx));
 
-        let ids = [1, 2, 3, 4].map(|n| ItemId::new(std::num::NonZeroU64::new(n).unwrap()));
+        let blank = cx.new(|cx| Pane::new("Preview", Content::Blank, cx));
+
+        let ids = [1, 2, 3, 4, 5].map(|n| ItemId::new(std::num::NonZeroU64::new(n).unwrap()));
         let node = DockNode::equal_split(
             Axis::Horizontal,
-            [DockNode::tabs([ids[0], ids[1]]), DockNode::tabs([ids[2], ids[3]])],
+            [DockNode::tabs([ids[0], ids[1]]), DockNode::tabs([ids[4], ids[2], ids[3]])],
         );
         let layout = DockLayout::new([DockSurface::new(MAIN_SURFACE, DockRoot::new(MAIN_ROOT, node.unwrap()))]);
         // 编辑和预览是两类，不许合并
@@ -150,16 +174,43 @@ impl Shell {
             DockPolicy::default().with_enforce_class_affinity(true).with_contained_floating(false),
             |policy, (i, id)| {
                 let class = DockClassId::new(if i < 2 { "edit" } else { "preview" });
-                policy.with_item_rule(*id, ItemPolicyRule::default().with_class(class))
+                let rule = ItemPolicyRule::default().with_class(class);
+                let rule = if i == 4 { rule.with_draggable(false).with_close(ClosePolicy::Disabled) } else { rule };
+                policy.with_item_rule(*id, rule)
             },
         );
         let workspace = DockWorkspace::new(layout.unwrap(), policy, cx).unwrap();
         workspace.update(cx, |w, cx| {
-            for (id, pane) in ids.into_iter().zip([one, two, pdf, web]) {
+            for (id, pane) in ids.into_iter().zip([one, two, pdf, web.clone(), blank]) {
                 w.register_panel(id, pane, cx);
             }
             println!("live tear-off {}", w.supports_live_tear_off());
         });
+        // 网页是系统控件，标签不在前面时要自己藏起来
+        cx.observe(&workspace, move |_, workspace, cx| {
+            let w = workspace.read(cx).dockspace();
+            let front = w.surfaces().into_iter().any(|s| w.active_items(s).contains(&ids[3]));
+            if let Content::Web(Some(view)) = &web.read(cx).content {
+                view.clone().update(cx, |view, _| if front { view.show() } else { view.hide() });
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.spawn({
+            let workspace = workspace.clone();
+            async move |_, cx| {
+                let mut last = String::new();
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(200)).await;
+                    let now = cx.update(|cx| places(&workspace, cx));
+                    if now != last {
+                        println!("tabs{now}");
+                        last = now;
+                    }
+                }
+            }
+        })
+        .detach();
         let closing = workspace.downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             closing.update(cx, |w, cx| w.request_primary_window_close(window, cx)).unwrap_or(true)
