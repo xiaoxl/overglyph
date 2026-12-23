@@ -403,6 +403,7 @@ impl Workspace {
                         this.build = if output.ok { BuildState::Done } else { BuildState::Failed };
                         this.spent = Some(Spent { time: started.elapsed(), saved: false, old: false, why: None });
                         this.problems.update(cx, |list, cx| list.set(output.problems, output.log, cx));
+                        this.mark_faults(&this.tabs, cx);
                         if let Some(pdf) = output.pdf {
                             this.show_pdf(pdf, false, None, window, cx);
                         }
@@ -410,6 +411,7 @@ impl Workspace {
                     Some(Unsaved::Held(held)) => this.held = held,
                     Some(Unsaved::Same | Unsaved::Unable) | None => {}
                 }
+                this.show_held(cx);
                 cx.notify();
             });
         });
@@ -564,6 +566,8 @@ impl Workspace {
         self.spent = Some(Spent { time, saved: true, old: output.old, why: output.why });
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
+        self.mark_faults(&self.tabs, cx);
+        self.show_held(cx);
         // 用户要编译时，出错就打开问题面板，改好了再收起来。自动编译常常是写到一半，只在状态栏里说
         let open = self.dock.read(cx).is_shown(self.problems.entity_id(), cx);
         if failed && asked && !open {
@@ -608,6 +612,35 @@ impl Workspace {
         }
         self.refresh_files(cx);
         self.remember(window, cx);
+    }
+
+    /// 把编译的错误标在这些标签的正文里。
+    pub(super) fn mark_faults(&self, tabs: &[Entity<Tab>], cx: &mut Context<Self>) {
+        let mut found: HashMap<PathBuf, Vec<(usize, String)>> = HashMap::new();
+        for problem in self.problems.read(cx).items().iter().filter(|problem| problem.level == Level::Error) {
+            if let (Some(file), Some(line)) = (&problem.file, problem.line) {
+                found.entry(file.clone()).or_default().push((line, problem.message.clone()));
+            }
+        }
+        let found = found.into_iter().filter_map(|(file, found)| Some((self.find(&file, cx)?, found)));
+        let all: Vec<_> = found.collect();
+        for tab in tabs {
+            let found = all.iter().filter(|(other, _)| other == tab).flat_map(|(_, found)| found.clone()).collect();
+            tab.update(cx, |tab, cx| tab.set_faults(found, cx));
+        }
+    }
+
+    /// 没有写完的地方，光标离开了才标。
+    pub(super) fn show_held(&self, cx: &mut Context<Self>) {
+        let held = self.held.as_ref().filter(|held| !self.is_writing_at(held, cx));
+        for tab in &self.tabs {
+            let here = held.filter(|held| tab.read(cx).path.as_ref() == Some(&held.file));
+            let here = here.map(|held| {
+                let error = held.open.is_none().then(|| held.message.clone());
+                (held.line, error.unwrap_or_else(|| held_label(held)))
+            });
+            tab.update(cx, |tab, cx| tab.set_half(here, cx));
+        }
     }
 
     pub(super) fn cancel_build(&mut self, cx: &mut Context<Self>) {

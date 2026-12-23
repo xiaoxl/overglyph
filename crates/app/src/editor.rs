@@ -20,6 +20,7 @@ use overglyph_core::recovery::Draft;
 
 use crate::complete::{Completer, Library, Place};
 use crate::dock::{Panel, Zone};
+use crate::fault::{self, Fault};
 use crate::picture::is_picture;
 use crate::preview::mark_color;
 use crate::session::Session;
@@ -110,6 +111,11 @@ pub enum TabEvent {
 pub struct Tab {
     /// 编号，也是恢复文件的编号。
     pub id: u64,
+    /// 上次编译的错误，和正在写、还没有写对的地方。
+    faults: Vec<Fault>,
+    half: Option<Fault>,
+    /// 上次有几行，用来知道多了几行。
+    rows: usize,
     /// 编辑器，内容在里面。
     pub editor: Entity<EditorState>,
     /// 磁盘上的位置；没存过的是 `None`。
@@ -188,8 +194,12 @@ impl Tab {
             _ => {}
         })];
         let saved = (!recovered).then(|| editor.read(cx).text().clone());
+        let rows = editor.read(cx).text().lines_len();
         let mut tab = Tab {
             id,
+            faults: vec![],
+            half: None,
+            rows,
             editor,
             path,
             format,
@@ -323,6 +333,7 @@ impl Tab {
 
     fn edited(&mut self, cx: &mut Context<Self>) {
         self.refresh_dirty(cx);
+        self.follow_faults(cx);
         cx.emit(TabEvent::Typed);
         if self.dirty {
             self.draft_timer = Some(cx.spawn(async move |this, cx| {
@@ -333,6 +344,58 @@ impl Tab {
         } else {
             self.save_timer = None;
         }
+    }
+
+    /// 标出上次编译的错误：第几行（从 1 开始）和说明。
+    pub fn set_faults(&mut self, found: Vec<(usize, String)>, cx: &mut Context<Self>) {
+        let text = self.text(cx);
+        // 一个地方错了，后面可能跟着一大串
+        let new = found.into_iter().take(100).filter_map(|(line, message)| Fault::new(&text, line, message));
+        let new: Vec<_> = new.collect();
+        if self.faults != new {
+            self.faults = new;
+            self.show_faults(cx);
+        }
+    }
+
+    /// 标出没有写完的地方；`None`：不标。
+    pub fn set_half(&mut self, half: Option<(usize, String)>, cx: &mut Context<Self>) {
+        let half = half.and_then(|(line, message)| Fault::new(&self.text(cx), line, message));
+        if self.half != half {
+            self.half = half;
+            self.show_faults(cx);
+        }
+    }
+
+    /// 正文每次改了，编辑器都会把标记清掉，这里重新画。
+    fn follow_faults(&mut self, cx: &mut Context<Self>) {
+        let text = self.text(cx);
+        let rows = text.lines_len();
+        let more = rows as isize - std::mem::replace(&mut self.rows, rows) as isize;
+        if self.faults.is_empty() && self.half.is_none() {
+            return;
+        }
+        self.faults.retain_mut(|fault| fault.follow(&text, more));
+        // 这个等停下来会重新看
+        self.half = None;
+        self.show_faults(cx);
+    }
+
+    fn show_faults(&self, cx: &mut Context<Self>) {
+        let marks = fault::marks(self.faults.iter().chain(&self.half), &self.text(cx));
+        self.editor.update(cx, |editor, cx| {
+            if let Some(shown) = editor.diagnostics_mut() {
+                shown.clear();
+                shown.extend(marks);
+                cx.notify();
+            }
+        });
+    }
+
+    /// 标出来的错误：第几行（从 0 开始）和说明，给测试用。
+    pub fn shown_faults(&self, cx: &App) -> Vec<(usize, String)> {
+        let shown = self.editor.read(cx).diagnostics().into_iter().flat_map(|shown| shown.iter());
+        shown.map(|mark| (mark.diagnostic.range.start.line as usize, mark.diagnostic.message.to_string())).collect()
     }
 
     /// 过一会儿自动保存。

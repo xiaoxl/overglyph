@@ -129,6 +129,8 @@ pub struct Held {
     pub line: usize,
     /// 没有封口的是什么；`None`：封了口，但是有错误。
     pub open: Option<String>,
+    /// 错误的说明，没有封口时是空的。
+    pub message: String,
 }
 
 /// 没存盘的排得怎么样。
@@ -476,7 +478,7 @@ impl Session {
         self.texts.iter().find_map(|(name, text)| {
             let before = self.opens.get(name).map_or(&[][..], |opens| opens);
             let open = open::newer(&open::find(text), before)?;
-            Some(Held { file: dir.join(name), line: open.line, open: Some(open.what) })
+            Some(Held { file: dir.join(name), line: open.line, open: Some(open.what), message: String::new() })
         })
     }
 
@@ -487,7 +489,10 @@ impl Session {
             let old = known.iter().position(|old| same(old, problem));
             old.map(|at| known.swap_remove(at)).is_none()
         });
-        problems.find_map(|problem| Some(Held { file: problem.file.clone()?, line: problem.line?, open: None }))
+        problems.find_map(|problem| {
+            let message = problem.message.clone();
+            Some(Held { file: problem.file.clone()?, line: problem.line?, open: None, message })
+        })
     }
 
     /// 参考文献的错误还没有改，引擎不知道，也要说。

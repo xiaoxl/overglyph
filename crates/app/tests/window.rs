@@ -1089,8 +1089,11 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     assert_eq!(state(cx), (0, 2));
     put_cursor(cx, 3);
     assert_eq!(notes(cx).1, None);
+    let faults = |cx: &mut TestAppContext| app.active(cx).read_with(cx, |tab, cx| tab.shown_faults(cx));
+    assert_eq!(faults(cx), []);
     put_cursor(cx, 12);
-    assert_eq!(notes(cx).1, Some(fill(t(Msg::StatusOpen), &[("line", &1), ("what", &"$")])));
+    let open = fill(t(Msg::StatusOpen), &[("line", &1), ("what", &"$")]);
+    assert_eq!((notes(cx).1, faults(cx)), (Some(open.clone()), vec![(0, open)]));
     // 封了口，没存盘就更新
     put_cursor(cx, 6);
     app.type_text(cx, "$");
@@ -1105,8 +1108,74 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     app.act(cx, Save);
     assert_eq!(state(cx), (1, 4));
     assert!(!notes(cx).0.contains(t(Msg::StatusBuildFailed)), "PDF 是新的：{}", notes(cx).0);
+    // 错误标在正文里，跟着走；那一行改了就不标了
+    let oops = |line: usize| vec![(line, "Undefined control sequence. \\oops".to_owned())];
+    assert_eq!(faults(cx), oops(2));
+    put_cursor(cx, 0);
+    app.type_text(cx, "Zero.\n\n");
+    assert_eq!(faults(cx), oops(4));
+    let at = app.text(cx).find("\\oops").unwrap();
+    put_cursor(cx, at);
+    app.type_text(cx, "Fixing ");
+    assert_eq!(faults(cx), []);
     write(cx, "One.\n\n\\oops\n\n\\end{document}\n");
     assert_eq!(state(cx), (1, 1));
+}
+
+/// 新的 PDF 来了，跟着正在写的地方走；自己翻过就不动，再打字才又跟着。
+#[gpui_kit::test]
+async fn the_pdf_follows_the_writing(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let pages: String = (0..9).map(|i| format!("Page {i}.\n\\newpage\n")).collect();
+    let main = app.file(
+        "p/main.tex",
+        &format!("\\documentclass{{article}}\n\\begin{{document}}\n{pages}End.\n\\end{{document}}\n"),
+    );
+    app.open(cx, &[main.parent().unwrap(), &main]);
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    cx.run_until_parked();
+    settle(cx);
+    let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
+    let place = |cx: &mut TestAppContext| pdf.read_with(cx, |pdf, _| pdf.place());
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    let write = |cx: &mut TestAppContext, before: &str| {
+        let at = app.text(cx).find(before).unwrap();
+        editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
+        app.type_text(cx, "More words. ");
+    };
+    let wait = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        settle(cx);
+        settle(cx);
+    };
+    assert_eq!(place(cx), 0.);
+    write(cx, "Page 6");
+    wait(cx);
+    let six = place(cx);
+    assert!(six > 1000., "{six}");
+    write(cx, "Page 6");
+    wait(cx);
+    assert_eq!(place(cx), six, "看得见就不动");
+    // 打完字，结果来以前翻回第一页
+    write(cx, "Page 8");
+    let first = pdf.read_with(cx, |pdf, _| pdf.sync().unwrap().nearest(&main, 3)).unwrap();
+    pdf.update(cx, |pdf, cx| pdf.mark(vec![first], true, cx));
+    let top = place(cx);
+    assert!(top < six);
+    wait(cx);
+    assert_eq!(place(cx), top, "自己翻过");
+    app.act(cx, Save);
+    wait(cx);
+    assert_eq!(place(cx), top, "保存不算打字");
+    write(cx, "Page 8");
+    wait(cx);
+    assert!(place(cx) > six);
 }
 
 /// 边写边编译正在排时按了保存：不会丢，最后是存下来的样子。

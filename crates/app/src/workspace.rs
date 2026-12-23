@@ -35,7 +35,7 @@ use crate::find::{Find, FindEvent};
 use crate::git::{DiffView, GitPanel};
 use crate::markdown::{MarkdownEvent, MarkdownView};
 use crate::plots::{PlotsEvent, PlotsView};
-use crate::preview::{PdfEvent, PdfView};
+use crate::preview::{PdfEvent, PdfView, Writing};
 use crate::problems::{Problems, ProblemsEvent};
 use crate::session::Session;
 use crate::sidebar::{Files, FilesEvent, Folded, GoToLine, Outline, display_name};
@@ -687,8 +687,13 @@ impl Workspace {
                 cx.notify();
             }
             TabEvent::Typed => {
+                // 停下来会重新看
+                this.held = None;
                 if this.active.as_ref() == Some(tab) {
                     this.build_after_pause(window, cx);
+                }
+                for pdf in &this.pdfs {
+                    pdf.update(cx, |pdf, _| pdf.typed());
                 }
             }
             TabEvent::Close => {
@@ -711,6 +716,9 @@ impl Workspace {
             move |this, _, window, cx| {
                 if let Some(tab) = tab.upgrade().filter(|tab| this.active.as_ref() == Some(tab)) {
                     this.close_environment(window, cx);
+                    if this.held.is_some() {
+                        this.show_held(cx);
+                    }
                     // 在正文里另选了一处，预览那边标过来的就过时了
                     let selected = tab.read(cx).selected_lines(cx).map(|lines| (tab.entity_id(), lines));
                     if this.chosen != selected {
@@ -729,6 +737,7 @@ impl Workspace {
 
         let after = after.or(self.active.as_ref()).map(|tab| tab.entity_id());
         self.tabs.push(tab.clone());
+        self.mark_faults(std::slice::from_ref(&tab), cx);
         self.dock.update(cx, |dock, cx| dock.add(&tab, after, cx));
         self.show(&tab, window, cx);
         tab
@@ -1021,12 +1030,23 @@ impl Workspace {
     ) {
         self.synced = None;
         if let Some(pdf) = self.pdfs.iter().find(|pdf| pdf.read(cx).path() == path) {
-            return pdf.update(cx, |pdf, cx| pdf.reload(outdated, sync, cx));
+            let writing = self.writing_at(cx);
+            return pdf.update(cx, |pdf, cx| pdf.reload(outdated, sync, writing, cx));
         }
         let pdf = cx.new(|cx| PdfView::new(path, sync, cx));
         self._subscriptions.push(cx.subscribe_in(&pdf, window, Self::on_pdf));
         self.pdfs.push(pdf.clone());
         self.place_aside(&pdf, window, cx);
+    }
+
+    /// 光标在正文的哪里。关掉了同步就不管。
+    fn writing_at(&self, cx: &App) -> Option<Writing> {
+        let tab = self.active.as_ref().filter(|_| cx.global::<Session>().settings().sync)?.read(cx);
+        let editor = tab.editor.read(cx);
+        let at = editor.cursor_position();
+        let length = editor.text().slice_line(at.line as usize).len();
+        let part = at.character as f32 / length.max(1) as f32;
+        Some(Writing { path: tab.path.clone()?, line: at.line as usize + 1, part })
     }
 
     fn on_pdf(&mut self, pdf: &Entity<PdfView>, event: &PdfEvent, window: &mut Window, cx: &mut Context<Self>) {
