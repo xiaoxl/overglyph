@@ -9,6 +9,7 @@ use host::process::Cancel;
 
 use crate::log::{self, Level, Problem};
 use crate::naming::Evidence;
+use crate::notes::{note, seconds};
 use crate::numbers::{self, Known};
 use crate::open::{self, Open};
 use crate::outside::{Others, Tool};
@@ -314,6 +315,16 @@ impl Session {
         Some(Evidence::new(self.scan.as_ref()?, self.job.main.file_stem()?.to_str()?, &files))
     }
 
+    /// 还没有可以接着用的结果，要先完整地编译一次。
+    pub fn is_new(&self) -> bool {
+        self.others.is_none()
+    }
+
+    /// 能不能加速；有 `latexmkrc` 就不行。
+    pub fn is_plain(&self) -> bool {
+        latexmk::is_plain(&self.job)
+    }
+
     /// 提前要准备的都准备好了。
     pub fn is_ready(&self) -> bool {
         !self.start.iter().chain(self.deep.iter().map(|(slot, _)| slot)).any(Slot::preparing)
@@ -376,10 +387,18 @@ impl Session {
         if let Some(why) = why {
             // 中途取消的话，下次还是要由它来完成
             self.full = Some(Why::Unfinished);
-            let output = latexmk::run(&self.job, self.failed, cancel)?;
+            let begun = Instant::now();
+            let output = latexmk::run(&self.job, self.failed, cancel);
+            let ok = output.as_ref().map(|output| output.ok);
+            let took = seconds(begun.elapsed());
+            note(format!("latexmk ({why:?}): {ok:?}, {took}, {}", self.job.main.display()));
+            let output = output?;
             standby::sweep(&self.job);
             self.failed = !output.ok;
             self.others = Others::after_latexmk(&self.job);
+            if self.others.is_none() {
+                note("could not read what latexmk did (.fdb_latexmk)");
+            }
             self.owed.clear();
             self.full = None;
             self.know(&output.problems);
@@ -457,6 +476,24 @@ impl Session {
     /// 用等着的引擎，把编辑器里的样子排一遍，`unsaved` 是还没存盘的文件，别的照磁盘上的。不调用别的程序，编号可能
     /// 还不全对，由以后存盘时的 [`build`](Self::build) 补完。写到一半时不排，也不动以前的结果。
     pub fn build_unsaved(&mut self, unsaved: HashMap<PathBuf, String>, cancel: &Cancel) -> Result<Unsaved, Failure> {
+        let begun = Instant::now();
+        let result = self.pass_unsaved(unsaved, cancel);
+        let said = match &result {
+            Ok(Unsaved::Made(output)) => format!("made, ok {}", output.ok),
+            Ok(Unsaved::Same) => "nothing changed in what this document reads".to_owned(),
+            Ok(Unsaved::Held(Some(held))) => {
+                let what = if held.open.is_some() { "something is not closed" } else { "a new error" };
+                format!("held back, {what}, line {} of {}", held.line, held.file.display())
+            }
+            Ok(Unsaved::Held(None)) => "held back, a new error".to_owned(),
+            Ok(Unsaved::Unable) => "no engine to use".to_owned(),
+            Err(e) => format!("{e:?}"),
+        };
+        note(format!("while typing: {said}, {}, {}", seconds(begun.elapsed()), self.job.main.display()));
+        result
+    }
+
+    fn pass_unsaved(&mut self, unsaved: HashMap<PathBuf, String>, cancel: &Cancel) -> Result<Unsaved, Failure> {
         if self.others.is_none() || !latexmk::is_plain(&self.job) {
             return Ok(Unsaved::Unable);
         }
@@ -651,7 +688,11 @@ impl Session {
             Ok(Finished::Held(problems)) => return Ok(Passed::Held(problems)),
             Err(host::process::Failure::Cancelled) => return Err(Failure::Cancelled),
             // 不管什么原因，正常编译时会再遇到，由它来说
-            Ok(Finished::Doubtful) | Err(_) => return Ok(Passed::Failed),
+            Ok(Finished::Doubtful) => return Ok(Passed::Failed),
+            Err(e) => {
+                note(format!("the pass failed: {e:?}"));
+                return Ok(Passed::Failed);
+            }
         };
         if at_start {
             self.took = Some(begun.elapsed());
@@ -708,7 +749,17 @@ impl Session {
         let (job, seen) = (self.job.clone(), seen.clone());
         let state = numbers::State::read(job.main.file_stem()?.to_str()?, &given);
         let list = self.list(&given).cloned();
-        Some(Slot::new(state, list, move |cancel| Standby::prepare(&job, &seen, deep, given, cancel).ok().flatten()))
+        Some(Slot::new(state, list, move |cancel| {
+            let (begun, place) = (Instant::now(), if deep.is_some() { "in the text" } else { "at the start" });
+            let made = Standby::prepare(&job, &seen, deep, given, cancel);
+            let result = match &made {
+                Ok(Some(_)) => "ready".to_owned(),
+                Ok(None) => "not possible".to_owned(),
+                Err(e) => format!("{e:?}"),
+            };
+            note(format!("engine {place}: {result}, {}", seconds(begun.elapsed())));
+            made.ok().flatten()
+        }))
     }
 
     fn wait_if(&mut self, keep: bool, seen: &Arc<Seen>) {

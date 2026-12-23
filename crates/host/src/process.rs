@@ -1,5 +1,6 @@
 //! 运行外部程序：可以取消，取消时连同它启动的程序一起结束。
 
+use std::collections::VecDeque;
 use std::io::{self, BufRead as _, Read as _, Write as _};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -136,10 +137,10 @@ const NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
 const BELOW_NORMAL: u32 = 0x0000_4000;
 
-/// 启动程序，直到它说出 `mark`，然后让它等着。还没说就结束了，返回 `None`。
+/// 启动程序，直到它说出 `mark`，然后让它等着。还没说就结束了，里面是它最后说的几行。
 ///
 /// 它常常在用户打字时运行，所以优先级低一点，不跟界面抢处理器。
-pub fn hold(mut command: Command, mark: &str, cancel: &Cancel) -> Result<Option<Held>, Failure> {
+pub fn hold(mut command: Command, mark: &str, cancel: &Cancel) -> Result<Result<Held, String>, Failure> {
     own_group(&mut command);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, NO_WINDOW | BELOW_NORMAL);
@@ -164,23 +165,29 @@ pub fn hold(mut command: Command, mark: &str, cancel: &Cancel) -> Result<Option<
         #[cfg(windows)]
         _tied,
     };
-    let mut line = vec![];
+    let (mut line, mut said) = (vec![], VecDeque::new());
     loop {
         line.clear();
         let read = held.from.read_until(b'\n', &mut line);
         if !matches!(read, Ok(1..)) {
             finish(&mut held.child, cancel)?;
             held.done = true;
-            return read.map(|_| None).map_err(Failure::Io);
+            let said: Vec<String> = said.into();
+            return read.map(|_| Err(said.join("\n"))).map_err(Failure::Io);
         }
-        if String::from_utf8_lossy(&line).contains(mark) {
+        let text = String::from_utf8_lossy(&line).trim_end().to_owned();
+        if text.contains(mark) {
             break;
         }
+        if said.len() == 12 {
+            said.pop_front();
+        }
+        said.push_back(text);
     }
     let mut state = cancel.0.lock().unwrap();
     // 以后由 `Held` 自己结束它
     state.running = None;
-    if state.cancelled { Err(Failure::Cancelled) } else { Ok(Some(held)) }
+    if state.cancelled { Err(Failure::Cancelled) } else { Ok(Ok(held)) }
 }
 
 impl Held {

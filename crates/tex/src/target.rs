@@ -55,7 +55,10 @@ pub fn main_file(
         }
     }
     let last = last.filter(|p| p.is_file()).map(Path::to_owned);
-    last.or_else(|| project::main_files(root?).into_iter().next())
+    let mains = || last.iter().cloned().chain(root.map(project::main_files).into_iter().flatten());
+    // 几个主文件时，读它的那个才对；都没有读就接着上次的
+    let reads = |main: &PathBuf| active.is_some_and(|active| quicktex::latexmk::sources(main).contains(active));
+    mains().find(reads).or_else(|| mains().next())
 }
 
 /// 用哪个引擎；都没有说时用 `usual`。`None` 表示项目的 `.latexmkrc` 自己有规定，不要干涉。
@@ -94,6 +97,9 @@ mod tests {
         assert_eq!(find(Some(&slides), None).as_ref(), Some(&slides), "正在写的就是主文件");
         assert_eq!(find(Some(&chapter), Some(&slides)).as_ref(), Some(&slides), "接着上次的");
         assert_eq!(find(Some(&chapter), Some(&d.join("删了.tex"))).as_ref(), Some(&main));
+        let other = file("main_v2.tex", "\\documentclass{article}\n% \\input{ch/one}\n\\input{ch/three.tex}");
+        let read = file("ch/three.tex", "三");
+        assert_eq!(find(Some(&read), Some(&main)).as_ref(), Some(&other), "读它的那个，不是上次的");
         let found = find(Some(&marked), None).unwrap();
         assert_eq!(found.canonicalize().unwrap(), slides.canonicalize().unwrap());
         assert_eq!(main_file(None, Some(&chapter), None, None), None);

@@ -33,6 +33,11 @@ not_here = "Can't be placed here"
 here = "Place here"
 
 [status]
+live_off = "Not building while typing: {why}"
+live_untrusted = "this folder is not trusted"
+live_closed = "{name} is not open"
+live_first = "press Ctrl+S and get one build to succeed first"
+live_engine = "the engine could not be used"
 up_to_date = "Up to date"
 updated = "PDF updated"
 spent = "{what} · {time} s"
@@ -56,6 +61,7 @@ build_failed = "Build failed"
 recovery_off = "Crash recovery unavailable"
 
 [command]
+copy_build_report = "Copy Build Report"
 auto_close = "Close Brackets and $ Automatically"
 check_tools = "Check Tools…"
 show_terminal = "Show Terminal"
@@ -219,6 +225,7 @@ delete_detail = "You can restore it from the system trash."
 delete_ok = "Move to Trash"
 
 [notice]
+report_copied = "Build report copied. It contains file locations and TeX messages, not your text"
 live_only_quarto = "Open a .qmd file first, then start the live preview"
 tex_in_the_way = "There is a handwritten {name} next to this file. Quarto would overwrite and delete it when making the PDF, so nothing was done. Rename one of them first"
 live_ended = "The live preview stopped: {error}"
