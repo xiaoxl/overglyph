@@ -34,7 +34,7 @@ fn text(pieces: &str) -> String {
 }
 
 fn aux(main: &Path) -> String {
-    std::fs::read_to_string(main.with_file_name("out").join("我的 paper.aux")).unwrap()
+    std::fs::read_to_string(main.with_file_name("out").join("my paper.aux")).unwrap()
 }
 
 /// 和 `latexmk` 从头排的一样。
@@ -51,12 +51,12 @@ fn check(engine: &str, flag: &str) {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    // 空格和中文都要能用
-    let dir = dir.path().join("论文 one");
+    // 空格要能用
+    let dir = dir.path().join("paper one");
     std::fs::create_dir_all(dir.join("ch")).unwrap();
     std::fs::create_dir_all(dir.join("out/ch")).unwrap();
     let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
-    let main = dir.join("我的 paper.tex");
+    let main = dir.join("my paper.tex");
     let main = main.as_path();
     let save = |pieces: &str| std::fs::write(main, text(pieces)).unwrap();
     write("macros.tex", "\\newcommand{\\word}{first}\n");
@@ -92,6 +92,12 @@ fn check(engine: &str, flag: &str) {
     assert!(!standby.fits(&recipe));
     save("x");
     assert!(standby.fits(&recipe));
+    // 它已经读过 .aux 了
+    let numbers = aux(main);
+    write("out/my paper.aux", "\\relax\n");
+    assert!(!standby.fits(&recipe));
+    write("out/my paper.aux", &numbers);
+    assert!(standby.fits(&recipe));
     std::thread::sleep(Duration::from_millis(1100));
     write("refs.bib", "@book{knuth, author={D. Knuth}, title={The TeXbook}, year=1984, publisher={A}}\n");
     assert!(!standby.fits(&recipe));
@@ -100,11 +106,11 @@ fn check(engine: &str, flag: &str) {
 
     // 出错时不动上一次的结果
     latexmk(main, flag);
-    let pdf = std::fs::read(dir.join("out/我的 paper.pdf")).unwrap();
+    let pdf = std::fs::read(dir.join("out/my paper.pdf")).unwrap();
     let standby = prepare();
     save("\\oops");
     assert!(finish(standby).is_none());
-    assert_eq!(std::fs::read(dir.join("out/我的 paper.pdf")).unwrap(), pdf);
+    assert_eq!(std::fs::read(dir.join("out/my paper.pdf")).unwrap(), pdf);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! 加在 LaTeX 外面的一层，不改引擎，也不改宏包。
 //!
-//! 每次编译都要重新读一遍所有宏包，短的文档大半时间花在这里。所以让引擎提前读完导言区，停在
-//! `\begin{document}` 前面等着；要编译时才让它读正文。编号和引用照常来自上一遍的 `.aux`。
+//! 每次编译都要重新读一遍所有宏包，短的文档大半时间花在这里。所以让引擎提前读完导言区，做完 `\begin{document}`
+//! 要做的事（读上一遍的 `.aux`，有的宏包这时才加载字体），停在正文前面等着；要编译时才让它读正文。
 //!
 //! 等着的引擎把所有东西写在输出文件夹里的 [`FOLDER`]，不碰上一次的结果。排完以后，新旧 `.aux` 一样，这一遍就是最终
 //! 结果；不一样时先给出这一遍的 PDF，剩下的由 `latexmk` 补完。拿不准的时候一律当作不能用，回到正常编译。
@@ -27,11 +27,11 @@ const MARK: &str = "OVERGLYPH-STANDBY-READY";
 /// 等得再久就不用了：`\today` 可能已经不对。
 const OLD: Duration = Duration::from_secs(3600);
 
-/// 接在导言区后面：等一行输入，然后读原来的文件，跳过 `\begin{document}` 以前的部分。
+/// 接在导言区和 `\begin{document}` 后面：等一行输入，然后读原来的文件，跳过 `\begin{document}` 和以前的部分。
 /// 直接读原来的文件，报错的行号和 SyncTeX 才是对的。`\begin` 可能是导言区里别的环境，所以要一个个看。
 const WAIT: &str = r"\scrollmode\immediate\write16{@MARK@}\read-1 to\OGa\nonstopmode
 \long\def\OGs#1\begin#2{\def\OGa{#2}\ifx\OGa\OGb\expandafter\OGd\else\expandafter\OGs\fi}%
-\def\OGb{document}\def\OGd{\begin{document}}%
+\def\OGb{document}\def\OGd{\ignorespaces}%
 \expandafter\expandafter\expandafter\OGs\csname @@input\expandafter\endcsname\detokenize{@MAIN@} %
 ";
 
@@ -55,7 +55,7 @@ pub struct Standby {
     /// 启动的时间，用来看读过的文件后来有没有改。
     started: SystemTime,
     since: Instant,
-    /// 放进它的文件夹里的 `.aux` 这类文件。
+    /// 放进它的文件夹里的 `.aux` 这类文件，有的它已经读过了。
     given: HashMap<PathBuf, Vec<u8>>,
     /// 参考文献这类由别的程序处理的文件，变了就要用 `latexmk`。
     others: Vec<Source>,
@@ -208,7 +208,7 @@ impl Standby {
         }
         fs::write(&kept, &record).map_err(Failure::Io)?;
         let mut copy = preamble.to_vec();
-        copy.extend(b"\n");
+        copy.extend(b"\\begin{document}\n");
         copy.extend(WAIT.replace("@MARK@", MARK).replace("@MAIN@", &format!("\"{name}\"")).bytes());
         fs::write(own.join(COPY), copy).map_err(Failure::Io)?;
 
@@ -230,22 +230,16 @@ impl Standby {
         self.recipe == *recipe
             && self.since.elapsed() < OLD
             && fs::read(&recipe.main).is_ok_and(|text| preamble(&text) == Some(&self.preamble))
+            // 编号已经是别的了，它读的是旧的
+            && carried(&self.recipe.main.with_file_name(&self.recipe.out)).is_ok_and(|now| now == self.given)
             && self.others.iter().all(|source| recipe.main.parent().is_some_and(|dir| source.same(dir)))
     }
 
-    /// 排正文。`None`：出错了，或者结果不可靠，要正常编译。
+    /// 排正文，要先用 [`fits`](Self::fits) 看过。`None`：出错了，或者结果不可靠，要正常编译。
     pub fn finish(self, cancel: &Cancel) -> Result<Option<Made>, Failure> {
         let Self { held, recipe, started, given, .. } = self;
         let dir = recipe.main.parent().unwrap_or(Path::new(""));
         let (out, own) = (dir.join(&recipe.out), dir.join(&recipe.out).join(FOLDER));
-        let before = carried(&out).map_err(Failure::Io)?;
-        for (name, bytes) in &before {
-            let old = given.get(name);
-            // 导言区里已经打开来写的，不能动
-            if old != Some(bytes) && fs::read(own.join(name)).ok().as_ref() == old {
-                put(&own, name, bytes).map_err(Failure::Io)?;
-            }
-        }
         if !held.go(cancel)?.0 {
             return Ok(None);
         }
@@ -259,7 +253,7 @@ impl Standby {
 
         let mut after = carried(&own).map_err(Failure::Io)?;
         after.remove(Path::new("sources"));
-        let changed: Vec<_> = after.iter().filter(|(name, bytes)| before.get(*name) != Some(bytes)).collect();
+        let changed: Vec<_> = after.iter().filter(|(name, bytes)| given.get(*name) != Some(bytes)).collect();
         // latexmk 不知道有这一遍，会以为以前的结果还是新的；没有记录它才会从头检查
         match fs::remove_file(out.join(format!("{job}.fdb_latexmk"))) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(Failure::Io(e)),
@@ -276,7 +270,7 @@ impl Standby {
     }
 }
 
-/// 导言区里读过的文件，在引擎启动以后改过。
+/// 正文以前读过的文件，在引擎启动以后改过。
 fn stale(record: &str, dir: &Path, main: &Path, started: SystemTime) -> bool {
     let plain = |path: PathBuf| path.components().filter(|c| *c != Component::CurDir).collect::<PathBuf>();
     let main = plain(main.to_owned());
