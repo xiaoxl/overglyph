@@ -24,7 +24,7 @@ jobs:
         with:
           name: Overglyph-windows-x64
           path: app
-          run-id: 51361102511
+          run-id: 51363236816
           github-token: ${{ github.token }}
       - name: 安装 TeX
         if: env.TOOLS == 'true'
@@ -46,7 +46,9 @@ jobs:
           $bin >> $env:GITHUB_PATH
           if (-not $bin) { throw "没有 lualatex" }
           & "$bin/latexmk.exe" --version
-          & "$bin/tlmgr.bat" install cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 4
+          & "$bin/tlmgr.bat" option repository https://mirror.ctan.org/systems/texlive/tlnet | Select-Object -Last 1
+          & "$bin/tlmgr.bat" update --self 2>&1 | Select-Object -Last 3
+          & "$bin/tlmgr.bat" install cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 8
       - name: 引擎待命的测试
         shell: pwsh
         continue-on-error: true
