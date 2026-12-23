@@ -231,7 +231,7 @@ fn main() {
         gpui_kit::init(cx);
         overglyph::init(Session::new(None, None), cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds(point(px(20.), px(20.)), size(px(760.), px(560.))))),
+            window_bounds: Some(WindowBounds::Windowed(bounds(point(px(20.), px(20.)), size(px(600.), px(560.))))),
             titlebar: Some(TitlebarOptions { title: Some("dockspike".into()), ..Default::default() }),
             ..Default::default()
         };
