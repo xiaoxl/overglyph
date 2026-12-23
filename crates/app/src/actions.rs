@@ -97,6 +97,8 @@ actions!(
         OpenSettings,
         /// 看看各种工具在哪里，重新找，或者指定。
         CheckTools,
+        /// 菜单里的版本号，点不了。
+        Version,
         /// 正文的字大一点。
         FontLarger,
         /// 正文的字小一点。
@@ -196,7 +198,7 @@ pub fn set_menus(cx: &mut App) {
         let sep = MenuItem::separator;
         // 只给人看的，点不了
         let version = || {
-            let mut item = MenuItem::action(concat!("Overglyph ", env!("CARGO_PKG_VERSION")), NewFile);
+            let mut item = MenuItem::action(concat!("Overglyph ", env!("CARGO_PKG_VERSION")), Version);
             if let MenuItem::Action { disabled, .. } = &mut item {
                 *disabled = true;
             }
