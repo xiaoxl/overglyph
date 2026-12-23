@@ -105,7 +105,7 @@ Mk; if ($LASTEXITCODE) { Select-String -Path mk.txt -Pattern "not found|^!|:\d+:
 Edit "a" 24; Mk; Edit "b" 24; Mk; Edit "c" 24; Mk
 $exe = (Get-ChildItem $env:GITHUB_WORKSPACE/target/release/examples/watch.exe).FullName
 function Tex { Get-Process lualatex, luahbtex, luatex -ErrorAction SilentlyContinue }
-foreach ($at in 24, 12, 1) {
+foreach ($at in 24, 12) {
   "费用 ==== 改第 $at 节"
   $p = Start-Process $exe -ArgumentList "lualatex", "main.tex" -PassThru -NoNewWindow -RedirectStandardOutput w.txt
   Start-Sleep 12
@@ -115,4 +115,12 @@ foreach ($at in 24, 12, 1) {
   Stop-Process -Id $p.Id; Start-Sleep 2
   "留下的引擎：$((Tex | Measure-Object).Count)"
 }
+
+"费用 ==== 分页变了"
+$p = Start-Process $exe -ArgumentList "lualatex", "main.tex" -PassThru -NoNewWindow -RedirectStandardOutput w.txt
+Start-Sleep 14
+foreach ($k in 1..4) { Edit ("more words here. " * (100 * $k)) 12; Start-Sleep 8 }
+Get-Content w.txt | ForEach-Object { "费用 $_" }
+Stop-Process -Id $p.Id; Start-Sleep 2
+"留下的引擎：$((Tex | Measure-Object).Count)"
 exit 0
