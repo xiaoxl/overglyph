@@ -360,7 +360,8 @@ RaTeX 0.1.16，云端 Linux，26 个常见公式：
 - 顺序：`.overglyph.toml` 指定的；项目里的 `.venv`、`venv`、`env`、`.conda`、`.pixi/envs/default`；设置里的 `python`；启动时已经激活的；`PATH` 里的；常见位置装着的
 - 右下角的“环境”可以选，记在项目的 `.overglyph.toml`：`python = "conda:名字"`、文件夹或程序，`r = "4.6.2"`、安装文件夹或 `radian`。指定的找不到时说明，**不悄悄换成别的**
 - 传给程序的是和激活环境一样的变量：`PATH`、`VIRTUAL_ENV` 或 `CONDA_PREFIX`，加上 `QUARTO_PYTHON`、`QUARTO_R`、`RETICULATE_PYTHON`。实测 q2 2.0.54 只看 `PATH`，不看 `QUARTO_PYTHON`；Quarto 1 在 Windows 上默认用 `py`，要靠 `QUARTO_PYTHON`
-- 没有环境、用的就是 `PATH` 里的 Python 时，什么也不改
+- 没有环境、用的就是 `PATH` 里的 Python 时，不改这些变量
+- 启动 Quarto 时另外设 `PYTHONIOENCODING=utf-8`。Quarto 1 让 Python 从管道里报告自己的路径，中文 Windows 上默认是 GBK，路径里有中文就认不出环境（实测）
 - `renv` 靠项目的 `.Rprofile` 启动，而 R 只读启动文件夹里的。文档在子文件夹里、又没有 `_quarto.yml` 时，用 `R_PROFILE_USER` 指过去
 - Quarto 运行 Python 要 Jupyter。没有时文字照样渲染，并问要不要装：conda 环境用 `conda`，有 `uv.lock` 的用 `uv add --dev`（不然 `uv sync` 会删掉），其他用 `uv pip` 或 `pip`。没有环境时不往系统里装
 - 换了环境不打断正在运行的控制台，只提示要重新启动；实时预览自动重新启动

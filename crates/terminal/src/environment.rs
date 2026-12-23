@@ -369,6 +369,10 @@ impl Environment {
     pub fn for_quarto(&self, from: &Path, data: &Path) -> HashMap<String, String> {
         const PROFILE: &str = "local({\n  old <- setwd(Sys.getenv(\"OVERGLYPH_R_PROJECT\"))\n  on.exit(setwd(old))\n  source(\".Rprofile\")\n})\n";
         let mut vars = self.vars.clone();
+        // Quarto 1 让 Python 把自己的路径写到管道里，按 UTF-8 读；Windows 上的 Python 默认不这样写，路径里有中文就认不出来
+        if env::var_os("PYTHONIOENCODING").is_none() {
+            vars.insert("PYTHONIOENCODING".into(), "utf-8".into());
+        }
         let Some(folder) = self.folder.as_ref().filter(|folder| self.renv && from != **folder) else { return vars };
         let path = data.join("project.Rprofile");
         let ready = std::fs::read_to_string(&path).is_ok_and(|text| text == PROFILE)

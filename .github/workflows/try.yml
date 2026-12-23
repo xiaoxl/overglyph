@@ -68,9 +68,9 @@ jobs:
           cargo test -p overglyph --test environments --no-run
           $old = $env:PATH
           $quarto = (Get-ChildItem C:/tools/quarto -Recurse -Filter quarto.exe | Select-Object -First 1).DirectoryName
-          foreach ($tool in "C:\tools\q2", $quarto) {
+          foreach ($tool in @($quarto)) {
             $env:PATH = "$tool;$old"
-            foreach ($kind in "uv", "venv", "conda", "renv") {
+            foreach ($kind in "uv", "conda") {
               "==== $kind $tool"
               $env:OVERGLYPH_ENVIRONMENTS = $kind
               cargo test --quiet -p overglyph --test environments -- $kind --exact --nocapture
