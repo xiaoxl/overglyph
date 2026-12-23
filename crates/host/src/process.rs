@@ -1,7 +1,7 @@
 //! 运行外部程序：可以取消，取消时连同它启动的程序一起结束。
 
 use std::io::{self, BufRead as _, Read as _, Write as _};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 /// 没能运行到结束。
@@ -118,6 +118,85 @@ pub fn serve(mut command: Command, cancel: &Cancel, mut each: impl FnMut(&str)) 
     let ok = finish(&mut child, cancel)?;
     read.map_err(Failure::Io)?;
     Ok(ok)
+}
+
+/// 已经启动、停在半路等着输入的程序。不要了就结束它。
+pub struct Held {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    from: io::BufReader<io::PipeReader>,
+    done: bool,
+    #[cfg(windows)]
+    _tied: Option<win32job::Job>,
+}
+
+/// 启动程序，直到它说出 `mark`，然后让它等着。还没说就结束了，返回 `None`。
+pub fn hold(mut command: Command, mark: &str, cancel: &Cancel) -> Result<Option<Held>, Failure> {
+    own_group(&mut command);
+    let (from, to) = io::pipe().map_err(Failure::Io)?;
+    command.stdin(Stdio::piped()).stdout(to.try_clone().map_err(Failure::Io)?).stderr(to);
+    let mut child = start(&mut command, cancel)?;
+    // 我们手里的写端要关掉，否则永远读不完
+    drop(command);
+    let stdin = child.stdin.take();
+    #[cfg(windows)]
+    let _tied = tie(&child);
+    let mut held = Held {
+        child,
+        stdin,
+        from: io::BufReader::new(from),
+        done: false,
+        #[cfg(windows)]
+        _tied,
+    };
+    let mut line = vec![];
+    loop {
+        line.clear();
+        let read = held.from.read_until(b'\n', &mut line);
+        if !matches!(read, Ok(1..)) {
+            finish(&mut held.child, cancel)?;
+            held.done = true;
+            return read.map(|_| None).map_err(Failure::Io);
+        }
+        if String::from_utf8_lossy(&line).contains(mark) {
+            break;
+        }
+    }
+    let mut state = cancel.0.lock().unwrap();
+    // 以后由 `Held` 自己结束它
+    state.running = None;
+    if state.cancelled { Err(Failure::Cancelled) } else { Ok(Some(held)) }
+}
+
+impl Held {
+    /// 回一个空行让它继续，直到结束，返回是否成功和这以后的输出。
+    pub fn go(mut self, cancel: &Cancel) -> Result<(bool, Vec<u8>), Failure> {
+        {
+            let mut state = cancel.0.lock().unwrap();
+            if state.cancelled {
+                return Err(Failure::Cancelled);
+            }
+            state.running = Some(self.child.id());
+        }
+        // 已经自己结束了的，下面会知道
+        let _ = self.stdin.take().map(|mut stdin| stdin.write_all(b"\n"));
+        let mut output = vec![];
+        let read = self.from.read_to_end(&mut output);
+        let ok = finish(&mut self.child, cancel);
+        self.done = true;
+        read.map_err(Failure::Io)?;
+        Ok((ok?, output))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if !self.done {
+            // 还没有回收，编号不会被别的程序占用
+            kill_tree(self.child.id());
+            let _ = self.child.wait();
+        }
+    }
 }
 
 /// 运行到结束，返回是否成功和所有输出。

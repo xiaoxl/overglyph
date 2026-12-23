@@ -7,6 +7,7 @@ use std::process::Command;
 
 use host::process::{self, Cancel};
 use overglyph_core::project::Engine;
+pub use quicktex::{Recipe, Standby};
 
 use crate::log::{self, Level, Problem};
 use crate::target;
@@ -99,6 +100,42 @@ pub fn run(main: &Path, engine: Option<Engine>, cancel: &Cancel) -> Result<Outpu
         problems.insert(0, Problem { level: Level::Error, message, file: None, line: None });
     }
     Ok(Output { ok, pdf, log, problems })
+}
+
+/// 能不能用等着的引擎编译 `main`。`latexmk` 有自己的设置时不能：我们不知道它要做什么。
+pub fn recipe(main: &Path, engine: Option<Engine>) -> Option<Recipe> {
+    let engine = match engine? {
+        Engine::LuaLatex => "lualatex",
+        Engine::XeLatex => "xelatex",
+        Engine::PdfLatex => "pdflatex",
+    };
+    let home = ["HOME", "USERPROFILE"].iter().filter_map(std::env::var_os).map(PathBuf::from);
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    let mut places = home
+        .flat_map(|home| [home.join(".latexmkrc"), home.join(".config/latexmk/latexmkrc")])
+        .chain(config.map(|config| config.join("latexmk/latexmkrc")));
+    if !target::latexmkrc(main).trim().is_empty() || places.any(|place| place.is_file()) {
+        return None;
+    }
+    Some(Recipe { engine: engine.to_owned(), main: main.to_owned(), out: OUT.to_owned() })
+}
+
+/// 让等着的引擎排正文。`None`：要用 [`run`] 正常编译；后面的 `bool` 是编号都已经对了，不用再编译。
+pub fn quick(standby: Standby, main: &Path, cancel: &Cancel) -> Result<Option<(Output, bool)>, Failure> {
+    let made = match standby.finish(cancel) {
+        Ok(Some(made)) => made,
+        Err(process::Failure::Cancelled) => return Err(Failure::Cancelled),
+        // 不管什么原因，正常编译时会再遇到，由它来说
+        Ok(None) | Err(_) => return Ok(None),
+    };
+    let text = std::fs::read(&made.log).map_err(Failure::Io)?;
+    let mut problems = log::parse(&String::from_utf8_lossy(&text), main);
+    for problem in &mut problems {
+        if problem.file.as_ref().is_some_and(|file| file.ends_with(quicktex::COPY)) {
+            problem.file = Some(main.to_owned());
+        }
+    }
+    Ok(Some((Output { ok: true, pdf: Some(made.pdf), log: Some(made.log), problems }, made.settled)))
 }
 
 /// `\include{ch/one}` 要写 `out/ch/one.aux`，TeX 和 `latexmk` 都不会建 `out/ch`，所以先建好。

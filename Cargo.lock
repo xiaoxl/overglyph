@@ -6153,6 +6153,7 @@ dependencies = [
  "flate2",
  "host",
  "overglyph-core",
+ "quicktex",
  "tempfile",
 ]
 
@@ -6832,6 +6833,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "quicktex"
+version = "0.1.6"
+dependencies = [
+ "host",
+ "tempfile",
 ]
 
 [[package]]

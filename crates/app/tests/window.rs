@@ -1076,6 +1076,51 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     assert_eq!(state(cx), (0, 3));
 }
 
+#[gpui_kit::test]
+async fn saving_uses_the_waiting_engine(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let main = app.file(
+        "p/main.tex",
+        "\\documentclass{article}\n\\begin{document}\n\\section{One}\\label{one}See \\ref{one}.\n\\end{document}\n",
+    );
+    app.open(cx, &[main.parent().unwrap(), &main]);
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    cx.run_until_parked();
+    settle(cx);
+    let out = main.with_file_name("out");
+    // latexmk 编译过才有它
+    let record = out.join("main.fdb_latexmk");
+    assert!(record.is_file() && out.join("standby").is_dir());
+
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    let replace = |from: &str, to: &str, cx: &mut TestAppContext| {
+        let at = app.text(cx).find(from).unwrap();
+        editor.update(cx, |e, cx| e.set_selected_range(at..at + from.len(), cx));
+        app.type_text(cx, to);
+        app.act(cx, Save);
+        cx.run_until_parked();
+        settle(cx);
+        app.workspace.read_with(cx, |w, cx| w.problems().read(cx).count(overglyph_tex::log::Level::Error))
+    };
+    let time = || std::fs::metadata(out.join("main.pdf")).unwrap().modified().unwrap();
+    let before = time();
+    assert_eq!(replace("See", "Look at", cx), 0);
+    assert!(!record.exists() && time() > before, "只改文字，不用 latexmk");
+    // 接着写也一样；编号变了，latexmk 再补上
+    let before = time();
+    assert_eq!(replace("Look at", "Hm, see", cx), 0);
+    assert!(!record.exists() && time() > before);
+    assert_eq!(replace("\\section{One}", "\\section{Zero}\\section{One}", cx), 0);
+    assert!(record.exists());
+    assert!(std::fs::read_to_string(out.join("main.aux")).unwrap().contains("\\newlabel{one}{{2}{1}"));
+    assert_eq!(replace("Hm", "\\oops", cx), 1, "写错了照样会说");
+}
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git").current_dir(dir).args(args).output().unwrap();
     assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));

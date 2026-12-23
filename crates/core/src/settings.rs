@@ -59,6 +59,8 @@ pub struct Settings {
     pub auto_build: bool,
     /// 项目和文件都没有说用哪个引擎时，用这个。
     pub latex_engine: Engine,
+    /// 编译完就让引擎读好宏包等着，下次更快，但是占内存。
+    pub latex_standby: bool,
     /// 粘贴的图片存在哪个文件夹，从主文件或正文所在的地方算起。
     pub picture_folder: String,
     /// 终端里的 R 用哪个程序；空的是自动找。
@@ -87,6 +89,7 @@ impl Default for Settings {
             auto_save_delay: 2.,
             auto_build: true,
             latex_engine: Engine::LuaLatex,
+            latex_standby: true,
             picture_folder: "assets".to_owned(),
             r: String::new(),
             python: String::new(),
@@ -113,6 +116,7 @@ pub enum Key {
     AutoSaveDelay,
     AutoBuild,
     LatexEngine,
+    LatexStandby,
     PictureFolder,
     /// 终端里的 R。
     R,
@@ -181,7 +185,7 @@ impl Problem {
 
 impl Key {
     /// 所有设置，按文件里的顺序。
-    pub const ALL: [Key; 18] = [
+    pub const ALL: [Key; 19] = [
         Key::Language,
         Key::Theme,
         Key::UiFont,
@@ -195,6 +199,7 @@ impl Key {
         Key::AutoSaveDelay,
         Key::AutoBuild,
         Key::LatexEngine,
+        Key::LatexStandby,
         Key::PictureFolder,
         Key::R,
         Key::Python,
@@ -218,6 +223,7 @@ impl Key {
             Key::AutoSaveDelay => "auto_save_delay",
             Key::AutoBuild => "auto_build",
             Key::LatexEngine => "latex_engine",
+            Key::LatexStandby => "latex_standby",
             Key::PictureFolder => "picture_folder",
             Key::R => "r",
             Key::Python => "python",
@@ -251,6 +257,7 @@ impl Settings {
             Key::AutoSaveDelay => number(self.auto_save_delay),
             Key::AutoBuild => self.auto_build.into(),
             Key::LatexEngine => word(ENGINES, &self.latex_engine),
+            Key::LatexStandby => self.latex_standby.into(),
             Key::PictureFolder => self.picture_folder.as_str().into(),
             Key::R => self.r.as_str().into(),
             Key::Python => self.python.as_str().into(),
@@ -291,6 +298,7 @@ impl Settings {
             Key::AutoSaveDelay => amount(&mut self.auto_save_delay, from, 0.5, 60.),
             Key::AutoBuild => flag(&mut self.auto_build, from),
             Key::LatexEngine => pick(&mut self.latex_engine, from, ENGINES),
+            Key::LatexStandby => flag(&mut self.latex_standby, from),
             Key::PictureFolder => text(&mut self.picture_folder, from),
             Key::R => text(&mut self.r, from),
             Key::Python => text(&mut self.python, from),

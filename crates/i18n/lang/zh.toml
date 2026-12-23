@@ -329,6 +329,7 @@ auto_save = "停止输入后自动保存"
 auto_save_delay = "停下几秒后保存，0.5 到 60"
 auto_build = "保存后自动编译"
 latex_engine = "LaTeX 引擎：lualatex、xelatex、pdflatex。项目里选过的，或者文件里用 % !TEX program 写明的优先"
+latex_standby = "编译完就让 LaTeX 引擎读好宏包等着，下次保存后更快看到结果。等着时占一百多 MB 内存，十分钟不编译就结束"
 preview = "打开 Markdown 时自动显示预览"
 sync = "选中时标出正文和 PDF 里对应的行"
 

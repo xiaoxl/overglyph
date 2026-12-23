@@ -329,6 +329,7 @@ auto_save = "Save automatically after you stop typing"
 auto_save_delay = "Seconds to wait before saving, 0.5 to 60"
 auto_build = "Build after saving"
 latex_engine = "LaTeX engine: lualatex, xelatex, pdflatex. A choice made for the project or a % !TEX program line comes first"
+latex_standby = "After a build, keep a LaTeX engine waiting with the packages already read, so the next save shows its result sooner. It takes over 100 MB of memory and ends after ten minutes without a build"
 preview = "Show the preview when a Markdown file opens"
 sync = "Highlight matching lines in the source and the PDF on selection"
 
