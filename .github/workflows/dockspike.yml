@@ -19,7 +19,9 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - name: 取缓存
+        id: cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -28,6 +30,14 @@ jobs:
           restore-keys: dock-
       - run: cargo build --release --locked
         working-directory: spikes/dockspace
+      # 编译失败也留下缓存，下次不用从头来
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            spikes/dockspace/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: 操作
         shell: pwsh
         run: .github/try/dock.ps1

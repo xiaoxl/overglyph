@@ -40,6 +40,13 @@ function Tab($n) {
 }
 function Move($n, $tx, $ty, $name) { $a = Tab $n; Drag $a[0] $a[1] $tx $ty $name }
 
+# 内存和空闲时的处理器占用，不算网页自己的进程
+function Cost($what) { $p = Get-Process -Id $app.Id; $t = $p.TotalProcessorTime; Start-Sleep 4; $p = Get-Process -Id $app.Id; "费用 ${what}：私有内存 {0:N0} MB，工作集 {1:N0} MB，空闲处理器 {2:N1}%，句柄 {3}" -f ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB), (($p.TotalProcessorTime - $t).TotalSeconds / 4 * 100), $p.HandleCount }
+Cost "一个窗口"
+Move 2 200 640; Cost "两个窗口"
+$b = Tab 1; Move 2 ($b[0] + 60) $b[1]; Cost "拖回"
+foreach ($i in 1..12) { Move 2 200 640; $b = Tab 1; Move 2 ($b[0] + 60) $b[1]; if ($i % 4 -eq 0) { Cost "拆合 $i 次" } }
+Said "反复拆合"
 $a = Tab 4; Click $a[0] $a[1]; Start-Sleep 4; Shot "2web"; Said "选网页"
 $a = Tab 4; Click ($a[0] - 100) ($a[1] + 125); Start-Sleep -Milliseconds 300; Keys "in"; Said "网页里打字"
 Move 4 830 250 "3dragging"; Start-Sleep 1; Shot "4web-out"; Said "网页拆出"

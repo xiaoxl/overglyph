@@ -4,7 +4,7 @@ name: Try
 on:
   push:
     branches: ["claude/**"]
-    paths: [".github/workflows/try.yml", ".github/try/**"]
+    paths: [".github/workflows/try.yml", ".github/try/**", "!.github/try/dock.ps1"]
 
 permissions:
   contents: read

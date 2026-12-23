@@ -74,7 +74,7 @@ impl Pane {
 /// 把网页原样搬到这个窗口。
 #[cfg(windows)]
 fn reparent(view: &WebView, window: &Window) -> bool {
-    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use wry::WebViewExtWindows as _;
     let Ok(handle) = HasWindowHandle::window_handle(window) else { return false };
     let RawWindowHandle::Win32(handle) = handle.as_raw() else { return false };
