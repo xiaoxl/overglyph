@@ -48,7 +48,13 @@ jobs:
           & "$bin/latexmk.exe" --version
           & "$bin/tlmgr.bat" option repository https://mirror.ctan.org/systems/texlive/tlnet | Select-Object -Last 1
           & "$bin/tlmgr.bat" update --self 2>&1 | Select-Object -Last 3
-          & "$bin/tlmgr.bat" install natbib cite biblatex biber logreq biblatex-trad xstring csquotes cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 8
+          # 镜像偶尔没有响应，换一个再试
+          foreach ($n in 1..5) {
+            & "$bin/tlmgr.bat" install natbib cite biblatex biber logreq biblatex-trad xstring csquotes cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 8
+            if ((& "$bin/kpsewhich.exe" cite.sty cleveref.sty) -and (Test-Path "$bin/makeindex.exe")) { break }
+            if ($n -eq 5) { throw "宏包没有装上" }
+            Start-Sleep 10
+          }
       - name: uv 的 Python
         shell: pwsh
         run: |
