@@ -19,15 +19,47 @@ jobs:
       TOOLS: "true"
     steps:
       - uses: actions/checkout@v4
+      # 要试的
+      - uses: actions/download-artifact@v4
+        with:
+          name: Overglyph-windows-x64
+          path: app
+          run-id: 51435683584
+          github-token: ${{ github.token }}
+      - name: 安装 TeX
+        if: env.TOOLS == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = (Invoke-RestMethod https://api.github.com/repos/rstudio/tinytex-releases/releases/latest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }).assets
+          $assets.name
+          $pick = $assets | Where-Object { $_.name -match '^TinyTeX-1-.*(zip|exe)$' -and $_.name -notmatch 'linux|darwin|mac|arm' } | Select-Object -First 1
+          if (-not $pick) { throw "没有合适的文件" }
+          "用 $($pick.name)"
+          curl.exe -fsSL -o $pick.name $pick.browser_download_url
+          if ($LASTEXITCODE) { throw "下载失败" }
+          New-Item -ItemType Directory C:/tex | Out-Null
+          7z x $pick.name -oC:/tex -y | Select-Object -Last 3
+          Get-ChildItem C:/tex
+          $bin = (Get-ChildItem C:/tex -Recurse -Filter lualatex.exe | Select-Object -First 1).DirectoryName
+          $bin >> $env:GITHUB_PATH
+          if (-not $bin) { throw "没有 lualatex" }
+          & "$bin/latexmk.exe" --version
+          & "$bin/tlmgr.bat" option repository https://mirror.ctan.org/systems/texlive/tlnet | Select-Object -Last 1
+          & "$bin/tlmgr.bat" update --self 2>&1 | Select-Object -Last 3
+          & "$bin/tlmgr.bat" install natbib cite biblatex biber logreq biblatex-trad xstring csquotes cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 8
       - name: uv 的 Python
         shell: pwsh
         run: |
           pip install -q uv; uv python install 3.13 2>&1 | Out-Null; "uv 完成"
-      - name: 只有 uv 的 Python 时
+      - name: 引擎的测试
         shell: pwsh
+        continue-on-error: true
         run: |
-          cargo build -q --release -p overglyph-terminal --example slow
-          "==== plain"
-          foreach ($name in "CONDA", "CONDA_EXE", "CONDA_PREFIX") { Remove-Item "env:$name" -ErrorAction Ignore }
-          $env:PATH = "C:/Windows/System32"
-          target/release/examples/slow.exe C:/ | Select-String "Python "
+          "==== 引擎"
+          cargo test -p quicktex --test real -- --test-threads 2
+          cargo test -p overglyph --test window -- waiting builds_quietly saving_takes closes_brackets numbers_show
+      - name: 操作
+        shell: pwsh
+        run: .github/try/windows.ps1

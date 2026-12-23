@@ -83,6 +83,10 @@ foreach ($mode in "live", "off") {
   foreach ($n in 1..12) { foreach ($c in $words.ToCharArray()) { Keys "$c" 60 }; Start-Sleep -Milliseconds $(if ($n % 3) { 500 } else { 1200 }) }
   Start-Sleep 3; Stats $mode; Shot $mode
   if ($mode -eq "live") {
+    Keys "^s" 5000; Shot saved
+    Keys " \oops " 300; Keys "^s" 9000; Shot error1
+    Keys " more " 300; Keys "^s" 6000; Shot error2
+    Keys " `$x{DELETE}" 300; Keys "{UP 5}" 2500; Shot held
     Click 32 16; Keys "{UP 3}" 300; Keys "{ENTER}" 6000; Shot tools; Keys "{ESC}" 800
     foreach ($k in @("shell", 2), @("python", 3), @("r", 4)) { Click 164 16; Keys "{UP $($k[1])}" 300; Keys "{ENTER}" 2500; Shot $k[0] }
     Get-Content "$data\state.json" | Select-String '"path"|"version"'
