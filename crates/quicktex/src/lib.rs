@@ -3,8 +3,13 @@
 //! 每次编译都要重新读一遍所有宏包，短的文档大半时间花在这里。所以让引擎提前读完导言区，做完 `\begin{document}`
 //! 要做的事（读上一遍的 `.aux`，有的宏包这时才加载字体），停在正文前面等着；要编译时才让它读正文。
 //!
+//! 标签的编号和目录在唤醒引擎之前先算好（`numbers`），所以加了公式、小节以后，第一遍排出来的引用就是对的。
+//!
 //! 等着的引擎把所有东西写在输出文件夹里的 [`FOLDER`]，不碰上一次的结果。排完以后，新旧 `.aux` 一样，这一遍就是最终
 //! 结果；不一样时先给出这一遍的 PDF，剩下的由 `latexmk` 补完。拿不准的时候一律当作不能用，回到正常编译。
+
+mod numbers;
+mod scan;
 
 use std::collections::HashMap;
 use std::fs;
@@ -12,6 +17,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use numbers::{Known, State};
 
 use host::process::{self, Cancel, Failure, Held};
 
@@ -21,6 +28,9 @@ pub const FOLDER: &str = "standby";
 /// 导言区的副本；日志里会出现它的名字，行号和主文件的一样。不叫 `.tex`，在项目里查找时才不会找到它。引擎打开着它，所以不能直接用原来的文件：Windows 上会存不了盘。
 pub const COPY: &str = "overglyph-standby.aux";
 
+/// 唤醒之前写好的、变了的编号。
+const NUMBERS: &str = "overglyph-numbers.aux";
+
 /// 引擎说出这个，就是准备好了。
 const MARK: &str = "OVERGLYPH-STANDBY-READY";
 
@@ -28,8 +38,9 @@ const MARK: &str = "OVERGLYPH-STANDBY-READY";
 const OLD: Duration = Duration::from_secs(3600);
 
 /// 接在导言区和 `\begin{document}` 后面：等一行输入，然后读原来的文件，跳过 `\begin{document}` 和以前的部分。
-/// 直接读原来的文件，报错的行号和 SyncTeX 才是对的。`\begin` 可能是导言区里别的环境，所以要一个个看。
+/// 先读变了的编号。直接读原来的文件，报错的行号和 SyncTeX 才是对的。`\begin` 可能是导言区里别的环境，所以要一个个看。
 const WAIT: &str = r"\scrollmode\immediate\write16{@MARK@}\read-1 to\OGa\nonstopmode
+\csname @@input\expandafter\endcsname\detokenize{@NUMBERS@} %
 \long\def\OGs#1\begin#2{\def\OGa{#2}\ifx\OGa\OGb\expandafter\OGd\else\expandafter\OGs\fi}%
 \def\OGb{document}\def\OGd{\ignorespaces}%
 \expandafter\expandafter\expandafter\OGs\csname @@input\expandafter\endcsname\detokenize{@MAIN@} %
@@ -57,6 +68,8 @@ pub struct Standby {
     since: Instant,
     /// 放进它的文件夹里的 `.aux` 这类文件，有的它已经读过了。
     given: HashMap<PathBuf, Vec<u8>>,
+    /// 上一遍的编号。
+    known: Known,
     /// 参考文献这类由别的程序处理的文件，变了就要用 `latexmk`。
     others: Vec<Source>,
 }
@@ -112,6 +125,7 @@ fn preamble(text: &[u8]) -> Option<&[u8]> {
 /// 编译的结果，或者只跟某一次运行有关。其余的是下一遍要读的。
 fn is_product(name: &str) -> bool {
     name == COPY
+        || name == NUMBERS
         || [".pdf", ".log", ".synctex.gz", ".synctex", ".synctex(busy)", ".fls", ".fdb_latexmk", ".blg", ".xdv"]
             .iter()
             .any(|end| name.ends_with(end))
@@ -209,10 +223,12 @@ impl Standby {
         fs::write(&kept, &record).map_err(Failure::Io)?;
         let mut copy = preamble.to_vec();
         copy.extend(b"\\begin{document}\n");
-        copy.extend(WAIT.replace("@MARK@", MARK).replace("@MAIN@", &format!("\"{name}\"")).bytes());
-        fs::write(own.join(COPY), copy).map_err(Failure::Io)?;
-
         let folder = format!("{}/{FOLDER}", recipe.out);
+        let wait = WAIT.replace("@MARK@", MARK).replace("@NUMBERS@", &format!("{folder}/{NUMBERS}"));
+        copy.extend(wait.replace("@MAIN@", &format!("\"{name}\"")).bytes());
+        fs::write(own.join(COPY), copy).map_err(Failure::Io)?;
+        let known = Known::new(&recipe.main, job, &given);
+
         let mut command = Command::new(&recipe.engine);
         command
             .args(["-recorder", "-synctex=1", "-interaction=nonstopmode", "-file-line-error"])
@@ -222,7 +238,7 @@ impl Standby {
         let (started, since) = (SystemTime::now(), Instant::now());
         let held = process::hold(command, MARK, cancel)?;
         let (recipe, preamble) = (recipe.clone(), preamble.to_vec());
-        Ok(held.map(|held| Self { held, recipe, preamble, started, since, given, others }))
+        Ok(held.map(|held| Self { held, recipe, preamble, started, since, given, known, others }))
     }
 
     /// 还能用来编译这份文档。
@@ -237,14 +253,23 @@ impl Standby {
 
     /// 排正文，要先用 [`fits`](Self::fits) 看过。`None`：出错了，或者结果不可靠，要正常编译。
     pub fn finish(self, cancel: &Cancel) -> Result<Option<Made>, Failure> {
-        let Self { held, recipe, started, given, .. } = self;
+        let Self { held, recipe, started, given, known, .. } = self;
         let dir = recipe.main.parent().unwrap_or(Path::new(""));
         let (out, own) = (dir.join(&recipe.out), dir.join(&recipe.out).join(FOLDER));
+        let main = recipe.main.with_extension("");
+        let job = main.file_name().unwrap_or_default().to_string_lossy();
+        let guess = known.guess(&recipe.main);
+        fs::write(own.join(NUMBERS), &guess.changes).map_err(Failure::Io)?;
+        let toc = PathBuf::from(format!("{job}.toc"));
+        // 引擎已经打开来写的，不能动
+        let toc_given = given.get(&toc).filter(|old| fs::read(own.join(&toc)).is_ok_and(|now| now == **old));
+        let toc_guess = guess.contents.filter(|_| toc_given.is_some());
+        if let Some(contents) = &toc_guess {
+            fs::write(own.join(&toc), contents).map_err(Failure::Io)?;
+        }
         if !held.go(cancel)?.0 {
             return Ok(None);
         }
-        let main = recipe.main.with_extension("");
-        let job = main.file_name().unwrap_or_default().to_string_lossy();
         let made = |end: &str| own.join(format!("{job}.{end}"));
         let inputs = fs::read(made("fls")).map_err(Failure::Io)?;
         if !made("pdf").is_file() || stale(&String::from_utf8_lossy(&inputs), dir, &recipe.main, started) {
@@ -266,7 +291,14 @@ impl Standby {
             fs::rename(made(end), out.join(format!("{job}.{end}"))).map_err(Failure::Io)?;
         }
         let place = |end: &str| out.join(format!("{job}.{end}"));
-        Ok(Some(Made { settled: changed.is_empty(), pdf: place("pdf"), log: place("log") }))
+        // .aux 看的是意思：多引用一次同一篇文献，或者编号跟我们算的一样，都不用再编译
+        let same = |name: &Path, bytes: &Vec<u8>| match &toc_guess {
+            _ if name.extension().is_some_and(|x| x == "aux") => true,
+            Some(contents) if name == toc => bytes == contents,
+            _ => given.get(name) == Some(bytes),
+        };
+        let settled = after.iter().all(|(name, bytes)| same(name, bytes)) && State::read(&job, &after) == guess.state;
+        Ok(Some(Made { settled, pdf: place("pdf"), log: place("log") }))
     }
 }
 

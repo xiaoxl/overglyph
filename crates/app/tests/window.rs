@@ -1111,13 +1111,16 @@ async fn saving_uses_the_waiting_engine(cx: &mut TestAppContext) {
     let before = time();
     assert_eq!(replace("See", "Look at", cx), 0);
     assert!(!record.exists() && time() > before, "只改文字，不用 latexmk");
-    // 接着写也一样；编号变了，latexmk 再补上
+    // 接着写也一样，加小节也一样：编号事先算好了
     let before = time();
     assert_eq!(replace("Look at", "Hm, see", cx), 0);
     assert!(!record.exists() && time() > before);
     assert_eq!(replace("\\section{One}", "\\section{Zero}\\section{One}", cx), 0);
-    assert!(record.exists());
+    assert!(!record.exists());
     assert!(std::fs::read_to_string(out.join("main.aux")).unwrap().contains("\\newlabel{one}{{2}{1}"));
+    // 算不出来的，latexmk 再补上
+    assert_eq!(replace("Hm", "\\newpage Hm", cx), 0);
+    assert!(record.exists());
     assert_eq!(replace("Hm", "\\oops", cx), 1, "写错了照样会说");
 }
 

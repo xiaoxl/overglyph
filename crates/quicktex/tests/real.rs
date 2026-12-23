@@ -46,6 +46,48 @@ fn same_as_latexmk(main: &Path, flag: &str) {
     assert_eq!(aux(main), ours);
 }
 
+/// 编号变了，也只要一遍：事先算好的跟真的一样。
+#[test]
+fn numbers_are_known_beforehand() {
+    if !has("latexmk") || !has("pdflatex") {
+        return;
+    }
+    for packages in ["amsmath,amsthm", "amsmath,amsthm,hyperref", "amsmath,amsthm,hyperref,cleveref"] {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("my paper.tex");
+        let refer = if packages.contains("cleveref") { "\\cref" } else { "\\ref" };
+        let save = |first: &str, title: &str| {
+            let text = format!(
+                "\\documentclass{{article}}\\usepackage{{{packages}}}\\newtheorem{{thm}}{{Theorem}}[section]\n\
+                \\begin{{document}}\\tableofcontents\n{refer}{{e1}} {refer}{{e2}} {refer}{{t1}} {refer}{{s2}}\n{title}\n\
+                \\section{{One}}\\label{{s1}}\n{first}\\begin{{equation}}a\\label{{e1}}\\end{{equation}}\n\
+                \\begin{{align}}a&\\label{{e2}}\\\\b&\\notag\\end{{align}}\n\
+                \\section{{Two}}\\label{{s2}}\\begin{{thm}}\\label{{t1}}x\\end{{thm}}\n\
+                \\subsection{{Sub}}\\label{{s3}}\\begin{{equation}}a\\label{{e3}}\\end{{equation}}\\end{{document}}\n"
+            );
+            std::fs::write(&main, text).unwrap();
+        };
+        save("", "");
+        latexmk(&main, "-pdf");
+        let recipe = Recipe { engine: "pdflatex".to_owned(), main: main.clone(), out: "out".to_owned() };
+        let run = |first: &str, title: &str| {
+            let standby = Standby::prepare(&recipe, &Cancel::default()).unwrap().unwrap();
+            save(first, title);
+            assert!(standby.fits(&recipe));
+            standby.finish(&Cancel::default()).unwrap().unwrap().settled
+        };
+        assert!(run("\\begin{equation}n\\label{new}\\end{equation}\n", ""), "{packages}：加公式");
+        assert!(aux(&main).contains("\\newlabel{e3}{{4}"));
+        assert!(run("", ""), "{packages}：删掉");
+        let section = "\\section{Zero}\\label{s0}";
+        // hyperref 的书签在 \begin{document} 时就读了，改不了，所以要再来一遍；没有它就不用
+        assert_eq!(run("", section), !packages.contains("hyperref"), "{packages}：加小节");
+        assert!(aux(&main).contains("\\newlabel{t1}{{3.1}"));
+        assert!(run("", section), "{packages}：书签也对了");
+        same_as_latexmk(&main, "-pdf");
+    }
+}
+
 fn check(engine: &str, flag: &str) {
     if !has("latexmk") || !has(engine) {
         return;
@@ -79,9 +121,9 @@ fn check(engine: &str, flag: &str) {
     assert!(made.settled && made.pdf.is_file() && made.log.is_file(), "{made:?}");
     assert!(made.pdf.with_extension("synctex.gz").is_file());
 
-    // 不经过 latexmk，接着准备；编号变了要说出来，再排一遍就对了
+    // 不经过 latexmk，接着准备；算不出来的编号要说出来，再排一遍就对了
     let standby = prepare();
-    save("\\section{New}\\label{new} See \\ref{last}.");
+    save("\\section{New}\\label{new} See \\ref{last}.\\begin{equation}\\label{odd}\\tag{x}y\\end{equation}");
     assert!(!finish(standby).unwrap().settled);
     assert!(finish(prepare()).unwrap().settled);
     same_as_latexmk(main, flag);
