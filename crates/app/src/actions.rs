@@ -49,6 +49,8 @@ actions!(
         ToggleLatexSpeed,
         /// 边写边编译 LaTeX，不等保存。
         ToggleLatexLive,
+        /// 写了左边的括号，自动补右边。
+        ToggleAutoClose,
         /// 在 PDF 里找到光标所在的行。
         ShowInPdf,
         /// 开关自动保存。
@@ -186,6 +188,7 @@ pub fn set_menus(cx: &mut App) {
     let (wrap, auto_build, sync) = (settings.wrap, settings.auto_build, settings.sync);
     let (auto_save, latex_speed) = (settings.auto_save, settings.latex_standby);
     let latex_live = settings.latex_live;
+    let auto_close = settings.auto_close;
     let recent: Vec<_> = session.projects().iter().take(RECENT).map(|p| p.path.clone()).collect();
     let menus = || {
         let item = |msg, action: &dyn Action| {
@@ -238,6 +241,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandPaste, &Paste),
                 item(Msg::CommandSelectAll, &SelectAll),
                 item(Msg::CommandToggleComment, &ToggleComment),
+                item(Msg::CommandAutoClose, &ToggleAutoClose).checked(auto_close),
                 sep(),
                 item(Msg::CommandFind, &Search),
                 item(Msg::CommandFindInFiles, &FindInFiles),

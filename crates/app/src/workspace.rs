@@ -72,6 +72,27 @@ enum BuildState {
     Failed,
 }
 
+/// 编译这边正在做什么。一次只做一件，保存和打字都只是说“又变了”。
+#[derive(Clone, Copy, PartialEq)]
+enum Work {
+    Idle,
+    /// 编译存了盘的。
+    Build,
+    /// 排没存盘的 LaTeX。`fresh`：正在排的就是现在的样子。
+    Live {
+        fresh: bool,
+    },
+}
+
+/// 上次编译用了多久。
+struct Spent {
+    time: Duration,
+    /// 编译的是存了盘的。
+    saved: bool,
+    /// 为什么完整地编译。
+    why: Option<overglyph_tex::quicktex::Why>,
+}
+
 /// 怎么保存。
 #[derive(Clone, Copy, PartialEq)]
 enum Saving {
@@ -146,9 +167,15 @@ pub struct Workspace {
     build_task: Task<()>,
     /// 正在编译时又存了，编译完再来一次。
     build_again: bool,
-    /// 正在排没存盘的 LaTeX，排完还要不要再来一次。
-    writing: bool,
+    /// 忙的时候又写了，再排一次没存盘的。
     write_again: bool,
+    /// 在做什么，和这是第几件。
+    work: Work,
+    turn: usize,
+    /// 上次编译用了多久。
+    spent: Option<Spent>,
+    /// 写到一半、所以没有更新 PDF 的地方。
+    held: Option<overglyph_tex::quicktex::Held>,
     /// 等打字停下来。
     pause: Task<()>,
     /// 上次编译的 LaTeX 文档，里面有等着下一次的引擎。
@@ -293,8 +320,11 @@ impl Workspace {
             cancel: Cancel::default(),
             build_task: Task::ready(()),
             build_again: false,
-            writing: false,
             write_again: false,
+            work: Work::Idle,
+            turn: 0,
+            spent: None,
+            held: None,
             pause: Task::ready(()),
             latex: None,
             closing_brace: false,
@@ -442,7 +472,9 @@ impl Workspace {
         self.entry = project.entry.clone();
         self.mains = vec![];
         self.cancel.cancel();
+        (self.build_again, self.write_again) = (false, false);
         self.build = BuildState::Idle;
+        (self.spent, self.held) = (None, None);
         self.trust_explained = false;
         self.evidence = None;
         self.library.borrow_mut().numbers = std::sync::Arc::default();
@@ -1087,6 +1119,10 @@ impl Workspace {
         self.change_settings(&[Key::LatexStandby], |s| s.latex_standby = !s.latex_standby, window, cx);
     }
 
+    fn toggle_auto_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_settings(&[Key::AutoClose], |s| s.auto_close = !s.auto_close, window, cx);
+    }
+
     fn toggle_latex_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let on = {
             let settings = cx.global::<Session>().settings();
@@ -1303,7 +1339,12 @@ impl Workspace {
                         !settings && cx.global::<Session>().settings().auto_build && !this.saving_all && !this.closing;
                     let shown = this.live_covers(&path) && !this.wants_pdf(&path, cx);
                     if auto && this.builds_on_save(&path) && !shown && !tab.read(cx).reference {
-                        this.build(false, window, cx);
+                        // 自动保存只管存，LaTeX 由边写边编译来更新
+                        if how == Saving::Auto && is_tex_source(&path) {
+                            this.build_after_pause(window, cx);
+                        } else {
+                            this.build(false, window, cx);
+                        }
                     }
                     true
                 }
@@ -1591,7 +1632,7 @@ impl Workspace {
     /// 写完 `\begin{…}` 的右括号，补上 `\end`，光标停在中间。右括号可能是编辑器先补好、这时只是跳过去的，
     /// 所以看按键，不看内容有没有变。
     fn close_environment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.closing_brace {
+        if !self.closing_brace || !cx.global::<Session>().settings().auto_close {
             return;
         }
         let Some(tab) = self.active.as_ref().map(|tab| tab.read(cx)).filter(|tab| !tab.locked()) else { return };
@@ -1676,7 +1717,7 @@ impl Workspace {
     }
 
     /// 编译到哪一步，有几个问题。正在编译时点一下停止，之后点一下看问题。
-    fn build_status(&self, bar: StatusBar, cx: &App) -> StatusBar {
+    fn build_status(&self, bar: StatusBar, cx: &mut Context<Self>) -> StatusBar {
         let button = |label: String| Button::new("build-status").ghost().xsmall().label(label);
         let label = match self.build {
             BuildState::Idle => return bar,
@@ -1687,13 +1728,45 @@ impl Workspace {
             BuildState::Done => t(Msg::StatusBuilt),
             BuildState::Failed => t(Msg::StatusBuildFailed),
         };
-        let problems = self.problems.read(cx);
-        let counts = [(Level::Error, "✕"), (Level::Warning, "⚠")].map(|(level, sign)| (problems.count(level), sign));
-        let label =
-            counts.iter().filter(|(n, _)| *n > 0).fold(label.to_owned(), |l, (n, sign)| format!("{l}  {sign} {n}"));
+        let label = self.build_label(label, cx);
         let show =
             |_: &ClickEvent, window: &mut Window, cx: &mut App| window.dispatch_action(Box::new(ToggleProblems), cx);
-        bar.left(button(label).on_click(show))
+        let bar = bar.left(button(label).on_click(show));
+        let Some(held) = self.held.as_ref().filter(|held| !self.is_writing_at(held, cx)) else { return bar };
+        let label = held_label(held);
+        let (path, line) = (held.file.clone(), held.line - 1);
+        let go = cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.go_to(path.clone(), Some(line), window, cx);
+        });
+        let held = Button::new("half-written").ghost().xsmall().label(label).tooltip(t(Msg::StatusHeldTip));
+        bar.left(held.text_color(cx.theme().warning).on_click(go))
+    }
+
+    /// 用了多久、为什么完整地编译、有几个问题。
+    fn build_label(&self, plain: &str, cx: &App) -> String {
+        let label = self.spent.as_ref().map_or_else(|| plain.to_owned(), |spent| spent.label(self.build));
+        let problems = self.problems.read(cx);
+        let counts = [(Level::Error, "✕"), (Level::Warning, "⚠")].map(|(level, sign)| (problems.count(level), sign));
+        counts.iter().filter(|(n, _)| *n > 0).fold(label, |l, (n, sign)| format!("{l}  {sign} {n}"))
+    }
+
+    /// 状态栏里关于编译的话：结果，和没写完的提示。给测试用。
+    pub fn build_notes(&self, cx: &App) -> (String, Option<String>) {
+        let held = self.held.as_ref().filter(|held| !self.is_writing_at(held, cx));
+        (self.build_label("", cx), held.map(held_label))
+    }
+
+    /// 光标还在没写完的那一段里，就不提示。
+    fn is_writing_at(&self, held: &overglyph_tex::quicktex::Held, cx: &App) -> bool {
+        let Some(tab) = self.active.as_ref().map(|tab| tab.read(cx)) else { return false };
+        if tab.path.as_ref() != Some(&held.file) {
+            return false;
+        }
+        let editor = tab.editor.read(cx);
+        let (text, cursor) = (editor.text(), editor.cursor_position().line as usize);
+        let (first, last) = (cursor.min(held.line - 1), cursor.max(held.line - 1));
+        // 太远了不用一行行看
+        last - first < 200 && (first..=last).all(|line| !text.slice_line(line).to_string().trim().is_empty())
     }
 
     /// 右下角的项目类型，点开可以改。
@@ -1766,6 +1839,39 @@ impl Workspace {
             .right(tab.format.encoding.name())
             .right(if tab.format.crlf { "CRLF" } else { "LF" })
             .right(tab.language.name().unwrap_or(t(Msg::DocumentPlain)))
+    }
+}
+
+/// 哪里没有写完。
+fn held_label(held: &overglyph_tex::quicktex::Held) -> String {
+    match &held.open {
+        Some(what) => fill(t(Msg::StatusOpen), &[("line", &held.line), ("what", what)]),
+        None => fill(t(Msg::StatusHeld), &[("line", &held.line)]),
+    }
+}
+
+impl Spent {
+    /// 状态栏里写什么。
+    fn label(&self, state: BuildState) -> String {
+        use overglyph_tex::quicktex::Why;
+        let time = self.time.as_secs_f64();
+        let what = match state {
+            BuildState::Failed => Msg::StatusBuildFailed,
+            _ if !self.saved => Msg::StatusUpdated,
+            // 边写边编译已经排好了，直接拿来用的
+            _ if time < 0.1 => return t(Msg::StatusUpToDate).to_owned(),
+            _ => Msg::StatusBuilt,
+        };
+        let label = fill(t(Msg::StatusSpent), &[("what", &t(what)), ("time", &format!("{time:.1}"))]);
+        let why = match self.why {
+            None | Some(Why::Asked | Why::Unfinished) => return label,
+            Some(Why::First) => Msg::StatusWhyFirst,
+            Some(Why::Settings) => Msg::StatusWhySettings,
+            Some(Why::Changed) => Msg::StatusWhyChanged,
+            Some(Why::Error) => Msg::StatusWhyError,
+            Some(Why::Tools) => Msg::StatusWhyTools,
+        };
+        fill(t(Msg::StatusFull), &[("label", &label), ("why", &t(why))])
     }
 }
 

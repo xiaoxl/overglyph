@@ -9,6 +9,7 @@ pub mod latexmk;
 pub mod log;
 mod naming;
 mod numbers;
+mod open;
 mod outside;
 mod scan;
 mod session;
@@ -20,7 +21,7 @@ use std::path::{Component, Path, PathBuf};
 
 pub use latexmk::Failure;
 pub use naming::{Evidence, Kind, Named, NumberedHeading, Numbers};
-pub use session::{Mode, Session};
+pub use session::{Held, Mode, Session, Unsaved};
 
 /// 编译产生的文件都放在主文件旁边的这个文件夹里。
 pub const OUT: &str = "out";
@@ -68,6 +69,27 @@ pub struct Output {
     pub log: Option<PathBuf>,
     /// 错误和警告。
     pub problems: Vec<log::Problem>,
+    /// 为什么用了 `latexmk` 完整地编译；`None`：用的是等着的引擎。
+    pub why: Option<Why>,
+}
+
+/// 为什么要完整地编译。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// 用户要的。
+    Asked,
+    /// 第一次。
+    First,
+    /// 有 `latexmkrc`，或者没有说用哪个引擎。
+    Settings,
+    /// 导言区或它读的文件变了，或者等着的引擎用不上了。
+    Changed,
+    /// 出现了新的错误，要确认一次。
+    Error,
+    /// 用了我们不认识的程序，或者参考文献、索引的程序出错了。
+    Tools,
+    /// 上次没有做完。
+    Unfinished,
 }
 
 /// 去掉路径里的 `.`，相对路径接在 `dir` 后面。

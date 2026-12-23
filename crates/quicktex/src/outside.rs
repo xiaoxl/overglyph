@@ -142,6 +142,11 @@ impl Others {
         any.then_some(found)
     }
 
+    /// 用过的程序。
+    pub fn tools(&self) -> impl Iterator<Item = Tool> {
+        self.tools.iter().copied()
+    }
+
     pub fn has(&self, tool: Tool) -> bool {
         self.tools.contains(&tool)
     }

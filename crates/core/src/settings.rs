@@ -51,6 +51,8 @@ pub struct Settings {
     pub line_numbers: bool,
     /// 自动换行。
     pub wrap: bool,
+    /// 写了左边的括号、`$`、`\begin`，自动补上右边的。
+    pub auto_close: bool,
     /// 停止输入后自动保存。
     pub auto_save: bool,
     /// 停下几秒后保存。
@@ -87,6 +89,7 @@ impl Default for Settings {
             tab_width: 2,
             line_numbers: true,
             wrap: true,
+            auto_close: true,
             auto_save: true,
             auto_save_delay: 2.,
             auto_build: true,
@@ -115,6 +118,7 @@ pub enum Key {
     TabWidth,
     LineNumbers,
     Wrap,
+    AutoClose,
     AutoSave,
     AutoSaveDelay,
     AutoBuild,
@@ -189,7 +193,7 @@ impl Problem {
 
 impl Key {
     /// 所有设置，按文件里的顺序。
-    pub const ALL: [Key; 20] = [
+    pub const ALL: [Key; 21] = [
         Key::Language,
         Key::Theme,
         Key::UiFont,
@@ -199,6 +203,7 @@ impl Key {
         Key::TabWidth,
         Key::LineNumbers,
         Key::Wrap,
+        Key::AutoClose,
         Key::AutoSave,
         Key::AutoSaveDelay,
         Key::AutoBuild,
@@ -224,6 +229,7 @@ impl Key {
             Key::TabWidth => "tab_width",
             Key::LineNumbers => "line_numbers",
             Key::Wrap => "wrap",
+            Key::AutoClose => "auto_close",
             Key::AutoSave => "auto_save",
             Key::AutoSaveDelay => "auto_save_delay",
             Key::AutoBuild => "auto_build",
@@ -259,6 +265,7 @@ impl Settings {
             Key::TabWidth => number(self.tab_width as f64),
             Key::LineNumbers => self.line_numbers.into(),
             Key::Wrap => self.wrap.into(),
+            Key::AutoClose => self.auto_close.into(),
             Key::AutoSave => self.auto_save.into(),
             Key::AutoSaveDelay => number(self.auto_save_delay),
             Key::AutoBuild => self.auto_build.into(),
@@ -301,6 +308,7 @@ impl Settings {
             }
             Key::LineNumbers => flag(&mut self.line_numbers, from),
             Key::Wrap => flag(&mut self.wrap, from),
+            Key::AutoClose => flag(&mut self.auto_close, from),
             Key::AutoSave => flag(&mut self.auto_save, from),
             Key::AutoSaveDelay => amount(&mut self.auto_save_delay, from, 0.5, 60.),
             Key::AutoBuild => flag(&mut self.auto_build, from),

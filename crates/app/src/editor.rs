@@ -164,6 +164,7 @@ impl Tab {
                 .language(language.id())
                 .line_number(settings.line_numbers)
                 .soft_wrap(settings.wrap)
+                .auto_close(settings.auto_close)
                 .tab_size(tab_size(&settings))
                 .searchable(true)
                 .default_value(text)

@@ -7,14 +7,16 @@ use std::time::{Duration, Instant, SystemTime};
 
 use host::process::Cancel;
 
+use crate::log::{Level, Problem};
 use crate::naming::Evidence;
 use crate::numbers::{self, Known};
+use crate::open::{self, Open};
 use crate::outside::{Others, Tool};
 use crate::scan::{self, Scan};
-use crate::standby::{self, Made, Now, Seen, Standby};
+use crate::standby::{self, Finished, Made, Now, Seen, Standby};
 use crate::stops::{self, Deep, Walk};
 use crate::texts::Texts;
-use crate::{Failure, Job, OUT, Output, latexmk};
+use crate::{Failure, Job, OUT, Output, Why, latexmk};
 
 /// 等着的引擎这么久没用上，就结束它，把内存让出来。
 const REST: Duration = Duration::from_secs(600);
@@ -118,9 +120,37 @@ impl Drop for Slot {
     }
 }
 
-/// 没存盘就排好了的一份，存盘时看还能不能用。
+/// 没存盘时没有要的一遍。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    /// 在哪个文件。
+    pub file: PathBuf,
+    /// 第几行，从 1 开始。
+    pub line: usize,
+    /// 没有封口的是什么；`None`：封了口，但是有错误。
+    pub open: Option<String>,
+}
+
+/// 没存盘的排得怎么样。
+#[derive(Debug)]
+pub enum Unsaved {
+    /// 排好了。编号可能还不全对。
+    Made(Output),
+    /// 跟上次一样，不用排。
+    Same,
+    /// 写到一半，或者有新的错误，接着用上一份。说不清在哪里时是 `None`。
+    Held(Option<Held>),
+    /// 没有能用的引擎，要存盘以后正常编译。
+    Unable,
+}
+
+/// 没存盘时上一次看到的是什么，结果怎么样。
 struct Live {
-    output: Output,
+    /// 排好了的。
+    output: Option<Output>,
+    /// 编号都对，存盘时不用再来。
+    whole: bool,
+    held: Option<Held>,
     /// 主文件的文字。
     main: Vec<u8>,
     /// 走过的和当时没存盘的。
@@ -148,7 +178,9 @@ enum Passed {
     Made(Made),
     /// 没有能用的。
     Unfit,
-    /// 出错了，或者结果不可靠。
+    /// 有以前没有的错误，或者排不完。
+    Held(Vec<Problem>),
+    /// 结果不可靠。
     Failed,
 }
 
@@ -157,6 +189,26 @@ enum Passed {
 struct Fresh {
     /// 以前的和现在的参考文献。
     bibs: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+/// 错误说的是什么。日志在后面还抄了出错的那一行，改了旁边的字也会变，所以不算；不认识的命令只看是哪个。
+fn gist(message: &str) -> String {
+    if message.starts_with("Undefined control sequence") {
+        return message[message.rfind('\\').unwrap_or(0)..].to_owned();
+    }
+    let end = message.find(". ").map_or(message.len(), |at| at + 1);
+    message[..end].chars().filter(|c| !c.is_ascii_digit()).collect()
+}
+
+/// 跟以前的某个错误一样。前面加了字，行号会变，所以不看。
+fn same(one: &Problem, other: &Problem) -> bool {
+    one.file == other.file && gist(&one.message) == gist(&other.message)
+}
+
+/// 全是以前就有的，也没有变多：同一个文件里又多了一个同样的，也是新的。
+fn all_known(known: &[Problem], problems: &[Problem]) -> bool {
+    let count = |all: &[Problem], one: &Problem| all.iter().filter(|other| same(other, one)).count();
+    problems.iter().all(|problem| count(problems, problem) <= count(known, problem))
 }
 
 /// 一份文档。不要了，等着的引擎也就结束了。
@@ -170,10 +222,16 @@ pub struct Session {
     others: Option<Others>,
     /// 这些程序的输入变了，还没有运行。
     owed: Vec<Tool>,
-    /// 上次出了错，或者有我们处理不了的，存盘后要由 `latexmk` 来编译。
-    full: bool,
+    /// 有我们处理不了的，存盘后要由 `latexmk` 来编译。
+    full: Option<Why>,
     /// 上次 `latexmk` 出了错。
     failed: bool,
+    /// 上次编译有的错误。再有同样的不用大惊小怪。
+    known: Vec<Problem>,
+    /// 参考文献这类程序的错误，引擎的日志里没有。
+    outside: Vec<Problem>,
+    /// 上次编译时没有封口的，多半是拆开写的宏。
+    opens: HashMap<PathBuf, Vec<Open>>,
     /// 没存盘就排好了的。
     live: Option<Live>,
     /// 这次编译的源码。
@@ -197,8 +255,11 @@ impl Session {
             deep: None,
             others: None,
             owed: vec![],
-            full: false,
+            full: None,
             failed: false,
+            known: vec![],
+            outside: vec![],
+            opens: HashMap::new(),
             live: None,
             walk: None,
             texts: HashMap::new(),
@@ -254,67 +315,188 @@ impl Session {
     ) -> Result<(), Failure> {
         let seen = self.see(HashMap::new())?;
         // 刚才排的就是现在存下来的，不用再来
+        let stale = |others: &Others| others.stale(&self.job).is_none_or(|tools| !tools.is_empty());
+        let live = self.live.take().filter(|live| live.whole && live.fits(&seen.texts, &seen.text));
+        let live = live.filter(|_| !self.others.as_ref().is_none_or(stale));
         if mode == Mode::Quick
-            && let Some(output) =
-                self.live.as_ref().filter(|live| live.fits(&seen.texts, &seen.text)).map(|live| live.output.clone())
+            && let Some(output) = live.as_ref().and_then(|live| live.output.clone())
         {
             each(output);
+            self.live = live;
             return Ok(());
         }
-        self.live = None;
-        let done = mode == Mode::Quick && !self.full && self.quick(&seen, keep, cancel, each)?;
-        if !done {
-            // 中途取消的话，下次还是要由它来完成
-            self.full = true;
-            let output = latexmk::run(&self.job, self.failed, cancel)?;
-            self.failed = !output.ok;
-            standby::sweep(&self.job);
-            if output.ok {
-                self.others = Others::after_latexmk(&self.job);
-                self.owed.clear();
-                self.full = false;
-            }
+        let mut last = None;
+        let each = &mut |output: Output| {
+            last = Some(output.clone());
             each(output);
+        };
+        let why = match (mode, self.full) {
+            (Mode::Full, _) => Some(Why::Asked),
+            _ if !latexmk::is_plain(&self.job) => Some(Why::Settings),
+            (_, Some(why)) => Some(why),
+            _ if self.others.is_none() => Some(Why::First),
+            _ => self.quick(&seen, keep, cancel, each)?,
+        };
+        if let Some(why) = why {
+            // 中途取消的话，下次还是要由它来完成
+            self.full = Some(Why::Unfinished);
+            let output = latexmk::run(&self.job, self.failed, cancel)?;
+            standby::sweep(&self.job);
+            self.failed = !output.ok;
+            self.others = Others::after_latexmk(&self.job);
+            self.owed.clear();
+            self.full = None;
+            self.know(&output.problems);
+            let output = Output { why: Some(why), ..output };
+            if output.ok || !self.complete(&output, &seen, keep, cancel, each)? {
+                each(output);
+            }
         }
         self.scan = seen.scan.clone();
+        // 再没有改的话，不用排没存盘的
+        self.live = Some(Live { output: last, ..self.look_at(&seen) });
         self.wait_if(keep, &seen);
         Ok(())
     }
 
-    /// 只用等着的引擎，把编辑器里的样子排一遍，`unsaved` 是还没存盘的文件。不调用别的程序，编号可能还不全对，
-    /// 由以后存盘时的 [`build`](Self::build) 补完。写到一半排不出来，或者没有引擎可用，就没有结果。
-    pub fn build_unsaved(
+    /// 现在的文字，还没有结果。
+    fn look_at(&self, seen: &Seen) -> Live {
+        Live {
+            output: None,
+            whole: false,
+            held: None,
+            texts: self.texts.iter().chain(&seen.texts.unsaved).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            main: seen.text.clone(),
+            inputs: HashSet::new(),
+            begun: SystemTime::now(),
+        }
+    }
+
+    /// 有错误时 `latexmk` 排一遍就停。有 PDF 的话先给出去，参考文献和编号由我们接着做完。做不完就是 `false`。
+    fn complete(
         &mut self,
-        unsaved: HashMap<PathBuf, String>,
+        first: &Output,
+        seen: &Arc<Seen>,
+        keep: bool,
         cancel: &Cancel,
-    ) -> Result<Option<Output>, Failure> {
+        each: &mut dyn FnMut(Output),
+    ) -> Result<bool, Failure> {
+        let Some(others) = self.others.as_ref().filter(|_| keep && latexmk::is_plain(&self.job)) else {
+            return Ok(false);
+        };
+        let out = self.job.main.with_file_name(OUT);
+        let made = |tool: Tool| {
+            let name = self.job.main.with_extension(tool.makes());
+            out.join(name.file_name().unwrap_or_default()).is_file()
+        };
+        let missing: Vec<_> = others.tools().filter(|tool| !made(*tool)).collect();
+        // 不是引擎的错误，再排也没有用
+        if first.pdf.is_none() || !self.outside.is_empty() || missing.is_empty() {
+            return Ok(false);
+        }
+        self.owe(missing);
+        each(Output { last: false, ..first.clone() });
+        self.scan = seen.scan.clone();
+        let mut last = None;
+        let done = self.quick(seen, keep, cancel, &mut |output| last = Some(output))?;
+        self.owed.clear();
+        match last.filter(|_| done.is_none()) {
+            Some(output) => {
+                each(Output { why: first.why, ..output });
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    /// 记住这次有哪些错误、哪些没有封口。
+    fn know(&mut self, problems: &[Problem]) {
+        let errors = problems.iter().filter(|problem| problem.level == Level::Error);
+        self.known = errors.cloned().collect();
+        self.outside = self.known.iter().filter(|problem| problem.file.is_none()).cloned().collect();
+        self.know_opens();
+    }
+
+    /// 用等着的引擎，把编辑器里的样子排一遍，`unsaved` 是还没存盘的文件，别的照磁盘上的。不调用别的程序，编号可能
+    /// 还不全对，由以后存盘时的 [`build`](Self::build) 补完。写到一半时不排，也不动以前的结果。
+    pub fn build_unsaved(&mut self, unsaved: HashMap<PathBuf, String>, cancel: &Cancel) -> Result<Unsaved, Failure> {
         if self.others.is_none() || !latexmk::is_plain(&self.job) {
-            return Ok(None);
+            return Ok(Unsaved::Unable);
         }
         let seen = self.see(unsaved)?;
-        let Some(now) = self.now_with(self.scan.clone(), &seen, None) else { return Ok(None) };
-        let made = match self.pass(&now, &seen, true, cancel)? {
+        if let Some(live) = self.live.as_ref().filter(|live| live.fits(&seen.texts, &seen.text)) {
+            return Ok(if live.output.is_some() { Unsaved::Same } else { Unsaved::Held(live.held.clone()) });
+        }
+        self.live = None;
+        let mut live = self.look_at(&seen);
+        if let Some(held) = self.half_written() {
+            live.held = Some(held.clone());
+            self.live = Some(live);
+            return Ok(Unsaved::Held(Some(held)));
+        }
+        let Some(now) = self.now_with(self.scan.clone(), &seen, None) else { return Ok(Unsaved::Unable) };
+        let mut passed = self.pass(&now, &seen, true, cancel)?;
+        if matches!(passed, Passed::Unfit) {
+            // 改了导言区，或者歇着了：重新读一遍宏包
+            self.wait_if(true, &seen);
+            passed = self.pass(&now, &seen, true, cancel)?;
+        }
+        let made = match passed {
             Passed::Made(made) => made,
-            Passed::Unfit => return Ok(None),
+            Passed::Unfit => return Ok(Unsaved::Unable),
+            Passed::Held(problems) => {
+                self.wait_if(true, &seen);
+                live.held = self.new_error(&problems);
+                self.live = Some(live);
+                let held = self.live.as_ref().and_then(|live| live.held.clone());
+                return Ok(Unsaved::Held(held));
+            }
             Passed::Failed => {
                 self.wait_if(true, &seen);
-                return Ok(None);
+                return Ok(Unsaved::Unable);
             }
         };
         self.scan = seen.scan.clone();
         match made.tools {
             Some(tools) => self.owe(tools),
-            None => self.full = true,
+            None => self.full = Some(Why::Tools),
         }
-        self.live = (made.output.last && !self.full && self.owed.is_empty()).then(|| Live {
-            output: made.output.clone(),
-            texts: self.texts.iter().chain(&seen.texts.unsaved).map(|(k, v)| (k.clone(), v.clone())).collect(),
-            main: seen.text.clone(),
-            inputs: made.inputs,
-            begun: made.begun,
-        });
+        let output = self.with_outside(made.output);
+        live.output = Some(output.clone());
+        live.whole = output.last && self.full.is_none() && self.owed.is_empty();
+        (live.inputs, live.begun) = (made.inputs, made.begun);
+        self.live = Some(live);
         self.wait_if(true, &seen);
-        Ok(Some(made.output))
+        Ok(Unsaved::Made(output))
+    }
+
+    /// 比上次编译时多出来的、没有封口的。
+    fn half_written(&self) -> Option<Held> {
+        let dir = self.job.main.parent().unwrap_or(Path::new(""));
+        self.texts.iter().find_map(|(name, text)| {
+            let before = self.opens.get(name).map_or(&[][..], |opens| opens);
+            let open = open::newer(&open::find(text), before)?;
+            Some(Held { file: dir.join(name), line: open.line, open: Some(open.what) })
+        })
+    }
+
+    /// 以前没有的错误里的第一个。
+    fn new_error(&self, problems: &[Problem]) -> Option<Held> {
+        let mut known = self.known.clone();
+        let mut problems = problems.iter().filter(|problem| {
+            let old = known.iter().position(|old| same(old, problem));
+            old.map(|at| known.swap_remove(at)).is_none()
+        });
+        problems.find_map(|problem| Some(Held { file: problem.file.clone()?, line: problem.line?, open: None }))
+    }
+
+    /// 参考文献的错误还没有改，引擎不知道，也要说。
+    fn with_outside(&self, mut output: Output) -> Output {
+        if !self.outside.is_empty() {
+            output.ok = false;
+            output.problems.splice(0..0, self.outside.iter().cloned());
+        }
+        output
     }
 
     /// 编译开始时的源码。准备下一个引擎时，文件可能又改了，所以现在就看好。
@@ -353,41 +535,44 @@ impl Session {
         keep: bool,
         cancel: &Cancel,
         each: &mut dyn FnMut(Output),
-    ) -> Result<bool, Failure> {
-        if !latexmk::is_plain(&self.job) {
-            return Ok(false);
-        }
-        let Some(stale) = self.others.as_ref().and_then(|others| others.stale(&self.job)) else { return Ok(false) };
+    ) -> Result<Option<Why>, Failure> {
+        let stale = self.others.as_ref().and_then(|others| others.stale(&self.job));
+        let Some(stale) = stale else { return Ok(Some(Why::Tools)) };
         self.owe(stale);
-        let Some(mut fresh) = self.run_owed(cancel)? else { return Ok(false) };
+        let Some(mut fresh) = self.run_owed(cancel)? else { return Ok(Some(Why::Tools)) };
         let mut scan = self.scan.clone();
         for _ in 0..PASSES {
             let bibs = fresh.as_mut().and_then(|fresh| fresh.bibs.take());
-            let Some(now) = self.now_with(scan, seen, bibs) else { return Ok(false) };
+            let Some(now) = self.now_with(scan, seen, bibs) else { return Ok(Some(Why::Changed)) };
             let mut passed = self.pass(&now, seen, keep, cancel)?;
-            if matches!(passed, Passed::Unfit) && fresh.is_some() {
-                // 等着的已经读过旧的了，重新读一遍宏包
+            // 导言区改了，等着的已经读过旧的了，或者歇着了：重新读一遍宏包
+            if matches!(passed, Passed::Unfit) {
                 self.start = self.prepare(seen, None, now.files.clone());
                 passed = self.pass(&now, seen, keep, cancel)?;
             }
-            let Passed::Made(made) = passed else { return Ok(false) };
-            let output = made.output.clone();
-            each(made.output);
+            let made = match passed {
+                Passed::Made(made) => made,
+                Passed::Unfit | Passed::Failed => return Ok(Some(Why::Changed)),
+                Passed::Held(_) => return Ok(Some(Why::Error)),
+            };
+            let output = self.with_outside(made.output);
+            self.know(&output.problems);
+            each(output.clone());
             if output.last {
-                return Ok(true);
+                return Ok(None);
             }
-            let Some(tools) = made.tools else { return Ok(false) };
+            let Some(tools) = made.tools else { return Ok(Some(Why::Tools)) };
             self.owe(tools);
-            let Some(ran) = self.run_owed(cancel)? else { return Ok(false) };
+            let Some(ran) = self.run_owed(cancel)? else { return Ok(Some(Why::Tools)) };
             if made.settled && ran.is_none() {
                 // 索引这类跟原来一样，刚才的就是最后的
                 each(Output { last: true, ..output });
-                return Ok(true);
+                return Ok(None);
             }
             fresh = Some(ran.unwrap_or_default());
             scan = seen.scan.clone();
         }
-        Ok(false)
+        Ok(Some(Why::Unfinished))
     }
 
     /// 让等着的引擎排一遍。
@@ -418,16 +603,23 @@ impl Session {
             // 现在就准备下一个，要补一遍时正好用上
             self.start = self.prepare(seen, None, now.files.clone());
         }
-        let made = match standby.finish(plan, now, others, cancel) {
-            Ok(Some(made)) => made,
+        // 只接受以前就有的错误。新的可能是我们造成的，由 `latexmk` 确认过才算
+        let allow = |problems: &[Problem]| all_known(&self.known, problems);
+        let made = match standby.finish(plan, now, others, &allow, cancel) {
+            Ok(Finished::Made(made)) => made,
+            Ok(Finished::Held(problems)) => return Ok(Passed::Held(problems)),
             Err(host::process::Failure::Cancelled) => return Err(Failure::Cancelled),
             // 不管什么原因，正常编译时会再遇到，由它来说
-            Ok(None) | Err(_) => return Ok(Passed::Failed),
+            Ok(Finished::Doubtful) | Err(_) => return Ok(Passed::Failed),
         };
         if at_start {
             self.took = Some(begun.elapsed());
         }
         Ok(Passed::Made(made))
+    }
+
+    fn know_opens(&mut self) {
+        self.opens = self.texts.iter().map(|(name, text)| (name.clone(), open::find(text))).collect();
     }
 
     fn owe(&mut self, tools: Vec<Tool>) {

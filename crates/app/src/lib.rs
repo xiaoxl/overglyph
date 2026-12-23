@@ -65,6 +65,7 @@ pub fn set_language(lang: Lang) {
 /// 准备好命令、语法、主题和共用的状态。要在 `gpui_kit::init` 之后调用。
 pub fn init(session: Session, cx: &mut App) {
     syntax::register();
+    syntax::register_pairs(cx);
     cx.set_global(session);
     settings::apply_look(cx);
     // 网页会盖住右边的提示
