@@ -51,6 +51,13 @@ function Pixel($x, $y) {
   [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($x, $y, 0, 0, $image.Size)
   $image.GetPixel(0, 0)
 }
+# 预览区的工具栏现在的样子
+function Bar {
+  $image = New-Object System.Drawing.Bitmap 360, 20
+  [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(620, 72, 0, 0, $image.Size)
+  $stream = New-Object IO.MemoryStream; $image.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+  [Convert]::ToBase64String($stream.ToArray())
+}
 function Start-App($exe) {
   $script:app = Start-Process $exe -ArgumentList $dir, "$dir\a.md", "$dir\b.md", "$dir\a.pdf" -PassThru
   foreach ($i in 1..60) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { Start-Sleep 1; Keys "{ENTER}" 1500; break }; Start-Sleep -Milliseconds 200 }
@@ -60,9 +67,11 @@ function Start-App($exe) {
 }
 # 打开网页面板，输入本地文件，到红色的网页画出来为止
 function Open-Web {
-  $watch = [Diagnostics.Stopwatch]::StartNew()
-  Click 168 16; Keys "{DOWN 5}{ENTER}" 100
-  Click 800 82; Keys "$dir\p.html{ENTER}" 0
+  Click 168 16; Keys "{DOWN 5}" 200; [void][U.M]::SetCursorPos(400, 300); Start-Sleep -Milliseconds 800
+  $before = Bar; $watch = [Diagnostics.Stopwatch]::StartNew(); Keys "{ENTER}" 0
+  while ($watch.Elapsed.TotalSeconds -lt 30 -and (Bar) -eq $before) { Start-Sleep -Milliseconds 20 }
+  "面板用了 {0:N1} 秒" -f $watch.Elapsed.TotalSeconds
+  Start-Sleep 1; Click 800 82; Start-Sleep -Milliseconds 300; Keys "$dir\p.html" 200; $watch.Restart(); Keys "{ENTER}" 0
   while ($watch.Elapsed.TotalSeconds -lt 30) { $c = Pixel 800 300; if ($c.R -gt 200 -and $c.G -lt 50) { break }; Start-Sleep -Milliseconds 20 }
   "网页用了 {0:N1} 秒" -f $watch.Elapsed.TotalSeconds
 }
@@ -80,9 +89,9 @@ Start-App old/Overglyph.exe; Shot "0old"; Cost "0.1.3"; Open-Web; Shot "0oldweb"
 Stop-Process -Id $app.Id -Force; Start-Sleep 2
 Start-App app/Overglyph.exe; Shot "1new"; Cost "现在"; Open-Web; Shot "1newweb"; Cost "现在加网页"; Said "打开"
 "==== 预览拆出去"
-Drag 810 50 500 620 "2dragging"; Shot "2out"; Said "网页拆出"; Cost "两个窗口"
+Drag 830 50 500 620 "2dragging"; Shot "2out"; Said "网页拆出"; Cost "两个窗口"
 $w = Wins | Where-Object { $_.Name -notmatch "b.md|a.md —" } | Select-Object -First 1
-if ($w) { Drag ($w.X + 50) ($w.Y + 50) 800 250 "3back" }; Start-Sleep 1; Shot "3done"; Said "网页拖回"
+if ($w) { Drag ($w.X + 30) ($w.Y + 50) 800 250 "3back" }; Start-Sleep 1; Shot "3done"; Said "网页拖回"
 "==== 正文拆出去"
 Drag 345 50 300 620; Shot "4edit"; Said "b.md 拆出"
 $w = Wins | Where-Object { $_.Y -gt 100 } | Select-Object -First 1
