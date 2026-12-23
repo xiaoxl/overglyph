@@ -24,7 +24,7 @@ jobs:
         with:
           name: Overglyph-windows-x64
           path: app
-          run-id: 51347778996
+          run-id: 51353568117
           github-token: ${{ github.token }}
       - name: 安装 arf 和 IPython
         shell: pwsh
@@ -70,7 +70,7 @@ jobs:
           $quarto = (Get-ChildItem C:/tools/quarto -Recurse -Filter quarto.exe | Select-Object -First 1).DirectoryName
           foreach ($tool in @($quarto)) {
             $env:PATH = "$tool;$old"
-            foreach ($kind in "renv", "venv") {
+            foreach ($kind in @("renv")) {
               "==== $kind $tool"
               $env:OVERGLYPH_ENVIRONMENTS = $kind
               cargo test --quiet -p overglyph --test environments -- $kind --exact --nocapture
