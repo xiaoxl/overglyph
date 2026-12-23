@@ -5,6 +5,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::texts::Texts;
+
 /// 可以停的地方。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Stop {
@@ -35,8 +37,9 @@ pub(crate) struct Walk {
     stops: Vec<Stop>,
 }
 
-struct Walker {
+struct Walker<'a> {
     dir: PathBuf,
+    texts: &'a Texts,
     walk: Walk,
     chain: Vec<(PathBuf, usize)>,
     seen: HashSet<PathBuf>,
@@ -51,9 +54,10 @@ struct Walker {
 const RAW: [&str; 6] = ["verbatim", "verbatim*", "lstlisting", "minted", "comment", "Verbatim"];
 
 /// 走一遍 `main`。不适合停在中间的文档返回 `None`。
-pub(crate) fn walk(main: &Path) -> Option<Walk> {
+pub(crate) fn walk(main: &Path, texts: &Texts) -> Option<Walk> {
     let mut walker = Walker {
         dir: main.parent()?.to_owned(),
+        texts,
         walk: Walk::default(),
         chain: vec![],
         seen: HashSet::new(),
@@ -86,10 +90,9 @@ fn argument(text: &str) -> Option<&str> {
     Some(text.trim_start().strip_prefix('{')?.split_once('}')?.0.trim())
 }
 
-impl Walker {
+impl Walker<'_> {
     fn open(&mut self, name: &Path) -> Option<usize> {
-        let text = std::fs::read(self.dir.join(name)).ok()?;
-        self.walk.files.push((name.to_owned(), String::from_utf8(text).ok()?));
+        self.walk.files.push((name.to_owned(), self.texts.text(name)?));
         self.walk.starts.push(self.walk.lines.len());
         Some(self.walk.files.len() - 1)
     }
@@ -286,7 +289,10 @@ pub(crate) fn head(text: &str, count: usize) -> &str {
 mod tests {
     use std::path::PathBuf;
 
+    use std::collections::HashMap;
+
     use super::walk;
+    use crate::texts::Texts;
 
     #[test]
     fn stops_between_paragraphs() {
@@ -300,7 +306,7 @@ mod tests {
         );
         write("one.tex", "First.\n\n\\iftrue\n\nIn.\n\\fi\n\n% note\nSecond.\n");
         write("two.tex", "Two.\n");
-        let found = walk(&main).unwrap();
+        let found = walk(&main, &Texts::new(dir.path(), HashMap::new())).unwrap();
         let places: Vec<_> = found.stops.iter().map(|stop| stop.chain.last().unwrap().clone()).collect();
         let place = |name: &str, line| (PathBuf::from(name), line);
         assert_eq!(
@@ -325,7 +331,7 @@ mod tests {
         let old = found.files.iter().cloned().collect();
         assert_eq!(found.edited(&old), None);
         write("one.tex", "First.\n\n\\iftrue\n\nIn.\n\\fi\n\n% note\nChanged.\n");
-        let now = walk(&main).unwrap();
+        let now = walk(&main, &Texts::new(dir.path(), HashMap::new())).unwrap();
         let edited = now.edited(&old).unwrap();
         assert_eq!(edited, inside.at);
         assert_eq!(now.before(edited, 1).unwrap().chain[1], place("one.tex", 2));

@@ -14,6 +14,7 @@ mod scan;
 mod session;
 mod standby;
 mod stops;
+mod texts;
 
 use std::path::{Component, Path, PathBuf};
 

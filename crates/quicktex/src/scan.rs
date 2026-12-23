@@ -121,6 +121,7 @@ struct Scanner {
 }
 
 /// 扫 `main` 和它包含的文件。
+#[cfg(test)]
 pub(crate) fn scan(main: &Path) -> Option<Scan> {
     Some(scan_unsaved(main, HashMap::new())?.0)
 }

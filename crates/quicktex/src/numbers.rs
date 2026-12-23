@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::bib;
 use crate::bookmarks;
-use crate::scan::{self, Heading, LEVELS, Label, Number, Scan};
+use crate::scan::{Heading, LEVELS, Label, Number, Scan};
 
 /// `.aux` 里影响下一遍的内容。
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -327,8 +327,8 @@ impl Known {
         Self { bibs, listed: true, ..self }
     }
 
-    /// 源码改成现在这样以后。
-    pub fn guess(&self, main: &Path) -> Guess {
+    /// 源码改成 `new` 这样以后。
+    pub fn guess(&self, new: Option<&Scan>) -> Guess {
         let mut guess = Guess { state: self.state.clone(), contents: None, bookmarks: None };
         if let Some(bibs) = &self.bibs {
             guess.state.bibs.clone_from(bibs);
@@ -336,11 +336,11 @@ impl Known {
         if self.listed {
             guess.state.guess_contexts();
         }
-        let (Some(old), Some(new)) = (&self.scan, scan::scan(main)) else { return guess };
-        if **old == new {
+        let (Some(old), Some(new)) = (&self.scan, new) else { return guess };
+        if **old == *new {
             return guess;
         }
-        self.labels(old, &new, &mut guess.state);
+        self.labels(old, new, &mut guess.state);
         guess.contents = self.contents(&old.headings, &new.headings).map(String::into_bytes);
         let bookmarks = self.bookmarks.as_ref();
         let bookmarks = bookmarks.and_then(|text| bookmarks::follow(text, &old.headings, &new.headings));
@@ -535,7 +535,7 @@ mod tests {
         std::fs::write(&main, format!("\\documentclass{{article}}\\begin{{document}}{old}")).unwrap();
         let known = Known::new(crate::scan::scan(&main).map(std::sync::Arc::new), "a", &files);
         std::fs::write(&main, format!("\\documentclass{{article}}\\begin{{document}}{new}")).unwrap();
-        let guess = known.guess(&main);
+        let guess = known.guess(crate::scan::scan(&main).as_ref());
         let labels = guess.state.labels.into_iter().map(|(key, value)| format!("{key}{value}")).collect();
         (labels, guess.contents.map(|bytes| String::from_utf8(bytes).unwrap()))
     }

@@ -9,6 +9,7 @@ pub mod find;
 pub mod git;
 pub mod markdown;
 pub mod math;
+mod pace;
 pub mod photos;
 pub mod picture;
 pub mod plots;
@@ -130,6 +131,7 @@ pub fn open_window(cx: &mut App, ready: impl FnOnce(&mut Workspace, &mut Window,
 
 /// 第一个窗口：找回上次没保存的内容，再打开命令行给的文件；没给就打开上次的。
 pub fn start(paths: Vec<PathBuf>, orphans: Vec<Orphan>, errors: Vec<String>, problems: Vec<Problem>, cx: &mut App) {
+    pace::start(cx);
     open_window(cx, move |workspace, window, cx| {
         workspace.report_settings(&problems, window, cx);
         for error in errors {

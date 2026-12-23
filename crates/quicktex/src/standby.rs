@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read as _, Write as _};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -26,6 +26,7 @@ use crate::numbers::{Changes, Guess, State};
 use crate::outside::{self, Others, Tool};
 use crate::scan::Scan;
 use crate::stops::{Deep, head};
+use crate::texts::{Texts, plain};
 use crate::{Job, OUT, Output, log};
 
 /// 等着的引擎用的文件夹，在输出文件夹里面。每个引擎在里面还有自己的一个。
@@ -43,7 +44,7 @@ const LATER: &str = "overglyph-later.aux";
 /// 唤醒以后要读的书签，不带 `.out`。引擎已经打开了原来的 `.out` 来写。
 const BOOKMARKS: &str = "overglyph-bookmarks";
 
-/// 停在中间时，后面的文字放在自己文件夹里的这里。
+/// 后面的文字放在自己文件夹里的这里，唤醒之前才写：可能还没有存盘。
 const TAILS: &str = "overglyph-tail";
 
 /// 引擎说出这个，就是准备好了。
@@ -78,8 +79,8 @@ const DEFERRED: &str = r"\begingroup\catcode64=11 \endlinechar=-1
 const NEXT: &str = r"\csname @@input\expandafter\endcsname\detokenize{@TAIL@} %
 ";
 
-/// 停在开头时接在 [`WAIT`] 后面：读原来的文件，跳过 `\begin{document}` 和以前的部分。
-/// 直接读原来的文件，报错的行号和 SyncTeX 才是对的。`\begin` 可能是导言区里别的环境，所以要一个个看。
+/// 停在开头时接在 [`WAIT`] 后面：读整个主文件，跳过 `\begin{document}` 和以前的部分。
+/// 读整个文件，报错的行号和 SyncTeX 才是对的。`\begin` 可能是导言区里别的环境，所以要一个个看。
 const SKIP: &str = r"\long\def\OGs#1\begin#2{\def\OGa{#2}\ifx\OGa\OGb\expandafter\OGd\else\expandafter\OGs\fi}%
 \def\OGb{document}\def\OGd{\ignorespaces}%
 \expandafter\expandafter\expandafter\OGs\csname @@input\expandafter\endcsname\detokenize{@MAIN@} %
@@ -90,6 +91,7 @@ pub(crate) struct Seen {
     /// 主文件。
     pub text: Vec<u8>,
     pub scan: Option<Arc<Scan>>,
+    pub texts: Texts,
 }
 
 /// 等着正文的引擎。
@@ -113,6 +115,12 @@ pub(crate) struct Standby {
     opened: HashSet<PathBuf>,
     /// 书签等到唤醒以后才读。
     later: bool,
+    /// 停下来以前读过的、我们给它的副本：那时还没有存盘。
+    early: Vec<(PathBuf, String)>,
+    /// 停下来以前直接读的文件。
+    inputs: HashSet<PathBuf>,
+    /// 放进它的文件夹里的副本。
+    copied: Vec<PathBuf>,
     deep: Option<Deep>,
 }
 
@@ -122,6 +130,8 @@ pub(crate) struct Now {
     pub files: HashMap<PathBuf, Vec<u8>>,
     /// 这一遍排出来应该是什么样子。
     pub guess: Guess,
+    /// 要排的源码。
+    pub texts: Texts,
 }
 
 /// 要告诉引擎什么。
@@ -143,6 +153,10 @@ pub(crate) struct Made {
     pub settled: bool,
     /// 要重新运行这些程序。`None`：不知道该怎么办，要由 `latexmk` 处理。
     pub tools: Option<Vec<Tool>>,
+    /// 直接读的文件，不算我们给它的副本。
+    pub inputs: HashSet<PathBuf>,
+    /// 什么时候开始排的。
+    pub begun: SystemTime,
 }
 
 struct Folder(PathBuf);
@@ -208,6 +222,11 @@ fn put(dir: &Path, name: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::write(path, bytes)
 }
 
+fn copy(dir: &Path, name: &Path, text: &str) -> io::Result<()> {
+    // 有同名的文件夹时放不下不带 .tex 的，排完会看它有没有读到
+    places(name).filter(|place| !dir.join(place).is_dir()).try_for_each(|place| put(dir, &place, text.as_bytes()))
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok()?.modified().ok()
 }
@@ -229,6 +248,19 @@ fn used(record: &str, kind: &str, folder: &str) -> HashSet<PathBuf> {
         name.split_once(&format!("{folder}/")).map(|(_, rest)| PathBuf::from(rest))
     });
     inside.collect()
+}
+
+/// 记录里直接读的文件，不算 `folder` 里的。
+fn direct(record: &str, dir: &Path, folder: &str) -> HashSet<PathBuf> {
+    let names = record.lines().filter_map(|line| line.strip_prefix("INPUT "));
+    let outside = names.filter(|name| !name.replace('\\', "/").contains(&format!("{folder}/")));
+    outside.map(|name| plain(&dir.join(name))).collect()
+}
+
+/// 副本放在哪里。`\input{two}` 在输出文件夹里只找 `two`，不会加上 `.tex`。
+fn places(name: &Path) -> impl Iterator<Item = PathBuf> {
+    let short = name.extension().is_some_and(|x| x == "tex").then(|| name.with_extension(""));
+    [name.to_owned()].into_iter().chain(short)
 }
 
 fn slashes(name: &Path) -> String {
@@ -284,16 +316,32 @@ impl Standby {
                     copy.insert_str(preamble.len(), &defer);
                 }
                 // 引擎先在输出文件夹里找，所以 \include{ch/one} 读到的是我们的副本
-                let to = if at == 0 { Path::new(COPY) } else { file };
-                put(&own.0, to, copy.as_bytes()).map_err(Failure::Io)?;
+                if at == 0 {
+                    put(&own.0, Path::new(COPY), copy.as_bytes()).map_err(Failure::Io)?;
+                } else {
+                    for place in places(file) {
+                        put(&own.0, &place, copy.as_bytes()).map_err(Failure::Io)?;
+                    }
+                }
             }
         } else {
             let mut copy = preamble.to_vec();
             copy.extend(defer.bytes());
             copy.extend(b"\\begin{document}\n");
             copy.extend(wait.bytes());
-            copy.extend(SKIP.replace("@MAIN@", &format!("\"{name}\"")).bytes());
+            copy.extend(SKIP.replace("@MAIN@", &format!("\"{folder}/{TAILS}/{name}\"")).bytes());
             fs::write(own.0.join(COPY), copy).map_err(Failure::Io)?;
+        }
+
+        let inside = |name: &Path| {
+            Path::new(name) == job.main.file_name().unwrap_or_default()
+                || deep.iter().flat_map(|deep| &deep.stop.chain).any(|(file, _)| file == name)
+        };
+        // 还没存盘的，引擎先在自己的文件夹里找到我们的副本
+        let mut copied = vec![];
+        for (name, text) in seen.texts.unsaved.iter().filter(|(name, _)| !inside(name)) {
+            copy(&own.0, name, text).map_err(Failure::Io)?;
+            copied.push(name.clone());
         }
 
         let mut command = Command::new(engine.program());
@@ -310,9 +358,28 @@ impl Standby {
         let record = String::from_utf8_lossy(&record);
         let (used, mut opened) = (used(&record, "INPUT ", &folder), used(&record, "OUTPUT ", &folder));
         opened.retain(|name| !used.contains(name));
+        let early = copied.iter().filter(|name| places(name).any(|place| used.contains(&place)));
+        let early = early.map(|name| (name.clone(), seen.texts.unsaved[name].clone())).collect();
+        let inputs = direct(&record, dir, &folder);
         let later = used.contains(Path::new(LATER));
         let state = State::read(stem, &given);
-        Ok(Some(Self { held, job, own, preamble, started, since, given, state, used, opened, later, deep }))
+        Ok(Some(Self {
+            held,
+            job,
+            own,
+            preamble,
+            started,
+            since,
+            given,
+            state,
+            used,
+            opened,
+            later,
+            early,
+            inputs,
+            copied,
+            deep,
+        }))
     }
 
     /// 停在正文开头，不是中间。
@@ -325,11 +392,17 @@ impl Standby {
         let dir = job.main.parent()?;
         let same = self.job == *job
             && self.since.elapsed() < OLD
-            && preamble(&fs::read(&job.main).ok()?) == Some(&self.preamble);
+            && preamble(&now.texts.bytes(Path::new(job.main.file_name()?))?) == Some(&self.preamble);
         if !same {
             return None;
         }
-        let read = |name: &Path| fs::read_to_string(dir.join(name)).ok();
+        let read = |name: &Path| now.texts.text(name);
+        // 前面读过的又改了，不管存没存
+        if self.early.iter().any(|(name, old)| read(name).as_ref() != Some(old))
+            || now.texts.unsaved.keys().any(|name| self.inputs.contains(&dir.join(name)))
+        {
+            return None;
+        }
         if let Some(deep) = &self.deep {
             let heads = deep.stop.chain.iter().zip(&deep.heads);
             for ((name, lines), old) in heads {
@@ -378,7 +451,7 @@ impl Standby {
 
     /// 排后面的，`plan` 是 [`fits`](Self::fits) 给的。`None`：出错了，或者结果不可靠，要正常编译。
     pub fn finish(self, plan: Plan, now: &Now, others: &Others, cancel: &Cancel) -> Result<Option<Made>, Failure> {
-        let Self { held, job, own, started, mut given, later, deep, .. } = self;
+        let Self { held, job, own, started, mut given, later, copied, deep, .. } = self;
         let own = &own.0;
         let dir = job.main.parent().unwrap_or(Path::new(""));
         let out = dir.join(OUT);
@@ -388,14 +461,27 @@ impl Standby {
         fs::write(own.join(NUMBERS), numbers).map_err(Failure::Io)?;
         let bookmarks = bookmarks(&job);
         // 停在里面的文件，已经读过的部分在 `fits` 里比较过了
-        let seen: Vec<_> = deep.iter().flat_map(|deep| &deep.stop.chain).map(|(name, _)| dir.join(name)).collect();
+        let main = PathBuf::from(job.main.file_name().unwrap_or_default());
+        let chain = deep.as_ref().map_or_else(|| vec![(main, 0)], |deep| deep.stop.chain.clone());
+        let seen: Vec<_> = chain.iter().map(|(name, _)| dir.join(name)).collect();
         let mut reached = job.main.clone();
-        for (name, lines) in deep.iter().flat_map(|deep| &deep.stop.chain) {
-            let text = fs::read_to_string(dir.join(name)).map_err(Failure::Io)?;
+        for (name, lines) in &chain {
+            let Some(bytes) = now.texts.bytes(name) else { return Ok(None) };
             // 每行一个 %，行号就和原来的一样
-            let tail = "%\n".repeat(*lines) + &text[head(&text, *lines).len()..];
+            let start = bytes.split_inclusive(|b| *b == b'\n').take(*lines).map(<[u8]>::len).sum::<usize>();
+            let tail = [&b"%\n".repeat(*lines), &bytes[start..]].concat();
             reached = own.join(TAILS).join(name);
-            put(&own.join(TAILS), name, tail.as_bytes()).map_err(Failure::Io)?;
+            put(&own.join(TAILS), name, &tail).map_err(Failure::Io)?;
+        }
+        let inside = |name: &Path| chain.iter().any(|(file, _)| file == name);
+        let unsaved = || now.texts.unsaved.iter().filter(|(name, _)| !inside(name));
+        for name in copied.iter().filter(|name| !now.texts.unsaved.contains_key(*name)) {
+            for place in places(name) {
+                let _ = fs::remove_file(own.join(place));
+            }
+        }
+        for (name, text) in unsaved() {
+            copy(own, name, text).map_err(Failure::Io)?;
         }
         for (name, bytes) in plan.files {
             let to = if later && name == bookmarks { Path::new(BOOKMARKS).with_extension("out") } else { name.clone() };
@@ -403,12 +489,19 @@ impl Standby {
             given.insert(name, bytes);
         }
         given.extend(plan.opened);
+        let begun = SystemTime::now();
         if !held.go(cancel)?.0 {
             return Ok(None);
         }
         let made = |end: &str| own.join(format!("{stem}.{end}"));
         let inputs = fs::read(made("fls")).map_err(Failure::Io)?;
-        if !made("pdf").is_file() || stale(&String::from_utf8_lossy(&inputs), dir, &reached, &seen, started) {
+        let record = String::from_utf8_lossy(&inputs);
+        if !made("pdf").is_file() || stale(&record, dir, &reached, &seen, started) {
+            return Ok(None);
+        }
+        let read = direct(&record, dir, &slashes(own.strip_prefix(dir).unwrap_or(own)));
+        if now.texts.unsaved.keys().any(|name| read.contains(&dir.join(name))) {
+            // 没有读到我们的副本，排的是存盘的
             return Ok(None);
         }
 
@@ -416,28 +509,25 @@ impl Standby {
         let main = job.main.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let folder = slashes(own.strip_prefix(dir).unwrap_or(own));
         let mut names = vec![(format!("{folder}/{COPY}"), main)];
-        let mut copies = HashSet::new();
-        for (at, (name, _)) in deep.iter().flat_map(|deep| &deep.stop.chain).enumerate() {
-            names.push((format!("{folder}/{TAILS}/{}", slashes(name)), slashes(name)));
-            if at > 0 {
-                names.push((format!("{folder}/{}", slashes(name)), slashes(name)));
-                copies.insert(name.clone());
-            }
+        names.extend(chain.iter().map(|(name, _)| (format!("{folder}/{TAILS}/{}", slashes(name)), slashes(name))));
+        // 长的名字在前面，`two` 才不会先把 `two.tex` 换掉一半
+        let copies: Vec<_> = chain[1..].iter().map(|(name, _)| name).chain(unsaved().map(|(name, _)| name)).collect();
+        for name in &copies {
+            names.extend(places(name).map(|place| (format!("{folder}/{}", slashes(&place)), slashes(name))));
         }
+        let copies: HashSet<_> = copies.into_iter().chain(&copied).flat_map(|name| places(name)).collect();
         let text = fs::read(made("log")).map_err(Failure::Io)?;
         let mut text = String::from_utf8_lossy(&text).into_owned();
         for (from, to) in &names {
             text = text.replace(from, to);
         }
         fs::write(made("log"), &text).map_err(Failure::Io)?;
-        if deep.is_some() {
-            let mut sync = vec![];
-            let file = fs::File::open(made("synctex.gz")).map_err(Failure::Io)?;
-            GzDecoder::new(file).read_to_end(&mut sync).map_err(Failure::Io)?;
-            let file = fs::File::create(made("synctex.gz")).map_err(Failure::Io)?;
-            let mut to = GzEncoder::new(file, Compression::fast());
-            to.write_all(&unify(&sync, &names)).and_then(|()| to.finish().map(drop)).map_err(Failure::Io)?;
-        }
+        let mut sync = vec![];
+        let file = fs::File::open(made("synctex.gz")).map_err(Failure::Io)?;
+        GzDecoder::new(file).read_to_end(&mut sync).map_err(Failure::Io)?;
+        let file = fs::File::create(made("synctex.gz")).map_err(Failure::Io)?;
+        let mut to = GzEncoder::new(file, Compression::fast());
+        to.write_all(&unify(&sync, &names)).and_then(|()| to.finish().map(drop)).map_err(Failure::Io)?;
 
         let mut after = carried(own).map_err(Failure::Io)?;
         after.retain(|name, _| !copies.contains(name));
@@ -488,7 +578,7 @@ impl Standby {
         }
         let last = settled && tools.is_empty();
         let output = Output { ok: true, last, pdf: place("pdf"), log: place("log"), problems };
-        Ok(Some(Made { output, settled, tools: (!odd).then_some(tools) }))
+        Ok(Some(Made { output, settled, tools: (!odd).then_some(tools), inputs: read, begun }))
     }
 }
 
@@ -537,10 +627,9 @@ fn unify(sync: &[u8], names: &[(String, String)]) -> Vec<u8> {
 
 /// 停下来以前读过的文件，在引擎启动以后改过，不算 `seen`。`next` 是停下来以后读的第一个。
 fn stale(record: &str, dir: &Path, next: &Path, seen: &[PathBuf], started: SystemTime) -> bool {
-    let plain = |path: PathBuf| path.components().filter(|c| *c != Component::CurDir).collect::<PathBuf>();
-    let next = plain(next.to_owned());
+    let next = plain(next);
     let own = dir.join("");
-    let inputs = record.lines().filter_map(|line| line.strip_prefix("INPUT ")).map(|name| plain(dir.join(name)));
+    let inputs = record.lines().filter_map(|line| line.strip_prefix("INPUT ")).map(|name| plain(&dir.join(name)));
     let mut reached = false;
     let early = inputs.take_while(|path| {
         reached = *path == next;

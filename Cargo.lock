@@ -4162,6 +4162,7 @@ dependencies = [
 name = "host"
 version = "0.1.7"
 dependencies = [
+ "rustix",
  "serde_json",
  "tempfile",
  "win32job",

@@ -68,6 +68,9 @@ fn render(input: &Path, to: Option<&str>, vars: &quarto::Vars, cancel: &Cancel) 
     Ok(Built { ok, result, log: None, problems, sync, no_jupyter })
 }
 
+/// 停下这么久，就排没存盘的。
+const PAUSE: Duration = Duration::from_millis(300);
+
 /// 渲染比这个快，保存时就自动再跑一遍文档里的代码。
 const QUICK: Duration = Duration::from_secs(5);
 
@@ -135,7 +138,7 @@ impl Workspace {
             }
             return;
         };
-        if !asked && self.build == BuildState::Running {
+        if !asked && (self.build == BuildState::Running || self.writing) {
             // 不打断：一直写的话，长的文档就永远编译不完
             self.build_again = true;
             return;
@@ -266,7 +269,109 @@ impl Workspace {
         if std::mem::take(&mut self.build_again) {
             // 等这一步的任务结束，新的才能接着跑
             cx.defer_in(window, |this, window, cx| this.build(false, window, cx));
+        } else if std::mem::take(&mut self.write_again) {
+            cx.defer_in(window, |this, window, cx| this.build_unsaved(window, cx));
         }
+    }
+
+    /// 停下来一会儿，就把没存盘的 LaTeX 也排出来。每次按键都会来。
+    pub(super) fn build_after_pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = cx.global::<Session>().settings();
+        if self.latex.is_none() && !self.writing || !settings.latex_live {
+            return;
+        }
+        self.pause = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let _ = this.update_in(cx, |this, window, cx| this.build_unsaved(window, cx));
+        });
+    }
+
+    /// 没存盘的 LaTeX 源码。只拿一份引用，转成文字放到后台做。
+    fn unsaved_latex(&self, cx: &App) -> Vec<(PathBuf, Rope)> {
+        let tabs = self.tabs.iter().map(|tab| tab.read(cx)).filter(|tab| tab.dirty() && !tab.reference);
+        // 别的编码存盘以后不是这个样子
+        let tabs = tabs.filter(|tab| matches!(tab.format.encoding, Encoding::Utf8 | Encoding::Utf8Bom));
+        tabs.filter_map(|tab| Some((tab.path.clone().filter(|path| is_tex_source(path))?, tab.text(cx)))).collect()
+    }
+
+    /// 用等着的引擎排编辑器里的样子。没有引擎、排不出来，都不出声，等存盘以后正常编译。
+    fn build_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.active.as_ref().and_then(|tab| tab.read(cx).path.clone()) else { return };
+        if self.build == BuildState::Running || self.writing {
+            self.write_again = true;
+            return;
+        }
+        self.write_again = false;
+        let shown = |pdfs: &[Entity<PdfView>], main: &Path, cx: &App| {
+            let made =
+                main.with_file_name(quicktex::OUT).join(main.with_extension("pdf").file_name().unwrap_or_default());
+            pdfs.iter().any(|pdf| pdf.read(cx).path() == made)
+        };
+        let ready = self.latex.as_ref().is_some_and(|session| shown(&self.pdfs, &session.job().main, cx));
+        if !ready || !is_tex_source(&path) || self.unsaved_latex(cx).is_empty() || !Self::speeds_latex(cx) {
+            return;
+        }
+        self.writing = true;
+        let cancel = Cancel::default();
+        self.cancel = cancel.clone();
+        let search = self.root(cx).filter(|_| self.kind() == Kind::Latex).map(Path::to_owned);
+        let (entry, last) = (self.entry.clone(), self.main.clone());
+        let previous = std::mem::replace(&mut self.build_task, Task::ready(()));
+        self.build_task = cx.spawn_in(window, async move |this, cx| {
+            previous.await;
+            let Ok(Some(session)) = this.update(cx, |this, _| this.latex.take()) else {
+                let _ = this.update(cx, |this, _| this.writing = false);
+                return;
+            };
+            // 等引擎准备好再看文字，这期间写的也就一起排了
+            let (session, right) = cx
+                .background_spawn({
+                    let cancel = cancel.clone();
+                    async move {
+                        while !session.is_ready() && !cancel.cancelled() {
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        let main = target::main_file(entry.as_deref(), Some(&path), search.as_deref(), last.as_deref());
+                        let right = main.as_ref() == Some(&session.job().main) && !cancel.cancelled();
+                        (session, right)
+                    }
+                })
+                .await;
+            let texts = this.update(cx, |this, cx| {
+                this.write_again = false;
+                this.unsaved_latex(cx)
+            });
+            let texts = texts.ok().filter(|texts| right && !texts.is_empty());
+            let (session, output, evidence) = cx
+                .background_spawn({
+                    let cancel = cancel.clone();
+                    async move {
+                        let mut session = session;
+                        let texts = texts.map(|texts| texts.into_iter().map(|(p, t)| (p, t.to_string())).collect());
+                        let output = texts.and_then(|texts| session.build_unsaved(texts, &cancel).ok().flatten());
+                        let evidence = output.as_ref().and_then(|_| session.evidence());
+                        (session, output, evidence)
+                    }
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.writing = false;
+                if let Some(evidence) = evidence {
+                    this.numbers_built(session.job().main.clone(), evidence, cx);
+                }
+                this.latex = Self::speeds_latex(cx).then_some(session);
+                if cancel.cancelled() {
+                    return;
+                }
+                if let Some(quicktex::Output { pdf: Some(pdf), log, problems, .. }) = output {
+                    this.build = BuildState::Done;
+                    this.problems.update(cx, |list, cx| list.set(problems, log, cx));
+                    this.show_pdf(pdf, false, None, window, cx);
+                    cx.notify();
+                }
+                this.catch_up(window, cx);
+            });
+        });
     }
 
     /// 要不要让引擎提前准备。关掉就只用 `latexmk`。

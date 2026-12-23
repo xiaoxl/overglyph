@@ -379,3 +379,88 @@ fn citations() {
         }
     });
 }
+
+/// 没有存盘就排：看到的是编辑器里的，存盘以后不用再来，结果和从头编译的一样。
+fn unsaved(engine: Engine, program: &str) {
+    if !has("latexmk") || !has(program) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("my paper.tex");
+    std::fs::create_dir(dir.path().join("ch")).unwrap();
+    let (one, two) = (dir.path().join("ch/one.tex"), dir.path().join("two.tex"));
+    let mut text = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n".to_owned();
+    for i in 0..500 {
+        text += &format!("\\section{{S {i}}}\\label{{s{i}}}\nSome words $x^{{{i}}}$, see \\ref{{s{i}}}.\n\n");
+    }
+    // Windows 上的换行
+    let crlf = |text: &str| text.replace('\n', "\r\n");
+    std::fs::write(&main, crlf(&(text + "\\input{two}\n\n\\include{ch/one}\n\nThe end.\n\\end{document}\n"))).unwrap();
+    std::fs::write(&two, "Short.\n").unwrap();
+    let lines: String = (0..20).map(|i| format!("Line {i}.\n\n")).collect();
+    let chapter = |last: &str| format!("{lines}{last}\n");
+    std::fs::write(&one, crlf(&chapter("First."))).unwrap();
+    let mut session = session(&main, engine);
+    build(&mut session, Mode::Quick);
+    std::fs::write(&one, crlf(&chapter("Second."))).unwrap();
+    build(&mut session, Mode::Quick);
+    session.settle();
+    assert!(session.is_near(), "{program}");
+    let mut live = |files: &[(&Path, String)]| {
+        let files = files.iter().map(|(path, text)| (path.to_path_buf(), text.clone())).collect();
+        let output = session.build_unsaved(files, &Cancel::default()).unwrap();
+        session.settle();
+        output
+    };
+    let shows = |words: &str| String::from_utf8_lossy(&pages(&main)).contains(words);
+    let poppler = shows("Second.");
+    let see = |words: &str| assert!(!poppler || shows(words), "{program}：{words}");
+
+    let output = live(&[(&one, chapter("Third."))]).unwrap();
+    assert!(output.last, "{program}");
+    see("Third.");
+    // 写到一半：没有结果，以前的还在，改好了马上又能用
+    assert!(live(&[(&one, chapter("Broken $x"))]).is_none(), "{program}");
+    see("Third.");
+    // 两个文件都没有存；前面那个在停的地方以前
+    let output = live(&[(&one, chapter("Fourth.")), (&two, "Longer.\n".to_owned())]).unwrap();
+    assert!(output.last, "{program}");
+    see("Fourth.");
+    see("Longer.");
+    assert!(live(&[(&one, chapter("Fifth.")), (&two, "Longer.\n".to_owned())]).is_some());
+    see("Longer.");
+    // 不存了，回到磁盘上的
+    assert!(live(&[(&one, chapter("Sixth."))]).unwrap().last, "{program}");
+    see("Short.");
+    let output = live(&[(&one, chapter("\\section{New}\n\n\\badly Words.\n"))]);
+    assert!(output.is_none());
+    let output = live(&[(&one, chapter("\\section{New}\nOverfull \\ref{no}."))]).unwrap();
+    let missing = output.problems.iter().find(|problem| problem.message.contains("no")).unwrap();
+    assert_eq!((missing.file.as_deref(), missing.line), (Some(one.as_path()), Some(42)), "{program}");
+    assert_eq!(std::fs::read_to_string(&one).unwrap(), crlf(&chapter("Second.")), "不动用户的文件");
+
+    // 存盘
+    let last = chapter("\\section{New}\nLast.");
+    assert!(live(&[(&one, last.clone())]).unwrap().last, "{program}");
+    let made = || std::fs::metadata(dir.path().join("out/my paper.pdf")).unwrap().modified().unwrap();
+    let before = made();
+    std::fs::write(&one, crlf(&last)).unwrap();
+    assert_eq!(build(&mut session, Mode::Quick), [true]);
+    assert_eq!(made(), before, "{program}：已经排好了");
+    same_as_latexmk(&main, engine);
+}
+
+#[test]
+fn unsaved_lualatex() {
+    unsaved(Engine::LuaLatex, "lualatex");
+}
+
+#[test]
+fn unsaved_pdflatex() {
+    unsaved(Engine::PdfLatex, "pdflatex");
+}
+
+#[test]
+fn unsaved_xelatex() {
+    unsaved(Engine::XeLatex, "xelatex");
+}
