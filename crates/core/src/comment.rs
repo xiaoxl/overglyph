@@ -88,7 +88,7 @@ fn marks(text: &str, at: usize, language: Language) -> Option<Marks> {
     const HASH: Marks = ("# ", "");
     Some(match language {
         Language::Latex => ("% ", ""),
-        Language::Yaml | Language::Toml | Language::Python => HASH,
+        Language::Yaml | Language::Toml | Language::Python | Language::R => HASH,
         Language::Css => ("/* ", " */"),
         Language::Html => ("<!-- ", " -->"),
         Language::JavaScript => ("// ", ""),

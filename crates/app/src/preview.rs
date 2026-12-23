@@ -667,7 +667,7 @@ impl PdfView {
                 document.want(missing);
                 self.wanted = wanted;
             }
-            let far: Vec<_> = self.images.keys().filter(|page| !near.contains(page)).copied().collect();
+            let far: Vec<_> = self.images.keys().filter(|page| !near.contains(*page)).copied().collect();
             for page in far {
                 if let Some((_, image)) = self.images.remove(&page) {
                     cx.drop_image(image, Some(window));

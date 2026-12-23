@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
 use overglyph_git::diff::{Row, Tag};
 use overglyph_git::{Change, File, Repo, Status};
 
+use crate::actions::{ShowGit, with_keys};
 use crate::dock::{Panel, Zone};
 use crate::sidebar::display_name;
 
@@ -457,6 +458,18 @@ impl Panel for GitPanel {
 
     fn title(&self) -> SharedString {
         "Git".into()
+    }
+
+    fn icon(&self) -> Option<Icon> {
+        Some(Icon::empty().path("icons/git-branch.svg"))
+    }
+
+    fn count(&self) -> usize {
+        self.ready().map_or(0, |(_, status)| status.files.len())
+    }
+
+    fn tip(&self, cx: &App) -> SharedString {
+        with_keys("Git", &ShowGit, cx)
     }
 
     fn closable(&self) -> bool {

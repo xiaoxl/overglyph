@@ -19,19 +19,35 @@ jobs:
       TOOLS: "false"
     steps:
       - uses: actions/checkout@v4
-      # app 是要试的，old 是 0.1.3，用来比较
+      # 要试的
       - uses: actions/download-artifact@v4
         with:
           name: Overglyph-windows-x64
           path: app
-          run-id: 51245095331
+          run-id: 51262286979
           github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: Overglyph-windows-x64
-          path: old
-          run-id: 51241038536
-          github-token: ${{ github.token }}
+      - name: 安装 arf 和 IPython
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install --quiet ipython
+          $assets = (Invoke-RestMethod https://api.github.com/repos/eitsupi/arf/releases/latest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }).assets
+          $assets.name
+          $pick = $assets | Where-Object { $_.name -match 'windows.*\.zip$' -and $_.name -notmatch 'aarch64|arm' } | Select-Object -First 1
+          if (-not $pick) { throw "没有合适的文件" }
+          curl.exe -fsSL -o arf.zip $pick.browser_download_url
+          if ($LASTEXITCODE) { throw "下载失败" }
+          7z x arf.zip -oC:/tools/arf/bin -y | Select-Object -Last 2
+          $bin = (Get-ChildItem C:/tools/arf/bin -Recurse -Filter arf.exe | Select-Object -First 1).DirectoryName
+          if (-not $bin) { throw "没有 arf" }
+          $bin >> $env:GITHUB_PATH
+      - name: 终端的测试
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          "==== plain"
+          cargo test -p overglyph-terminal --test real -- --nocapture --test-threads 1
       - name: 安装 TeX
         if: env.TOOLS == 'true'
         shell: pwsh

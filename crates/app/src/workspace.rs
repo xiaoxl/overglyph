@@ -1,7 +1,7 @@
 //! 一个窗口：菜单栏、侧栏、标签区、状态栏，以及打开、保存、关闭的流程。
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -17,7 +17,7 @@ use gpui_kit::*;
 use host::process::Cancel;
 use i18n::{Lang, Msg, fill, t};
 use overglyph_core::file::{self, Change, LoadError, Loaded};
-use overglyph_core::project::{self, Engine, Kind, Project};
+use overglyph_core::project::{self, Engine, Kind, Project, Section};
 use overglyph_core::settings::{Interface, Key, Look};
 use overglyph_core::{comment, complete, folder, outline};
 use overglyph_tex::log::Level;
@@ -26,6 +26,7 @@ use overglyph_tex::target;
 
 use crate::actions::*;
 use crate::complete::Library;
+use crate::console::Console;
 use crate::dock::{Beside, Changed, Dock, Edge, NodeId, PanelId, Zone};
 use crate::editor::{Source, Tab, TabEvent};
 use crate::find::{Find, FindEvent};
@@ -34,7 +35,7 @@ use crate::markdown::{MarkdownEvent, MarkdownView};
 use crate::preview::{PdfEvent, PdfView};
 use crate::problems::{Problems, ProblemsEvent};
 use crate::session::Session;
-use crate::sidebar::{Files, FilesEvent, GoToLine, Outline, display_name};
+use crate::sidebar::{Files, FilesEvent, Folded, GoToLine, Outline, display_name};
 use crate::watch::Watch;
 use crate::web::{WebEvent, WebPanel};
 
@@ -46,6 +47,7 @@ const OUTLINE_DELAY: Duration = Duration::from_millis(200);
 
 mod aside;
 mod build;
+mod console;
 mod files;
 mod follow;
 
@@ -88,7 +90,6 @@ pub struct Workspace {
     dock: Entity<Dock>,
     menu_bar: Entity<AppMenuBar>,
     files: Entity<Files>,
-    references: Entity<Files>,
     /// 用户指定的项目类型。
     kind: Option<Kind>,
     /// 检测到的项目类型。
@@ -101,6 +102,12 @@ pub struct Workspace {
     /// 上次编译的主文件。
     main: Option<PathBuf>,
     problems: Entity<Problems>,
+    /// 终端，最近用过的在后。
+    consoles: Vec<Entity<Console>>,
+    /// 正在打开的控制台，和打开以后要运行的代码。
+    opening: Vec<(overglyph_terminal::program::Kind, Vec<String>)>,
+    /// 本机能在终端里用的程序。
+    programs: Vec<overglyph_terminal::program::Program>,
     /// 打开着的 PDF。
     pdfs: Vec<Entity<PdfView>>,
     markdown: Option<Entity<MarkdownView>>,
@@ -111,6 +118,10 @@ pub struct Workspace {
     rendered: Option<PathBuf>,
     /// 哪些 `.qmd` 做成了 PDF，和 PDF 在哪里。PDF 开着时，保存后更新它。
     rendered_pdfs: HashMap<PathBuf, PathBuf>,
+    /// 哪些文件渲染成了网页，和网页在哪里。
+    made_pages: HashMap<PathBuf, PathBuf>,
+    /// 打开以后找过渲染结果的标签；每次打开只主动显示一次。
+    looked: HashSet<EntityId>,
     /// 每个文件上次看的是哪一种预览。
     watched: HashMap<EntityId, PanelId>,
     /// 刚才显示着哪些预览。
@@ -172,18 +183,16 @@ pub struct Workspace {
 impl Workspace {
     /// 建一个空窗口的内容。
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let files = cx.new(|cx| Files::new(false, cx));
-        let references = cx.new(|cx| Files::new(true, cx));
+        let files = cx.new(Files::new);
         let outline = cx.new(Outline::new);
         let problems = cx.new(Problems::new);
         let find = cx.new(|cx| Find::new(window, cx));
         let git = cx.new(|cx| GitPanel::new(window, cx));
-        let side =
-            [vec![(&files).into(), (&references).into(), (&find).into(), (&git).into()], vec![(&outline).into()]];
+        let side = [vec![(&files).into(), (&find).into(), (&git).into()], vec![(&outline).into()]];
         let dock = cx.new(|cx| Dock::new(side, vec![(&problems).into()], window, cx).expect("开头的摆放是固定的"));
         let subscriptions = vec![
             cx.subscribe_in(&files, window, Self::on_files),
-            cx.subscribe_in(&references, window, Self::on_files),
+            cx.subscribe_in(&outline, window, |this, _, _: &Folded, window, cx| this.remember(window, cx)),
             cx.subscribe_in(&find, window, Self::on_find),
             cx.subscribe_in(&git, window, Self::on_git),
             cx.subscribe_in(&problems, window, |this, _, ProblemsEvent::Open(path, line), window, cx| {
@@ -223,6 +232,7 @@ impl Workspace {
             weak.update(cx, |this, cx| this.should_close(window, cx)).unwrap_or(true)
         });
         out::frame_windows(&dock, window, cx);
+        console::put_button(&dock, cx);
         let this = (window.window_handle(), cx.weak_entity());
         cx.global_mut::<Session>().windows.push(this);
         let focus = cx.focus_handle();
@@ -232,7 +242,6 @@ impl Workspace {
             dock,
             menu_bar: AppMenuBar::new(cx),
             files,
-            references,
             kind: None,
             detected: Kind::Folder,
             engine: None,
@@ -240,12 +249,17 @@ impl Workspace {
             mains: vec![],
             main: None,
             problems,
+            consoles: vec![],
+            opening: vec![],
+            programs: vec![],
             pdfs: vec![],
             markdown: None,
             web: None,
             live: None,
             rendered: None,
             rendered_pdfs: HashMap::new(),
+            made_pages: HashMap::new(),
+            looked: HashSet::new(),
             watched: HashMap::new(),
             previewed: vec![],
             scrolled: None,
@@ -286,6 +300,7 @@ impl Workspace {
         if cx.global::<Session>().watch {
             this.start_watching(window, cx);
         }
+        this.find_programs(cx);
         this
     }
 
@@ -309,14 +324,9 @@ impl Workspace {
         &self.files
     }
 
-    /// 参考面板。
-    pub fn references(&self) -> &Entity<Files> {
-        &self.references
-    }
-
     /// 当前项目的文件夹。
     pub fn root<'a>(&self, cx: &'a App) -> Option<&'a Path> {
-        self.files.read(cx).roots().first().map(PathBuf::as_path)
+        self.files.read(cx).root()
     }
 
     /// 当前项目的类型：用户指定的，或者检测到的。
@@ -403,13 +413,15 @@ impl Workspace {
         self.problems.update(cx, |problems, cx| problems.set(vec![], None, cx));
         self.rendered = None;
         self.rendered_pdfs.clear();
+        self.made_pages.clear();
         self.stop_live(cx);
         self.find.update(cx, |find, cx| find.clear(cx));
         for pdf in std::mem::take(&mut self.pdfs) {
             self.dock.update(cx, |dock, cx| dock.remove(pdf.entity_id(), cx));
         }
-        self.files.update(cx, |files, cx| files.set_roots(vec![path.clone()], cx));
-        self.references.update(cx, |files, cx| files.set_roots(project.references.clone(), cx));
+        self.files.update(cx, |files, cx| files.enter(path.clone(), project.references.clone(), &project.folded, cx));
+        self.outline.update(cx, |outline, cx| outline.fold(project.folded.contains(&Section::Outline), cx));
+        self.dock.update(cx, |dock, cx| dock.folds_changed(cx));
         for tab in self.tabs.clone() {
             self.classify(&tab, cx);
         }
@@ -419,6 +431,7 @@ impl Workspace {
         self.detect(cx);
         self.update_library(cx);
         self.refresh_git(cx);
+        self.find_programs(cx);
         let files = project.files.clone();
         let result = cx.global_mut::<Session>().remember_project(project, true);
         self.report_state(result, window, cx);
@@ -730,7 +743,7 @@ impl Workspace {
             FilesEvent::Listed => self.update_watch(cx),
             FilesEvent::Open(path) => {
                 // 旁边已经开着参考时，接着在那里看
-                let beside = *from == self.references && self.side(cx).is_some();
+                let beside = self.is_reference(path, cx) && self.side(cx).is_some();
                 self.open(vec![path.clone()], beside, window, cx).detach();
             }
             FilesEvent::SetMain(path) => self.set_entry(Some(path.clone()), window, cx),
@@ -743,11 +756,17 @@ impl Workspace {
             FilesEvent::AskReference => self.ask_open(Ask::Reference, window, cx),
             FilesEvent::AddReferences(paths) => self.add_references(paths.clone(), window, cx),
             FilesEvent::RemoveReference(path) => {
-                let roots = self.references.read(cx).roots().iter().filter(|r| *r != path).cloned().collect();
-                self.references.update(cx, |files, cx| files.set_roots(roots, cx));
+                let kept = self.files.read(cx).references().iter().filter(|r| *r != path).cloned().collect();
+                self.files.update(cx, |files, cx| files.set_references(kept, cx));
                 self.remember(window, cx);
             }
+            FilesEvent::Folded => self.remember(window, cx),
         }
+    }
+
+    pub(crate) fn show_files(&mut self, cx: &mut Context<Self>) {
+        let files = self.files.entity_id();
+        self.dock.update(cx, |dock, cx| dock.select(files, cx));
     }
 
     /// 把文件夹加进参考；混在里面的文件直接打开。
@@ -755,7 +774,7 @@ impl Workspace {
         let Some(root) = self.root(cx).map(Path::to_owned) else {
             return self.notify_user(NotificationType::Info, t(Msg::NoticeNoProject).to_owned(), window, cx);
         };
-        let mut roots = self.references.read(cx).roots().to_vec();
+        let mut roots = self.files.read(cx).references().to_vec();
         let mut files = vec![];
         for path in paths {
             let path = std::path::absolute(&path).unwrap_or(path);
@@ -768,9 +787,11 @@ impl Workspace {
                 roots.push(path);
             }
         }
-        self.references.update(cx, |files, cx| files.set_roots(roots, cx));
-        let panel = self.references.entity_id();
-        self.dock.update(cx, |dock, cx| dock.select(panel, cx));
+        self.files.update(cx, |files, cx| {
+            files.set_references(roots, cx);
+            files.fold(Section::References, false, cx);
+        });
+        self.show_files(cx);
         self.remember(window, cx);
         if !files.is_empty() {
             self.open_paths(files, window, cx);
@@ -822,7 +843,6 @@ impl Workspace {
 
     fn refresh_files(&mut self, cx: &mut Context<Self>) {
         self.files.update(cx, |files, cx| files.refresh(cx));
-        self.references.update(cx, |files, cx| files.refresh(cx));
         self.detect(cx);
         self.update_library(cx);
         self.refresh_git(cx);
@@ -889,7 +909,16 @@ impl Workspace {
     }
 
     fn toggle_problems(&mut self, cx: &mut Context<Self>) {
-        self.dock.update(cx, |dock, cx| dock.set_open(Edge::Bottom, !dock.is_open(Edge::Bottom, cx), cx));
+        let id = self.problems.entity_id();
+        self.dock.update(cx, |dock, cx| {
+            if dock.is_shown(id, cx) {
+                dock.set_open(Edge::Bottom, false, cx);
+            } else {
+                // 那里可能正显示着终端
+                dock.set_open(Edge::Bottom, true, cx);
+                dock.select(id, cx);
+            }
+        });
     }
 
     // ---- PDF ----
@@ -1074,8 +1103,14 @@ impl Workspace {
             engine: self.engine,
             entry: self.entry.clone(),
             main: self.main.clone(),
-            references: self.references.read(cx).roots().to_vec(),
+            references: self.files.read(cx).references().to_vec(),
             files: files.clone(),
+            folded: self
+                .files
+                .read(cx)
+                .folded()
+                .chain(self.outline.read(cx).is_folded().then_some(Section::Outline))
+                .collect(),
         });
         Memory { files, folder, project }
     }

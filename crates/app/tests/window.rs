@@ -166,8 +166,8 @@ impl App0 {
     }
 
     fn click(&self, cx: &mut TestAppContext, event: FilesEvent) {
-        let references = self.workspace.read_with(cx, |w, _| w.references().clone());
-        references.update(cx, |_, cx| cx.emit(event));
+        let files = self.workspace.read_with(cx, |w, _| w.files().clone());
+        files.update(cx, |_, cx| cx.emit(event));
         cx.run_until_parked();
     }
 
@@ -180,7 +180,7 @@ impl App0 {
     }
 
     fn references(&self, cx: &mut TestAppContext) -> Vec<PathBuf> {
-        self.workspace.read_with(cx, |w, cx| w.references().read(cx).roots().to_vec())
+        self.workspace.read_with(cx, |w, cx| w.files().read(cx).references().to_vec())
     }
 }
 
@@ -581,6 +581,33 @@ async fn projects_remember_what_was_open(cx: &mut TestAppContext) {
     let state = host::state::State::load(app.dir.path().join("state.json")).unwrap().state;
     let session = Session::new(Some(state), None);
     assert_eq!(session.project(&p.a).unwrap().files.len(), 2);
+}
+
+#[gpui_kit::test]
+async fn side_sections_stay_folded(cx: &mut TestAppContext) {
+    use overglyph_core::project::Section;
+    let app = App0::new(cx);
+    let p = app.projects();
+    let folded = |cx: &mut TestAppContext| {
+        app.workspace
+            .read_with(cx, |w, cx| (w.files().read(cx).folded().collect::<Vec<_>>(), w.outline().read(cx).is_folded()))
+    };
+    app.open(cx, &[&p.a]);
+    assert_eq!(folded(cx), (vec![], false));
+    app.update(cx, |w, _, cx| {
+        w.files().clone().update(cx, |files, cx| {
+            files.fold(Section::References, true, cx);
+            cx.emit(FilesEvent::Folded);
+        });
+        w.outline().clone().update(cx, overglyph::dock::Panel::toggle_fold);
+    });
+    app.open(cx, &[&p.b]);
+    assert_eq!(folded(cx), (vec![], false), "每个项目各记各的");
+    app.open(cx, &[&p.a]);
+    assert_eq!(folded(cx), (vec![Section::References], true));
+    // 加了参考就展开给人看
+    app.click(cx, FilesEvent::AddReferences(vec![p.notes.clone()]));
+    assert_eq!(folded(cx), (vec![], true));
 }
 
 #[gpui_kit::test]
@@ -1667,6 +1694,76 @@ async fn previews_stay_apart_and_follow(cx: &mut TestAppContext) {
     assert_eq!(app.groups(cx), [2, 2]);
 }
 
+/// 打开文件以后，等它找完以前渲染好的结果。
+async fn look(cx: &mut TestAppContext) {
+    cx.executor().timer(Duration::from_millis(500)).await;
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+async fn shows_what_was_rendered_before(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let pdf = |app: &App0, cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| w.pdfs().iter().map(|p| p.read(cx).path().to_owned()).collect::<Vec<_>>())
+    };
+    let page = |app: &App0, cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| w.web().and_then(|web| web.read(cx).file()))
+    };
+    let shown = |app: &App0, cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| {
+            let groups = w.dock().read(cx).groups(cx);
+            groups.last().and_then(|group| group.shown).unwrap()
+        })
+    };
+    let web = |app: &App0, cx: &mut TestAppContext| app.workspace.read_with(cx, |w, _| w.web().unwrap().entity_id());
+
+    // LaTeX：没有编译过，预览区没有开，也直接打开
+    let tex = app.file("t.tex", "\\documentclass{article}\n\\begin{document}\na\n\\end{document}\n");
+    let plain = app.file("plain.tex", "\\documentclass{article}\n\\begin{document}\nb\n\\end{document}\n");
+    let built = app.file("t.pdf", "not really");
+    app.open(cx, &[&plain]);
+    look(cx).await;
+    assert_eq!(app.groups(cx), [1], "没有渲染过的不打开");
+    app.open(cx, &[&tex]);
+    look(cx).await;
+    assert_eq!(pdf(&app, cx), [built]);
+    assert_eq!(app.groups(cx), [2, 1]);
+    app.type_text(cx, "%");
+    assert!(app.text(cx).starts_with('%'), "焦点还在正文");
+    app.act(cx, gpui_kit::component::input::Undo);
+
+    // 用户关掉以后，换来换去不会再弹出来
+    let view = app.workspace.read_with(cx, |w, _| w.pdfs()[0].entity_id());
+    app.update(cx, |w, _, cx| w.dock().clone().update(cx, |dock, cx| dock.remove(view, cx)));
+    app.open(cx, &[&plain]);
+    app.open(cx, &[&tex]);
+    look(cx).await;
+    assert_eq!(app.groups(cx), [2]);
+
+    // 网页要信任以后才显示；快速预览让到后面
+    let one = app.file("one.qmd", "# One\n");
+    let two = app.file("two.md", "# Two\n");
+    let pages = ["one.html", "two.html"].map(|name| app.file(name, "<p>x</p>"));
+    app.open(cx, &[&one]);
+    look(cx).await;
+    assert_eq!(page(&app, cx), None);
+    app.act(cx, CloseTab);
+    let folder = app.dir.path().to_owned();
+    cx.update(|cx| cx.global_mut::<overglyph::session::Session>().trust(&folder).unwrap());
+    app.open(cx, &[&one]);
+    look(cx).await;
+    assert_eq!(page(&app, cx), Some(pages[0].clone()));
+    assert_eq!(shown(&app, cx), web(&app, cx));
+    app.open(cx, &[&two]);
+    look(cx).await;
+    assert_eq!(page(&app, cx), Some(pages[1].clone()));
+    // 换回来还是它自己的网页
+    app.open(cx, &[&one]);
+    look(cx).await;
+    assert_eq!(page(&app, cx), Some(pages[0].clone()));
+    assert_eq!(shown(&app, cx), web(&app, cx));
+}
+
 #[gpui_kit::test]
 async fn documents_can_have_their_own_window(cx: &mut TestAppContext) {
     let app = App0::new(cx);
@@ -1794,4 +1891,79 @@ async fn previews_can_have_their_own_window(cx: &mut TestAppContext) {
     app.act(cx, Build);
     wait_for_build(&app, cx).await;
     assert_eq!(app.groups(cx), [2, 2]);
+}
+
+/// 真的启动 Python：运行正文里的代码，变量留着，光标往下走，焦点不离开正文。
+#[gpui_kit::test]
+async fn runs_code_in_a_console(cx: &mut TestAppContext) {
+    use overglyph_terminal::program::{Kind, Wanted, find};
+    if !find(None, &Wanted::default()).iter().any(|program| program.kind == Kind::Python) {
+        return;
+    }
+    let app = App0::new(cx);
+    let root = app.dir.path().join("项目");
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("a.qmd");
+    std::fs::write(&path, "正文\n\n```{python}\ndef f(a):\n    return a * 2\n\nx = 20 + 1\nprint(f(x))\n```\n")
+        .unwrap();
+    cx.update(|cx| cx.global_mut::<Session>().trust(&root)).unwrap();
+    app.open(cx, &[&root, &path]);
+    app.act(cx, RunCode);
+    assert_eq!(app.workspace.read_with(cx, |w, _| w.consoles().len()), 0, "光标在正文里，没有可以运行的");
+
+    let editor = app.active(cx).read_with(cx, |tab, _| tab.editor.clone());
+    let line = |cx: &mut TestAppContext| editor.read_with(cx, |e, _| e.cursor_position().line);
+    let window = app.window;
+    cx.update_window(window, |_, window, cx| {
+        editor.update(cx, |e, cx| e.set_cursor_position(gpui_kit::component::input::Position::new(4, 0), window, cx));
+    })
+    .unwrap();
+    for next in [6, 7, 7] {
+        app.act(cx, RunCode);
+        assert_eq!(line(cx), next);
+    }
+    let shown = |cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| w.consoles().first().map(|c| c.read(cx).text())).unwrap_or_default()
+    };
+    let end = std::time::Instant::now() + Duration::from_secs(40);
+    while !shown(cx).lines().any(|line| line.trim() == "42") {
+        assert!(std::time::Instant::now() < end, "没有等到结果：\n{}", shown(cx));
+        std::thread::sleep(Duration::from_millis(50));
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.update_window(window, |_, window, _| window.refresh()).unwrap();
+        cx.run_until_parked();
+    }
+    let console = app.workspace.read_with(cx, |w, _| w.consoles()[0].clone());
+    assert_eq!(app.workspace.read_with(cx, |w, _| w.consoles().len()), 1, "几段代码用同一个控制台");
+    let focused = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| console.focus_handle(cx).is_focused(window)).unwrap()
+    };
+    assert!(!focused(cx));
+
+    // 换到终端，打字进的是终端，快捷键也归它；再按一次回到正文
+    app.act(cx, ShowTerminal);
+    assert!(focused(cx));
+    let before = app.text(cx);
+    cx.simulate_keystrokes(window, "q q ctrl-w");
+    cx.run_until_parked();
+    assert_eq!(app.text(cx), before);
+    assert_eq!(app.names(cx).len(), 1, "Ctrl+W 不关正文的标签");
+    app.act(cx, ShowTerminal);
+    assert!(!focused(cx));
+    let open =
+        |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_open(Edge::Bottom, cx));
+    assert!(!open(cx));
+
+    // 问题面板和终端在一起，按哪个显示哪个
+    app.act(cx, ToggleProblems);
+    let problems = app.workspace.read_with(cx, |w, _| w.problems().entity_id());
+    let id = console.entity_id();
+    let front = |cx: &mut TestAppContext, id| app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_shown(id, cx));
+    assert!(front(cx, problems) && !front(cx, id));
+    app.act(cx, ShowTerminal);
+    assert!(front(cx, id));
+    app.act(cx, ToggleProblems);
+    assert!(front(cx, problems) && open(cx));
+    app.act(cx, ToggleProblems);
+    assert!(!open(cx));
 }

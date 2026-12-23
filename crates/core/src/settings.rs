@@ -61,6 +61,10 @@ pub struct Settings {
     pub latex_engine: Engine,
     /// 粘贴的图片存在哪个文件夹，从主文件或正文所在的地方算起。
     pub picture_folder: String,
+    /// 终端里的 R 用哪个程序；空的是自动找。
+    pub r: String,
+    /// 终端里的 Python 用哪个程序；空的是自动找。
+    pub python: String,
     /// 打开 Markdown 时自动显示预览。
     pub preview: bool,
     /// 选中时标出正文和 PDF 里对应的行。
@@ -84,6 +88,8 @@ impl Default for Settings {
             auto_build: true,
             latex_engine: Engine::LuaLatex,
             picture_folder: "assets".to_owned(),
+            r: String::new(),
+            python: String::new(),
             preview: true,
             sync: true,
         }
@@ -108,6 +114,10 @@ pub enum Key {
     AutoBuild,
     LatexEngine,
     PictureFolder,
+    /// 终端里的 R。
+    R,
+    /// 终端里的 Python。
+    Python,
     Preview,
     Sync,
 }
@@ -171,7 +181,7 @@ impl Problem {
 
 impl Key {
     /// 所有设置，按文件里的顺序。
-    pub const ALL: [Key; 16] = [
+    pub const ALL: [Key; 18] = [
         Key::Language,
         Key::Theme,
         Key::UiFont,
@@ -186,6 +196,8 @@ impl Key {
         Key::AutoBuild,
         Key::LatexEngine,
         Key::PictureFolder,
+        Key::R,
+        Key::Python,
         Key::Preview,
         Key::Sync,
     ];
@@ -207,6 +219,8 @@ impl Key {
             Key::AutoBuild => "auto_build",
             Key::LatexEngine => "latex_engine",
             Key::PictureFolder => "picture_folder",
+            Key::R => "r",
+            Key::Python => "python",
             Key::Preview => "preview",
             Key::Sync => "sync",
         }
@@ -238,6 +252,8 @@ impl Settings {
             Key::AutoBuild => self.auto_build.into(),
             Key::LatexEngine => word(ENGINES, &self.latex_engine),
             Key::PictureFolder => self.picture_folder.as_str().into(),
+            Key::R => self.r.as_str().into(),
+            Key::Python => self.python.as_str().into(),
             Key::Preview => self.preview.into(),
             Key::Sync => self.sync.into(),
         }
@@ -276,6 +292,8 @@ impl Settings {
             Key::AutoBuild => flag(&mut self.auto_build, from),
             Key::LatexEngine => pick(&mut self.latex_engine, from, ENGINES),
             Key::PictureFolder => text(&mut self.picture_folder, from),
+            Key::R => text(&mut self.r, from),
+            Key::Python => text(&mut self.python, from),
             Key::Preview => flag(&mut self.preview, from),
             Key::Sync => flag(&mut self.sync, from),
         }

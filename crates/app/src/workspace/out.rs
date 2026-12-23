@@ -1,7 +1,10 @@
 //! 拆出来的窗口。它们和主窗口是同一个项目：在哪个窗口按下命令，都由主窗口来做。
 
+use overglyph_terminal::program::Kind;
+
 use super::*;
 use crate::dock::OutId;
+use crate::run::Extent;
 
 /// 拆出来的窗口里，标签外面的那一圈：标题栏和命令。
 struct Frame {
@@ -194,11 +197,18 @@ pub(super) fn commands(element: Div, workspace: WeakEntity<Workspace>, main: Any
         .on(|this, _: &ShowInPdf, window, cx| this.show_in_pdf(window, cx))
         .on(|this, _: &FindInFiles, window, cx| this.find_in_files(window, cx))
         .on(|this, _: &ShowGit, window, cx| this.show_git(window, cx))
+        .on(|this, _: &ShowFiles, _, cx| this.show_files(cx))
         .on(|this, _: &ToggleLive, window, cx| this.toggle_live(window, cx))
         .on(|this, _: &ToggleWeb, window, cx| this.toggle_web(window, cx))
         .on(|this, _: &ToggleMarkdown, window, cx| this.toggle_markdown(window, cx))
         .on(|this, _: &ToggleSync, window, cx| this.toggle_sync(window, cx))
         .on(|this, _: &ToggleProblems, _, cx| this.toggle_problems(cx))
+        .on(|this, _: &ShowTerminal, window, cx| this.show_terminal(window, cx))
+        .on(|this, _: &NewR, window, cx| this.new_console(Kind::R, window, cx))
+        .on(|this, _: &NewPython, window, cx| this.new_console(Kind::Python, window, cx))
+        .on(|this, _: &NewShell, window, cx| this.new_console(Kind::Shell, window, cx))
+        .on(|this, _: &RunCode, window, cx| this.run_code(Extent::Selection, window, cx))
+        .on(|this, _: &RunAll, window, cx| this.run_code(Extent::All, window, cx))
         .on(|this, _: &ToggleSidebar, _, cx| {
             this.dock.update(cx, |dock, cx| dock.set_open(Edge::Left, !dock.is_open(Edge::Left, cx), cx));
         })

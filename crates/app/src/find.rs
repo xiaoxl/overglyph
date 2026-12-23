@@ -15,6 +15,7 @@ use gpui_kit::*;
 use i18n::{Msg, fill, t};
 use overglyph_core::search::{self, FileHits, Query};
 
+use crate::actions::{FindInFiles, with_keys};
 use crate::dock::{Panel, Zone};
 use crate::sidebar::display_name;
 
@@ -263,6 +264,14 @@ impl Panel for Find {
 
     fn title(&self) -> SharedString {
         t(Msg::PanelFind).into()
+    }
+
+    fn icon(&self) -> Option<Icon> {
+        Some(IconName::Search.into())
+    }
+
+    fn tip(&self, cx: &App) -> SharedString {
+        with_keys(t(Msg::PanelFind), &FindInFiles, cx)
     }
 
     fn closable(&self) -> bool {

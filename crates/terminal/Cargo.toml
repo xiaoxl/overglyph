@@ -1,0 +1,18 @@
+[package]
+name = "overglyph-terminal"
+description = "找到本机的 R、Python 和命令行，在终端里运行，不依赖界面"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+alacritty_terminal = { version = "=0.26.0", default-features = false }
+host = { path = "../host" }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

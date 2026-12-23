@@ -1,4 +1,4 @@
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+﻿Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace U -Name M -MemberDefinition '
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t);
@@ -77,27 +77,37 @@ function Open-Web {
 }
 
 "==== plain"
-$dir = "C:\work\two"; New-Item -ItemType Directory -Force $dir | Out-Null
-"# One`n`nSome *words*.`n" | Set-Content "$dir\a.md"; "# Two`n`nMore words.`n" | Set-Content "$dir\b.md"
-"<body style='background:#ff0000;height:3000px'><h1 id=n>0</h1><script>let n=0;setInterval(()=>{document.getElementById('n').textContent=++n},1000)</script>" | Set-Content "$dir\p.html"
-"<h1>PDF page</h1><p>Some words.</p>" | Set-Content "$dir\src.html"
-$edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-Start-Process $edge -ArgumentList "--headless", "--disable-gpu", "--print-to-pdf=$dir\a.pdf", "$dir\src.html" -Wait
+$dir = "C:\work\run"; New-Item -ItemType Directory -Force $dir | Out-Null
+[IO.File]::WriteAllText("$dir\a.qmd", (@(
+  '```{r}', 'x <- c(1, 4, 9)', 'f <- function(a) {', '  b <- sqrt(a)', '', '  sum(b)', '}', 'f(x)', 'head(mtcars, 3)', '```', '',
+  '```{python}', 'words = ["终端", "python"]', 'for word in words:', '    print(word, len(word))', '', 'def g(a):', '    b = a + 1', '', '    return b * 2', 'g(20)', '```', '') -join "`n"))
 New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\overglyph\data" | Out-Null
 [IO.File]::WriteAllText("$env:LOCALAPPDATA\overglyph\data\state.json", '{"lang":"zh"}')
-Start-App old/Overglyph.exe; Shot "0old"; Cost "0.1.3"; Open-Web; Shot "0oldweb"; Cost "0.1.3 加网页"
-Stop-Process -Id $app.Id -Force; Start-Sleep 2
-Start-App app/Overglyph.exe; Shot "1new"; Cost "现在"; Open-Web; Shot "1newweb"; Cost "现在加网页"; Said "打开"
-"==== 预览拆出去"
-Drag 830 50 500 620 "2dragging"; Shot "2out"; Said "网页拆出"; Cost "两个窗口"
-$w = Wins | Where-Object { $_.Name -notmatch "b.md|a.md —" } | Select-Object -First 1
-if ($w) { Drag ($w.X + 30) ($w.Y + 50) 800 250 "3back" }; Start-Sleep 1; Shot "3done"; Said "网页拖回"
-"==== 正文拆出去"
-Drag 345 50 300 620; Shot "4edit"; Said "b.md 拆出"
-$w = Wins | Where-Object { $_.Y -gt 100 } | Select-Object -First 1
-if ($w) { Click ($w.X + 200) ($w.Y + 150); Keys "abc" 300; Keys "^s" 800; Shot "5typed"; Get-Content "$dir\b.md" }
-Cost "正文在另一个窗口"
+function Start-App($exe) {
+  $script:app = Start-Process $exe -ArgumentList $dir, "$dir\a.qmd" -PassThru
+  foreach ($i in 1..60) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { Start-Sleep 1; Keys "{ENTER}" 1500; break }; Start-Sleep -Milliseconds 200 }
+  Start-Sleep 3
+  $w = Wins | Select-Object -First 1
+  [void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 720, $true); Start-Sleep 1
+}
+Get-Command arf, R, python, ipython, pwsh, bash -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)  $($_.Source)" }
+"PATH 里的 R：$(where.exe R 2>&1)"
+Start-App app/Overglyph.exe; Cost "没有终端"
+"==== R"
+Click 330 110; 1..4 | ForEach-Object { Keys "^{ENTER}" 300 }; Start-Sleep 6; Shot "1r"; Cost "R"
+"==== Python"
+Click 330 345; Keys "^+{ENTER}" 8000; Shot "2python"; Cost "加 Python"
+"==== 在终端里打字"
+Keys "^{``}" 500; Keys "import time; time.sl" 500; Keys "{TAB}" 1000; Keys "{(}50{)}{ENTER}" 1000; Keys "^c" 1500; Keys "'typed'{+}'ok'{ENTER}" 1500; Shot "3typed"
+Keys "^w" 500; Shot "4ctrlw"
+"==== PowerShell"
+Keys "^+{``}" 5000; Keys "echo hello中文; python --version{ENTER}" 2500; Shot "5shell"
+Keys "exit{ENTER}" 2500; Shot "6exit"; Said "退出命令行"
+Get-CimInstance Win32_Process | Where-Object { $_.Name -match "^(arf|python|OpenConsole|pwsh|R|Rterm)\.exe" } | ForEach-Object { "  运行着 $($_.Name) $($_.ParentProcessId)" }
+"==== 点加号"
+Click 931 519; Shot "7menu"; Keys "{ESC}" 300
 "==== 关闭"
-Click 400 300; Keys "%{F4}" 3000; "程序还在: $(-not $app.HasExited)"; Said "关了主窗口"; Shot "6closed"
+Click 400 200; Keys "%{F4}" 3000; "程序还在: $(-not $app.HasExited)"
+Get-CimInstance Win32_Process | Where-Object { $_.Name -match "arf|python|Rterm" } | ForEach-Object { "  留下了 $($_.Name) $($_.CommandLine)" }
 if (-not $app.HasExited) { Stop-Process -Id $app.Id }
 exit 0

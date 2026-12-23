@@ -25,6 +25,8 @@ pub enum Language {
     Toml,
     /// Python。
     Python,
+    /// R。
+    R,
     /// 其他，不高亮。
     #[default]
     Plain,
@@ -32,7 +34,7 @@ pub enum Language {
 
 impl Language {
     /// 所有格式。
-    pub const ALL: [Language; 11] = [
+    pub const ALL: [Language; 12] = [
         Language::Latex,
         Language::Markdown,
         Language::Quarto,
@@ -43,6 +45,7 @@ impl Language {
         Language::Json,
         Language::Toml,
         Language::Python,
+        Language::R,
         Language::Plain,
     ];
 
@@ -60,6 +63,7 @@ impl Language {
             "json" => Language::Json,
             "toml" => Language::Toml,
             "py" => Language::Python,
+            "r" => Language::R,
             _ => Language::Plain,
         }
     }
@@ -77,6 +81,7 @@ impl Language {
             Language::Json => "json",
             Language::Toml => "toml",
             Language::Python => "python",
+            Language::R => "r",
             Language::Plain => "text",
         }
     }
@@ -94,6 +99,7 @@ impl Language {
             Language::Json => "JSON",
             Language::Toml => "TOML",
             Language::Python => "Python",
+            Language::R => "R",
             Language::Plain => return None,
         })
     }
@@ -111,6 +117,7 @@ mod tests {
             ("README.md", Language::Markdown),
             ("a.b.qmd", Language::Quarto),
             ("_quarto.yml", Language::Yaml),
+            ("model.R", Language::R),
             ("Makefile", Language::Plain),
             (".tex", Language::Plain),
         ] {

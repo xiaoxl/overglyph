@@ -283,7 +283,13 @@ impl Workspace {
         let Some(folder) = self.root(cx).map(Path::to_owned) else { return };
         if cx.global::<Session>().should_ask_trust(&folder) {
             cx.spawn_in(window, async move |this, cx| {
-                let _ = Self::prompt_trust(&this, &folder, cx).await;
+                if Self::prompt_trust(&this, &folder, cx).await.unwrap_or(false) {
+                    // 信任以后才能显示网页，再找一次
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.looked.clear();
+                        this.follow_preview(window, cx);
+                    });
+                }
             })
             .detach();
         }
@@ -311,7 +317,7 @@ impl Workspace {
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
         // 用户要编译时，出错就打开问题面板，改好了再收起来。自动编译常常是写到一半，只在状态栏里说
-        let open = self.dock.read(cx).is_open(Edge::Bottom, cx);
+        let open = self.dock.read(cx).is_shown(self.problems.entity_id(), cx);
         if failed && asked && !open {
             self.toggle_problems(cx);
             self.opened_problems = true;
@@ -340,6 +346,9 @@ impl Workspace {
                 }
             }
             Some(path) if has_extension(&path, &["html", "htm"]) && self.live.is_none() => {
+                if let Some(source) = self.rendered.clone() {
+                    self.made_pages.insert(source, path.clone());
+                }
                 self.show_page(&path, window, cx)
             }
             // 保存时自动更新的，不用每次都说
