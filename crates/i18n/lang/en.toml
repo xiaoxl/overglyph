@@ -17,6 +17,15 @@ preview = "Preview"
 problems = "Problems"
 build_log = "Build Log"
 
+[dock]
+close_all = "Close All"
+close_others = "Close Others"
+close_right = "Close to the Right"
+list_tabs = "All Tabs"
+collapse = "Hide"
+not_here = "Can't be placed here"
+here = "Place here"
+
 [status]
 live = "Live Preview"
 live_starting = "Starting live preview…"

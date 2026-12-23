@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -15,6 +14,7 @@ use i18n::{Msg, fill, t};
 use wry::http::{Request, Response};
 use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebViewBuilder};
 
+use crate::dock::{Panel, Zone};
 use crate::sidebar::display_name;
 
 /// 本地文件的网址开头。Windows 的内核只认 http 形式的。
@@ -57,6 +57,8 @@ pub struct WebPanel {
     url: String,
     title: SharedString,
     active: bool,
+    /// 正在拖动标签，网页会盖住能放在哪里的提示。
+    dragged_over: bool,
     // 要比网页活得久
     _context: Option<WebContext>,
     _subscriptions: Vec<Subscription>,
@@ -64,7 +66,6 @@ pub struct WebPanel {
 }
 
 impl EventEmitter<WebEvent> for WebPanel {}
-impl EventEmitter<PanelEvent> for WebPanel {}
 
 impl WebPanel {
     /// 空的网页面板。
@@ -97,6 +98,7 @@ impl WebPanel {
             url: String::new(),
             title: "".into(),
             active: true,
+            dragged_over: false,
             _context: context,
             _subscriptions: subscriptions,
             _pages: pages,
@@ -230,7 +232,7 @@ impl WebPanel {
 
     fn update_visible(&self, window: &Window, cx: &mut Context<Self>) {
         let Ok(view) = &self.view else { return };
-        let show = self.active && !Self::covered(window, cx);
+        let show = self.active && !self.dragged_over && !Self::covered(window, cx);
         if view.read(cx).visible() != show {
             view.update(cx, |view, cx| {
                 if show {
@@ -435,36 +437,25 @@ impl Focusable for WebPanel {
     }
 }
 
-impl BasePanel for WebPanel {
-    fn panel_name(&self) -> &'static str {
-        "Web"
-    }
-
-    fn zoomable(&self, _: &App) -> bool {
-        false
-    }
-
-    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.active = active;
-        self.update_visible(window, cx);
-    }
-
-    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(WebEvent::Closed);
-    }
-}
-
 impl Panel for WebPanel {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    const ZONE: Zone = Zone::Preview;
+
+    fn title(&self) -> SharedString {
         if self.title.is_empty() { t(Msg::WebTitle).into() } else { self.title.clone() }
     }
 
-    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
-        None
+    fn on_shown(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.active = shown;
+        self.update_visible(window, cx);
     }
 
-    fn inner_padding(&self, _: &App) -> bool {
-        false
+    fn on_dragged_over(&mut self, over: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.dragged_over = over;
+        self.update_visible(window, cx);
+    }
+
+    fn on_closed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(WebEvent::Closed);
     }
 }
 

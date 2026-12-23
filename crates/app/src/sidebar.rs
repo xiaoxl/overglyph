@@ -4,7 +4,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::PopupMenuItem;
@@ -15,6 +14,8 @@ use gpui_kit::*;
 use i18n::{Msg, t};
 use overglyph_core::folder::{self, Entry};
 use overglyph_core::outline::Heading;
+
+use crate::dock::{Panel, Zone};
 
 /// 文件树：当前项目，或者参考。
 pub struct Files {
@@ -87,7 +88,6 @@ pub enum FilesEvent {
 type MakeEvent = Box<dyn Fn() -> FilesEvent>;
 
 impl EventEmitter<FilesEvent> for Files {}
-impl EventEmitter<PanelEvent> for Files {}
 
 impl Files {
     /// 还没有文件夹的文件树。
@@ -345,47 +345,31 @@ impl Focusable for Files {
     }
 }
 
-/// 侧栏的面板都不能关、不能放大。
+/// 侧栏的面板都不能关。
 macro_rules! side_panel {
-    ($panel:ty, $name:literal, $title:expr) => {
-        impl BasePanel for $panel {
-            fn panel_name(&self) -> &'static str {
-                $name
-            }
-
-            fn closable(&self, _: &App) -> bool {
-                false
-            }
-
-            fn zoomable(&self, _: &App) -> bool {
-                false
-            }
-        }
-
+    ($panel:ty, $title:expr) => {
         impl Panel for $panel {
-            fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            const ZONE: Zone = Zone::Side;
+
+            fn title(&self) -> SharedString {
                 $title(self)
             }
 
-            fn zoom_control(&self, _: &App) -> Option<PanelControl> {
-                None
-            }
-
-            fn inner_padding(&self, _: &App) -> bool {
+            fn closable(&self) -> bool {
                 false
             }
         }
     };
 }
 
-side_panel!(Files, "Files", |this: &Files| {
+side_panel!(Files, |this: &Files| {
     match &this.roots[..] {
         _ if this.references => SharedString::from(t(Msg::PanelReferences)),
         [root, ..] => display_name(root).into(),
         [] => t(Msg::PanelFiles).into(),
     }
 });
-side_panel!(Outline, "Outline", |_: &Outline| t(Msg::PanelOutline));
+side_panel!(Outline, |_: &Outline| t(Msg::PanelOutline).into());
 
 impl Render for Files {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -473,7 +457,6 @@ pub struct Outline {
 pub struct GoToLine(pub usize);
 
 impl EventEmitter<GoToLine> for Outline {}
-impl EventEmitter<PanelEvent> for Outline {}
 
 impl Outline {
     /// 空的大纲。

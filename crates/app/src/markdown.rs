@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::input::Rope;
 use gpui_kit::component::text::{CaretAffinity, MarkdownExtensions, RangeHighlight, TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
@@ -17,6 +16,7 @@ use overglyph_core::render::{self, Prepared, Words};
 use overglyph_math::Macros;
 
 use crate::actions::{Build, ToggleSync};
+use crate::dock::{Panel, Zone};
 use crate::math::{self, MathPlugin, SharedMacros};
 use crate::preview::mark_color;
 use crate::session::Session;
@@ -64,7 +64,6 @@ pub struct MarkdownView {
 }
 
 impl EventEmitter<MarkdownEvent> for MarkdownView {}
-impl EventEmitter<PanelEvent> for MarkdownView {}
 
 fn words() -> Words {
     let own = |list: &[(&'static str, Msg)]| list.iter().map(|(k, m)| (*k, t(*m).to_owned())).collect();
@@ -300,31 +299,15 @@ impl Focusable for MarkdownView {
     }
 }
 
-impl BasePanel for MarkdownView {
-    fn panel_name(&self) -> &'static str {
-        "Markdown"
-    }
-
-    fn zoomable(&self, _: &App) -> bool {
-        false
-    }
-
-    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(MarkdownEvent::Closed);
-    }
-}
-
 impl Panel for MarkdownView {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        i18n::fill(t(Msg::RenderTitle), &[("name", &self.name)])
+    const ZONE: Zone = Zone::Preview;
+
+    fn title(&self) -> SharedString {
+        i18n::fill(t(Msg::RenderTitle), &[("name", &self.name)]).into()
     }
 
-    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
-        None
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
-        false
+    fn on_closed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(MarkdownEvent::Closed);
     }
 }
 

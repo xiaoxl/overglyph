@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
@@ -16,6 +15,7 @@ use gpui_kit::*;
 use i18n::{Msg, fill, t};
 use overglyph_core::search::{self, FileHits, Query};
 
+use crate::dock::{Panel, Zone};
 use crate::sidebar::display_name;
 
 /// 停止输入多久后开始搜索。
@@ -53,7 +53,6 @@ pub struct Find {
 }
 
 impl EventEmitter<FindEvent> for Find {}
-impl EventEmitter<PanelEvent> for Find {}
 
 impl Find {
     /// 还没有搜索。
@@ -259,30 +258,14 @@ impl Focusable for Find {
     }
 }
 
-impl BasePanel for Find {
-    fn panel_name(&self) -> &'static str {
-        "Find"
-    }
-
-    fn closable(&self, _: &App) -> bool {
-        false
-    }
-
-    fn zoomable(&self, _: &App) -> bool {
-        false
-    }
-}
-
 impl Panel for Find {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        t(Msg::PanelFind)
+    const ZONE: Zone = Zone::Side;
+
+    fn title(&self) -> SharedString {
+        t(Msg::PanelFind).into()
     }
 
-    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
-        None
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
+    fn closable(&self) -> bool {
         false
     }
 }

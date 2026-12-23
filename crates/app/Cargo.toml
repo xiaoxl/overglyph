@@ -10,8 +10,10 @@ publish.workspace = true
 [dependencies]
 anyhow = "1"
 async-channel = "2.5"
+dockspace = "=0.9.0"
 codebook-tree-sitter-latex = "=0.6.1"
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "tree-sitter-markdown", "tree-sitter-yaml", "tree-sitter-css", "tree-sitter-html", "tree-sitter-javascript", "tree-sitter-toml", "tree-sitter-python"] }
+gpui_kit_dockspace = { version = "=0.9.0", default-features = false, features = ["gpui-fast", "motion", "native-multiview"] }
 gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
 host = { path = "../host" }
 i18n = { path = "../i18n" }

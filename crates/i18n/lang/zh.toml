@@ -17,6 +17,15 @@ preview = "预览"
 problems = "问题"
 build_log = "编译日志"
 
+[dock]
+close_all = "全部关闭"
+close_others = "关闭其他"
+close_right = "关闭右边的"
+list_tabs = "所有标签"
+collapse = "收起"
+not_here = "不能放在这里"
+here = "放在这里"
+
 [status]
 live = "实时预览"
 live_starting = "正在启动实时预览…"

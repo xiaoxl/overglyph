@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod complete;
+pub mod dock;
 pub mod editor;
 pub mod find;
 pub mod git;

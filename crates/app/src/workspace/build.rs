@@ -311,12 +311,12 @@ impl Workspace {
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
         // 用户要编译时，出错就打开问题面板，改好了再收起来。自动编译常常是写到一半，只在状态栏里说
-        let open = self.dock.read(cx).is_dock_open(DockPlacement::Bottom);
+        let open = self.dock.read(cx).is_open(Edge::Bottom, cx);
         if failed && asked && !open {
-            self.toggle_problems(window, cx);
+            self.toggle_problems(cx);
             self.opened_problems = true;
         } else if !failed && std::mem::take(&mut self.opened_problems) && open {
-            self.toggle_problems(window, cx);
+            self.toggle_problems(cx);
         }
         match output.result {
             Some(path) if is_pdf(&path) => {
@@ -331,12 +331,12 @@ impl Workspace {
                 self.show_pdf(path.clone(), !output.ok, output.sync, window, cx);
                 if asked && let Some(pdf) = self.pdfs.iter().find(|pdf| pdf.read(cx).path() == path) {
                     // 可能正盖在网页或别的预览下面
-                    let id = PanelId::from(pdf.entity_id());
-                    self.dock.update(cx, |dock, cx| dock.select_panel(id, window, cx));
+                    let id = pdf.entity_id();
+                    self.dock.update(cx, |dock, cx| dock.select(id, cx));
                 }
                 if let Some(old) = old {
                     let old = self.pdfs.remove(old);
-                    self.dock.update(cx, |dock, cx| dock.remove_panel(old, window, cx));
+                    self.dock.update(cx, |dock, cx| dock.remove(old.entity_id(), cx));
                 }
             }
             Some(path) if has_extension(&path, &["html", "htm"]) && self.live.is_none() => {

@@ -94,13 +94,8 @@ impl Workspace {
 
     /// 打开 Git 面板。
     pub(super) fn show_git(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let panel = PanelId::from(self.git.entity_id());
-        self.dock.update(cx, |dock, cx| {
-            if !dock.is_dock_open(DockPlacement::Left) {
-                dock.toggle_dock(DockPlacement::Left, window, cx);
-            }
-            dock.select_panel(panel, window, cx);
-        });
+        let panel = self.git.entity_id();
+        self.dock.update(cx, |dock, cx| dock.select(panel, cx));
         if self.git.read(cx).ready().is_some() {
             self.git.update(cx, |git, cx| git.write_message(window, cx));
         }
@@ -409,14 +404,14 @@ impl Workspace {
         }
         match &self.diff {
             Some(diff) => {
-                let id = PanelId::from(diff.entity_id());
-                self.dock.update(cx, |dock, cx| dock.select_panel(id, window, cx));
+                let id = diff.entity_id();
+                self.dock.update(cx, |dock, cx| dock.select(id, cx));
             }
             None => {
                 let diff = cx.new(|cx| DiffView::new(file.clone(), path, cx));
                 self._subscriptions.push(cx.subscribe_in(&diff, window, Self::on_diff));
                 self.diff = Some(diff.clone());
-                self.place_aside(diff.entity_id().into(), panel_handle(diff), window, cx);
+                self.place_aside(&diff, window, cx);
             }
         }
         self.load_diff(repo, file, cx);

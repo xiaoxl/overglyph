@@ -2,31 +2,14 @@
 
 use overglyph_core::language::Language;
 
-use super::zones::Zone;
 use super::*;
+use crate::dock::NewPanel;
 
 impl Workspace {
     /// 把新面板放进预览区，不抢焦点。
-    pub(super) fn place_aside(
-        &mut self,
-        id: PanelId,
-        panel: std::sync::Arc<dyn gpui_kit::component::dock::BasePanelView>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let writing = self.active.clone();
-        let target = match (self.group_in(Zone::Preview, cx), self.group_in(Zone::Edit, cx)) {
-            (Some((node, n)), _) => Some(InsertTarget::Tabs { node, ix: Some(n), activate: true }),
-            (None, Some((node, _))) => Some(InsertTarget::Split { node, placement: Placement::Right, size: None }),
-            (None, None) => None,
-        };
-        self.dock.update(cx, |dock, cx| {
-            dock.add_panel_view(panel, DockPlacement::Center, None, window, cx);
-            if let Some(target) = target {
-                dock.move_panel(id, target, window, cx);
-            }
-        });
-        if let Some(writing) = writing {
+    pub(super) fn place_aside(&mut self, panel: impl Into<NewPanel>, window: &mut Window, cx: &mut Context<Self>) {
+        self.dock.update(cx, |dock, cx| dock.add(panel, None, cx));
+        if let Some(writing) = self.active.clone() {
             self.show(&writing, window, cx);
         }
     }
@@ -43,7 +26,7 @@ impl Workspace {
         let web = cx.new(|cx| WebPanel::new(window, cx));
         self._subscriptions.push(cx.subscribe_in(&web, window, Self::on_web));
         self.web = Some(web.clone());
-        self.place_aside(web.entity_id().into(), panel_handle(web.clone()), window, cx);
+        self.place_aside(&web, window, cx);
         web
     }
 
@@ -52,7 +35,7 @@ impl Workspace {
         match self.web.take() {
             Some(web) => {
                 self.stop_live(cx);
-                self.dock.update(cx, |dock, cx| dock.remove_panel(web, window, cx));
+                self.dock.update(cx, |dock, cx| dock.remove(web.entity_id(), cx));
             }
             None => {
                 self.open_web(window, cx);
@@ -73,7 +56,7 @@ impl Workspace {
     pub(super) fn show_url(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         let web = self.open_web(window, cx);
         web.update(cx, |web, cx| web.open_url(url, window, cx));
-        self.dock.update(cx, |dock, cx| dock.select_panel(PanelId::from(web.entity_id()), window, cx));
+        self.dock.update(cx, |dock, cx| dock.select(web.entity_id(), cx));
         if let Some(writing) = self.active.clone() {
             writing.focus_handle(cx).focus(window, cx);
         }
@@ -104,7 +87,7 @@ impl Workspace {
         let show = self.markdown.is_none();
         self.remember_markdown(show, window, cx);
         match self.markdown.take() {
-            Some(view) => self.dock.update(cx, |dock, cx| dock.remove_panel(view, window, cx)),
+            Some(view) => self.dock.update(cx, |dock, cx| dock.remove(view.entity_id(), cx)),
             None => self.update_markdown(window, cx),
         }
     }
@@ -118,7 +101,7 @@ impl Workspace {
         let previewable = |tab: &Tab| matches!(tab.language, Language::Markdown | Language::Quarto) && !tab.reference;
         if !self.tabs.iter().any(|tab| previewable(tab.read(cx))) {
             if let Some(view) = self.markdown.take() {
-                self.dock.update(cx, |dock, cx| dock.remove_panel(view, window, cx));
+                self.dock.update(cx, |dock, cx| dock.remove(view.entity_id(), cx));
             }
             return;
         }
@@ -129,7 +112,7 @@ impl Workspace {
                 let view = cx.new(MarkdownView::new);
                 self._subscriptions.push(cx.subscribe_in(&view, window, Self::on_markdown));
                 self.markdown = Some(view.clone());
-                self.place_aside(view.entity_id().into(), panel_handle(view.clone()), window, cx);
+                self.place_aside(&view, window, cx);
                 view
             }
             None => return,

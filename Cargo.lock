@@ -1745,6 +1745,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "dockspace"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dff677feb04fa6c330a5fdabd975dd2a5535d805e561a6810d4b3d7c09e18fa9"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dockspace_os"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c312efd1af1773416ea55b3c01f4c80e550d2cdcb7cf7aa414a6e12b712ead4d"
+dependencies = [
+ "dockspace",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "windows-sys 0.101.0",
+ "x11rb 0.14.0",
+]
+
+[[package]]
 name = "document-features"
 version = "0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3124,7 +3148,7 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-plasma",
  "wayland-protocols-wlr",
- "x11rb",
+ "x11rb 0.13.2",
  "xkbcommon 0.9.0",
  "zed-xim",
 ]
@@ -3424,6 +3448,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui_kit_dockspace"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "176e2725c7e1645e35e6ba1ba230542a52a1e59d29b93658969de9ae96b097d1"
+dependencies = [
+ "dockspace",
+ "dockspace_os",
+ "gpui-kit",
+ "raw-window-handle",
+]
+
+[[package]]
 name = "gpui_platform"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3540,7 +3576,7 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-plasma",
  "wayland-protocols-wlr",
- "x11rb",
+ "x11rb 0.13.2",
  "xkbcommon 0.8.0",
  "zed-scap",
  "zed-xim",
@@ -5956,8 +5992,10 @@ dependencies = [
  "anyhow",
  "async-channel",
  "codebook-tree-sitter-latex",
+ "dockspace",
  "gpui-kit",
  "gpui-webview",
+ "gpui_kit_dockspace",
  "host",
  "i18n",
  "image",
@@ -10411,8 +10449,19 @@ dependencies = [
  "gethostname",
  "libc",
  "rustix",
- "x11rb-protocol",
+ "x11rb-protocol 0.13.2",
  "xcursor",
+]
+
+[[package]]
+name = "x11rb"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a8885a854a8bfdf87a301e53e41b17c5f8f33639903131338b997b1eb614f44"
+dependencies = [
+ "gethostname",
+ "rustix",
+ "x11rb-protocol 0.14.0",
 ]
 
 [[package]]
@@ -10420,6 +10469,12 @@ name = "x11rb-protocol"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "acf4d1bc32aa46eec18caa634ec3cf4c05bfa151f12b93b510b15190f69a1ca8"
 
 [[package]]
 name = "xcb"
@@ -10778,7 +10833,7 @@ dependencies = [
  "ahash",
  "hashbrown 0.14.5",
  "log",
- "x11rb",
+ "x11rb 0.13.2",
  "zed-xim-ctext",
  "zed-xim-parser",
 ]

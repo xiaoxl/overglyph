@@ -7,13 +7,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::RopeExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{
     Editor, EditorState, InputEvent, LineDecoration, LineDecorationProvider, Rope, highlight_contains,
 };
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
 use overglyph_core::file::{Format, Loaded, Stamp};
@@ -21,6 +19,7 @@ use overglyph_core::language::Language;
 use overglyph_core::recovery::Draft;
 
 use crate::complete::{Completer, Library, Place};
+use crate::dock::{Panel, Zone};
 use crate::picture::is_picture;
 use crate::preview::mark_color;
 use crate::session::Session;
@@ -147,7 +146,6 @@ pub struct Tab {
 }
 
 impl EventEmitter<TabEvent> for Tab {}
-impl EventEmitter<PanelEvent> for Tab {}
 
 impl Tab {
     /// 建一个标签。
@@ -435,69 +433,31 @@ impl Focusable for Tab {
     }
 }
 
-impl BasePanel for Tab {
-    fn panel_name(&self) -> &'static str {
-        "Tab"
+impl Panel for Tab {
+    const ZONE: Zone = Zone::Edit;
+
+    fn title(&self) -> SharedString {
+        self.name()
     }
 
-    /// 界面库的关闭按钮不会先问要不要保存，所以用我们自己的，见 `title`。
-    fn closable(&self, _: &App) -> bool {
+    fn note(&self) -> Option<&'static str> {
+        self.reference.then(|| t(Msg::ReferenceMark))
+    }
+
+    fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// 要先问要不要保存，由窗口处理。
+    fn on_close(&mut self, cx: &mut Context<Self>) -> bool {
+        cx.emit(TabEvent::Close);
         false
     }
 
-    fn zoomable(&self, _: &App) -> bool {
-        false
-    }
-
-    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
-        if active {
+    fn on_shown(&mut self, shown: bool, _: &mut Window, cx: &mut Context<Self>) {
+        if shown {
             cx.emit(TabEvent::Shown);
         }
-    }
-}
-
-impl Panel for Tab {
-    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let group = SharedString::from(format!("tab-{}", self.id));
-        let close = Button::new(("close-tab", self.id))
-            .ghost()
-            .xsmall()
-            .icon(IconName::Close)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(TabEvent::Close)));
-        // 没保存时显示圆点，鼠标移上去变成关闭按钮
-        let dot = div().size_2().rounded_full().bg(cx.theme().foreground);
-        let mark = div().text_xs().text_color(cx.theme().muted_foreground).child(t(Msg::ReferenceMark));
-        h_flex().group(group.clone()).gap_1().child(self.name()).when(self.reference, |d| d.child(mark)).child(
-            div()
-                .relative()
-                .size_5()
-                .when(self.dirty, |d| {
-                    d.child(
-                        h_flex()
-                            .absolute()
-                            .inset_0()
-                            .justify_center()
-                            .child(dot)
-                            .group_hover(group.clone(), |s| s.invisible()),
-                    )
-                })
-                .child(
-                    h_flex()
-                        .absolute()
-                        .inset_0()
-                        .justify_center()
-                        .child(close)
-                        .when(self.dirty, |d| d.invisible().group_hover(group, |s| s.visible())),
-                ),
-        )
-    }
-
-    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
-        None
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
-        false
     }
 }
 

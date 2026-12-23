@@ -7,15 +7,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dock::{
-    DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId, PaneNode, PaneRef, PanelId,
-    PanelStyle, panel_handle,
-};
 use gpui_kit::component::input::{Position, RopeExt as _};
 use gpui_kit::component::menu::{AppMenuBar, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::status_bar::StatusBar;
-use gpui_kit::component::{ActiveTheme as _, Placement, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use host::process::Cancel;
@@ -30,6 +26,7 @@ use overglyph_tex::target;
 
 use crate::actions::*;
 use crate::complete::Library;
+use crate::dock::{Beside, Changed, Dock, Edge, NodeId, PanelId, Zone};
 use crate::editor::{Source, Tab, TabEvent};
 use crate::find::{Find, FindEvent};
 use crate::git::{DiffView, GitPanel};
@@ -50,13 +47,11 @@ const OUTLINE_DELAY: Duration = Duration::from_millis(200);
 mod aside;
 mod build;
 mod files;
+mod follow;
 mod git;
 mod live;
 mod pictures;
 mod settings;
-mod zones;
-
-use zones::Zone;
 
 /// 编译到了哪一步。
 #[derive(Clone, Copy, PartialEq)]
@@ -88,8 +83,7 @@ struct Memory {
 /// 一个窗口。
 pub struct Workspace {
     focus: FocusHandle,
-    dock: Entity<DockArea>,
-    _skin: Rc<DockSkin>,
+    dock: Entity<Dock>,
     menu_bar: Entity<AppMenuBar>,
     files: Entity<Files>,
     references: Entity<Files>,
@@ -115,8 +109,6 @@ pub struct Workspace {
     rendered: Option<PathBuf>,
     /// 哪些 `.qmd` 做成了 PDF，和 PDF 在哪里。PDF 开着时，保存后更新它。
     rendered_pdfs: HashMap<PathBuf, PathBuf>,
-    /// 中间每一组标签是哪一区的。
-    zones: HashMap<NodeId, Zone>,
     /// 每个文件上次看的是哪一种预览。
     watched: HashMap<EntityId, PanelId>,
     /// 预览区刚才显示的面板。
@@ -167,6 +159,8 @@ pub struct Workspace {
     untitled: usize,
     /// 编译前正在保存所有文件，不要每存一个就编译一次。
     saving_all: bool,
+    /// 用户刚点了关闭的标签，可能一次关好几个，一起问。
+    asked_to_close: Vec<Entity<Tab>>,
     /// 正在问要不要保存，不要再问一遍。
     closing: bool,
     outline_task: Option<Task<()>>,
@@ -176,40 +170,15 @@ pub struct Workspace {
 impl Workspace {
     /// 建一个空窗口的内容。
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (dock, skin) = DockSkin::dock_area("main", None, window, cx);
-        skin.set_panel_style(PanelStyle::TabBar, cx);
-        skin.set_toggle_button_visible(false, cx);
         let files = cx.new(|cx| Files::new(false, cx));
         let references = cx.new(|cx| Files::new(true, cx));
         let outline = cx.new(Outline::new);
         let problems = cx.new(Problems::new);
         let find = cx.new(|cx| Find::new(window, cx));
-        let find_panel = panel_handle(find.clone());
         let git = cx.new(|cx| GitPanel::new(window, cx));
-        let git_panel = panel_handle(git.clone());
-        let (files_panel, references_panel) = (panel_handle(files.clone()), panel_handle(references.clone()));
-        let outline_panel = panel_handle(outline.clone());
-        let layout = DockLayout::v_split()
-            .child(
-                DockLayout::tabs()
-                    .panel_view(files_panel, cx)
-                    .panel_view(references_panel, cx)
-                    .panel_view(find_panel, cx)
-                    .panel_view(git_panel, cx),
-                None,
-            )
-            .child(DockLayout::tabs().panel_view(outline_panel, cx), Some(px(280.)));
-        dock.update(cx, |dock, cx| {
-            dock.set_dock(DockPlacement::Left, layout, window, cx);
-            dock.set_dock_size(DockPlacement::Left, px(230.), window, cx);
-            let bottom = DockLayout::tabs().panel_view(panel_handle(problems.clone()), cx);
-            dock.set_dock(DockPlacement::Bottom, bottom, window, cx);
-            dock.set_dock_size(DockPlacement::Bottom, px(180.), window, cx);
-            // 有问题时才打开
-            if dock.is_dock_open(DockPlacement::Bottom) {
-                dock.toggle_dock(DockPlacement::Bottom, window, cx);
-            }
-        });
+        let side =
+            [vec![(&files).into(), (&references).into(), (&find).into(), (&git).into()], vec![(&outline).into()]];
+        let dock = cx.new(|cx| Dock::new(side, vec![(&problems).into()], window, cx).expect("开头的摆放是固定的"));
         let subscriptions = vec![
             cx.subscribe_in(&files, window, Self::on_files),
             cx.subscribe_in(&references, window, Self::on_files),
@@ -224,12 +193,9 @@ impl Workspace {
                     editor.update(cx, |e, cx| e.set_cursor_position(Position::new(*line as u32, 0), window, cx));
                 }
             }),
-            cx.subscribe_in(&dock, window, |this, _, event, window, cx| {
-                if matches!(event, DockEvent::LayoutChanged) {
-                    this.separate(window, cx);
-                    this.follow_moved_tab(window, cx);
-                    this.remember_preview(cx);
-                }
+            cx.subscribe_in(&dock, window, |this, _, _: &Changed, window, cx| {
+                this.follow_moved_tab(window, cx);
+                this.remember_preview(cx);
             }),
             cx.observe_keystrokes(|this, event, window, cx| {
                 let key = &event.keystroke;
@@ -270,7 +236,6 @@ impl Workspace {
         let mut this = Workspace {
             focus,
             dock,
-            _skin: skin,
             menu_bar: AppMenuBar::new(cx),
             files,
             references,
@@ -287,7 +252,6 @@ impl Workspace {
             live: None,
             rendered: None,
             rendered_pdfs: HashMap::new(),
-            zones: HashMap::new(),
             watched: HashMap::new(),
             previewed: None,
             scrolled: None,
@@ -320,6 +284,7 @@ impl Workspace {
             side: None,
             untitled: 0,
             saving_all: false,
+            asked_to_close: vec![],
             closing: false,
             outline_task: None,
             _subscriptions: subscriptions,
@@ -366,7 +331,7 @@ impl Workspace {
     }
 
     /// 标签区。
-    pub fn dock(&self) -> &Entity<DockArea> {
+    pub fn dock(&self) -> &Entity<Dock> {
         &self.dock
     }
 
@@ -447,7 +412,7 @@ impl Workspace {
         self.stop_live(cx);
         self.find.update(cx, |find, cx| find.clear(cx));
         for pdf in std::mem::take(&mut self.pdfs) {
-            self.dock.update(cx, |dock, cx| dock.remove_panel(pdf, window, cx));
+            self.dock.update(cx, |dock, cx| dock.remove(pdf.entity_id(), cx));
         }
         self.files.update(cx, |files, cx| files.set_roots(vec![path.clone()], cx));
         self.references.update(cx, |files, cx| files.set_roots(project.references.clone(), cx));
@@ -455,7 +420,7 @@ impl Workspace {
             self.classify(&tab, cx);
         }
         if let Some(diff) = self.diff.take() {
-            self.dock.update(cx, |dock, cx| dock.remove_panel(diff, window, cx));
+            self.dock.update(cx, |dock, cx| dock.remove(diff.entity_id(), cx));
         }
         self.detect(cx);
         self.update_library(cx);
@@ -605,8 +570,7 @@ impl Workspace {
 
     /// 切到一个标签。
     pub fn show(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
-        self.dock.update(cx, |dock, cx| dock.select_panel(PanelId::from(tab.entity_id()), window, cx));
-        tab.focus_handle(cx).focus(window, cx);
+        self.dock.update(cx, |dock, cx| dock.focus(tab.entity_id(), window, cx));
         self.activate(tab.clone(), window, cx);
     }
 
@@ -625,7 +589,7 @@ impl Workspace {
             TabEvent::Focused => this.activate(tab.clone(), window, cx),
             // 别的组里露出一个标签（例如拆分以后），不影响当前标签
             TabEvent::Shown => {
-                let group = |tab| this.node_of(tab, cx);
+                let group = |tab: &Entity<Tab>| this.node_of(tab, cx);
                 if this.active.as_ref().and_then(group).is_none_or(|node| group(tab) == Some(node)) {
                     this.activate(tab.clone(), window, cx);
                 }
@@ -637,7 +601,15 @@ impl Workspace {
                 }
                 cx.notify();
             }
-            TabEvent::Close => this.close(vec![tab.clone()], window, cx).detach(),
+            TabEvent::Close => {
+                if this.asked_to_close.is_empty() {
+                    cx.defer_in(window, |this, window, cx| {
+                        let tabs = std::mem::take(&mut this.asked_to_close);
+                        this.close(tabs, window, cx).detach();
+                    });
+                }
+                this.asked_to_close.push(tab.clone());
+            }
             TabEvent::Pictures(pictures) => this.paste_pictures(tab, pictures.clone(), window, cx),
             TabEvent::AutoSave => this.auto_save(tab, window, cx),
             TabEvent::AllowEdit => this.allow_edit(tab, window, cx),
@@ -665,17 +637,9 @@ impl Workspace {
             }
         }));
 
-        let group = after.or(self.active.as_ref()).and_then(|tab| self.group_of(tab, cx));
-        let id = PanelId::from(tab.entity_id());
+        let after = after.or(self.active.as_ref()).map(|tab| tab.entity_id());
         self.tabs.push(tab.clone());
-        self.dock.update(cx, |dock, cx| {
-            dock.add_panel_view(panel_handle(tab.clone()), DockPlacement::Center, None, window, cx);
-            // 默认放进第一组；要放在当前标签的后面
-            if let Some((node, _, at)) = group {
-                let target = InsertTarget::Tabs { node, ix: Some(at + 1), activate: true };
-                dock.move_panel(id, target, window, cx);
-            }
-        });
+        self.dock.update(cx, |dock, cx| dock.add(&tab, after, cx));
         self.show(&tab, window, cx);
         tab
     }
@@ -683,7 +647,7 @@ impl Workspace {
     // ---- 在旁边打开 ----
 
     fn node_of(&self, tab: &Entity<Tab>, cx: &App) -> Option<NodeId> {
-        self.group_of(tab, cx).map(|(node, ..)| node)
+        self.dock.read(cx).group_of(tab.entity_id(), cx).map(|group| group.node)
     }
 
     /// 旁边那个标签；它已经关掉，或者和正在编辑的合到一组时没有。
@@ -706,11 +670,11 @@ impl Workspace {
         let Some(writing) = self.active.clone() else { return self.show(tab, window, cx) };
         if *tab == writing {
             // 这一组只有它自己时，已经没有别的可以并排看
-            if self.group_of(tab, cx).is_some_and(|(_, panels, _)| panels.len() > 1) {
-                self.split(Placement::Right, window, cx);
+            if self.dock.read(cx).group_of(tab.entity_id(), cx).is_some_and(|group| group.panels.len() > 1) {
+                self.split(Beside::Right, window, cx);
             }
         } else if self.node_of(tab, cx) != self.node_of(&writing, cx) {
-            self.dock.update(cx, |dock, cx| dock.select_panel(PanelId::from(tab.entity_id()), window, cx));
+            self.dock.update(cx, |dock, cx| dock.select(tab.entity_id(), cx));
         } else {
             let old = self.side(cx);
             self.place_beside(tab, old, &writing, window, cx);
@@ -727,18 +691,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let old = old.filter(|old| old != tab);
-        let target = match old.as_ref().and_then(|old| self.group_of(old, cx)) {
-            Some((node, _, at)) => Some(InsertTarget::Tabs { node, ix: Some(at + 1), activate: true }),
-            None => self.node_of(tab, cx).map(|node| {
-                // 右边已经有预览，再分一栏就太窄了
-                let below = self.group_in(Zone::Preview, cx).is_some();
-                let placement = if below { Placement::Bottom } else { Placement::Right };
-                InsertTarget::Split { node, placement, size: None }
-            }),
-        };
-        let moved = old.as_ref().is_none_or(|old| self.node_of(old, cx) != self.node_of(tab, cx));
-        if let Some(target) = target.filter(|_| moved) {
-            self.dock.update(cx, |dock, cx| dock.move_panel(PanelId::from(tab.entity_id()), target, window, cx));
+        let id = tab.entity_id();
+        // 右边已经有预览，再分一栏就太窄了
+        let below = self.dock.read(cx).group_in(Zone::Preview, cx).is_some();
+        let beside = if below { Beside::Below } else { Beside::Right };
+        match &old {
+            Some(old) if self.node_of(old, cx) == self.node_of(tab, cx) => {}
+            Some(old) => self.dock.update(cx, |dock, cx| dock.move_after(id, old.entity_id(), cx)),
+            None => self.dock.update(cx, |dock, cx| dock.split(id, beside, cx)),
         }
         self.side = Some(tab.clone());
         let old = old.filter(|old| !old.read(cx).dirty() && !old.read(cx).allowed);
@@ -809,8 +769,8 @@ impl Workspace {
             }
         }
         self.references.update(cx, |files, cx| files.set_roots(roots, cx));
-        let panel = PanelId::from(self.references.entity_id());
-        self.dock.update(cx, |dock, cx| dock.select_panel(panel, window, cx));
+        let panel = self.references.entity_id();
+        self.dock.update(cx, |dock, cx| dock.select(panel, cx));
         self.remember(window, cx);
         if !files.is_empty() {
             self.open_paths(files, window, cx);
@@ -928,8 +888,8 @@ impl Workspace {
         this.update(cx, |this, _| this.saving_all = false).is_ok() && all
     }
 
-    fn toggle_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dock.update(cx, |dock, cx| dock.toggle_dock(DockPlacement::Bottom, window, cx));
+    fn toggle_problems(&mut self, cx: &mut Context<Self>) {
+        self.dock.update(cx, |dock, cx| dock.set_open(Edge::Bottom, !dock.is_open(Edge::Bottom, cx), cx));
     }
 
     // ---- PDF ----
@@ -960,7 +920,7 @@ impl Workspace {
         let pdf = cx.new(|cx| PdfView::new(path, sync, cx));
         self._subscriptions.push(cx.subscribe_in(&pdf, window, Self::on_pdf));
         self.pdfs.push(pdf.clone());
-        self.place_aside(pdf.entity_id().into(), panel_handle(pdf), window, cx);
+        self.place_aside(&pdf, window, cx);
     }
 
     fn on_pdf(&mut self, pdf: &Entity<PdfView>, event: &PdfEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1020,9 +980,9 @@ impl Workspace {
         for pdf in self.pdfs.clone() {
             let spot = pdf.read(cx).sync().and_then(|sync| sync.nearest(path.as_deref()?, line));
             if let Some(spot) = spot {
-                let id = PanelId::from(pdf.entity_id());
+                let id = pdf.entity_id();
                 // PDF 和正文在同一组时，切过去才看得到
-                self.dock.update(cx, |dock, cx| dock.select_panel(id, window, cx));
+                self.dock.update(cx, |dock, cx| dock.select(id, cx));
                 return pdf.update(cx, |pdf, cx| pdf.mark(vec![spot], true, cx));
             }
         }
@@ -1055,23 +1015,9 @@ impl Workspace {
         self.change_settings(&[Key::AutoBuild], |s| s.auto_build = !s.auto_build, window, cx);
     }
 
-    /// 标签所在的那一组：组的编号、组里的标签、它是第几个。
-    fn group_of(&self, tab: &Entity<Tab>, cx: &App) -> Option<(NodeId, Vec<PanelId>, usize)> {
-        self.group_of_panel(PanelId::from(tab.entity_id()), cx)
-    }
-
-    fn group_of_panel(&self, id: PanelId, cx: &App) -> Option<(NodeId, Vec<PanelId>, usize)> {
-        let tree = self.dock.read(cx).layout(DockPlacement::Center)?;
-        let node = tree.find_panel_node(id)?;
-        match tree.find_node(node)?.kind() {
-            PaneRef::Tabs { panels, .. } => Some((node, panels.to_vec(), panels.iter().position(|p| *p == id)?)),
-            PaneRef::Split { .. } => None,
-        }
-    }
-
     /// 标签被拖到另一组以后，让它成为当前标签，可以接着编辑。
     fn follow_moved_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let groups = self.tabs.iter().filter_map(|tab| Some((tab.entity_id(), self.group_of(tab, cx)?.0))).collect();
+        let groups = self.tabs.iter().filter_map(|tab| Some((tab.entity_id(), self.node_of(tab, cx)?))).collect();
         let old = std::mem::replace(&mut self.groups, groups);
         let moved = |tab: &&Entity<Tab>| {
             let id = tab.entity_id();
@@ -1453,21 +1399,27 @@ impl Workspace {
     }
 
     fn remove(&mut self, tabs: &[Entity<Tab>], window: &mut Window, cx: &mut Context<Self>) {
+        let node = self.active.as_ref().and_then(|tab| self.node_of(tab, cx));
         self.tabs.retain(|tab| !tabs.contains(tab));
         for tab in tabs {
             tab.update(cx, |tab, cx| tab.forget_draft(cx));
             if self.active.as_ref() == Some(tab) {
                 self.active = None;
             }
-            self.dock.update(cx, |dock, cx| dock.remove_panel(tab.clone(), window, cx));
-        }
-        if self.tabs.is_empty() {
-            self.focus.focus(window, cx);
+            self.dock.update(cx, |dock, cx| dock.remove(tab.entity_id(), cx));
         }
         if self.active.is_none() {
-            // 界面库会显示旁边的标签，并在稍后通知我们；这里先保证总有一个当前标签
-            self.active = self.tabs.last().cloned();
-            self.update_outline(Duration::ZERO, cx);
+            // 接着看同一组里露出来的那个；那一组没有了，就看别的组
+            let groups = self.dock.read(cx).groups(cx);
+            let shown = groups.iter().filter(|group| group.zone == Zone::Edit);
+            let shown = shown.max_by_key(|group| Some(group.node) == node).and_then(|group| group.shown);
+            match self.tabs.iter().find(|tab| Some(tab.entity_id()) == shown).cloned() {
+                Some(tab) => self.show(&tab, window, cx),
+                None => {
+                    self.focus.focus(window, cx);
+                    self.update_outline(Duration::ZERO, cx);
+                }
+            }
         }
         self.update_markdown(window, cx);
         self.remember(window, cx);
@@ -1526,24 +1478,23 @@ impl Workspace {
     }
 
     fn step_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, panels, at)) = self.active.as_ref().and_then(|tab| self.group_of(tab, cx)) else { return };
-        let n = panels.len();
-        // 组里可能还有 PDF，跳过
-        let mut others = (1..n).map(|i| panels[(at + if forward { i } else { n - i }) % n]);
-        let next = others.find_map(|id| self.tabs.iter().find(|tab| PanelId::from(tab.entity_id()) == id));
+        let Some(id) = self.active.as_ref().map(|tab| tab.entity_id()) else { return };
+        let Some(group) = self.dock.read(cx).group_of(id, cx) else { return };
+        let (n, at) = (group.panels.len(), group.panels.iter().position(|other| *other == id).unwrap_or(0));
+        let next = group.panels[(at + if forward { 1 } else { n - 1 }) % n];
+        let next = self.tabs.iter().find(|tab| tab.entity_id() == next);
         if let Some(tab) = next.cloned() {
             self.show(&tab, window, cx);
         }
     }
 
-    fn split(&mut self, placement: Placement, window: &mut Window, cx: &mut Context<Self>) {
+    fn split(&mut self, beside: Beside, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active.clone() else { return };
-        let Some((node, panels, _)) = self.group_of(&tab, cx) else { return };
-        if panels.len() < 2 {
+        let id = tab.entity_id();
+        if self.dock.read(cx).group_of(id, cx).is_none_or(|group| group.panels.len() < 2) {
             return self.notify_user(NotificationType::Info, t(Msg::NoticeSplitAlone).to_owned(), window, cx);
         }
-        let id = PanelId::from(tab.entity_id());
-        self.dock.update(cx, |dock, cx| dock.split_at(node, id, placement, window, cx));
+        self.dock.update(cx, |dock, cx| dock.split(id, beside, cx));
         self.show(&tab, window, cx);
     }
 
@@ -1828,8 +1779,8 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(true, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(false, window, cx)))
-            .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split(Placement::Right, window, cx)))
-            .on_action(cx.listener(|this, _: &SplitDown, window, cx| this.split(Placement::Bottom, window, cx)))
+            .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split(Beside::Right, window, cx)))
+            .on_action(cx.listener(|this, _: &SplitDown, window, cx| this.split(Beside::Below, window, cx)))
             .on_action(cx.listener(|this, _: &Build, window, cx| this.build(true, window, cx)))
             .on_action(cx.listener(|this, _: &BuildPdf, window, cx| this.build_as(true, true, window, cx)))
             .on_action(cx.listener(|this, _: &CancelBuild, _, cx| this.cancel_build(cx)))
@@ -1842,9 +1793,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ToggleWeb, window, cx| this.toggle_web(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleMarkdown, window, cx| this.toggle_markdown(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSync, window, cx| this.toggle_sync(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleProblems, window, cx| this.toggle_problems(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
-                this.dock.update(cx, |dock, cx| dock.toggle_dock(DockPlacement::Left, window, cx));
+            .on_action(cx.listener(|this, _: &ToggleProblems, _, cx| this.toggle_problems(cx)))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.dock.update(cx, |dock, cx| dock.set_open(Edge::Left, !dock.is_open(Edge::Left, cx), cx));
             }))
             .on_action(cx.listener(|this, _: &ToggleComment, window, cx| this.toggle_comment(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleWrap, window, cx| this.toggle_wrap(window, cx)))
