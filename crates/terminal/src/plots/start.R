@@ -19,7 +19,7 @@ local({
   drawn <- FALSE    # the page has more than settings such as par()
   last <- NULL
 
-  open <- function(file) grDevices::png(file, width = 7, height = 5, units = "in", res = 200)
+  open <- function(file, ...) grDevices::png(file, width = 7, height = 5, units = "in", res = 200, ...)
   ours <- function() mine > 1L && mine %in% grDevices::dev.list()
 
   save <- function() {
@@ -61,7 +61,9 @@ local({
 
   options(device = function(...) {
     turn()
-    open(tempfile("overglyph", fileext = ".png"))
+    # only records; nobody sees it, and without antialiasing it is several times
+    # faster while text keeps exactly the size it has when saved
+    open(tempfile("overglyph", fileext = ".png"), antialias = "none")
     grDevices::dev.control(displaylist = "enable")
     mine <<- grDevices::dev.cur()
   })
