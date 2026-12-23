@@ -43,12 +43,12 @@ actions!(
         Build,
         /// 停止编译。
         CancelBuild,
-        /// 开关保存时自动编译。
-        ToggleAutoBuild,
-        /// 开关 LaTeX 加速。
-        ToggleLatexSpeed,
-        /// 边写边编译 LaTeX，不等保存。
-        ToggleLatexLive,
+        /// 边写边编译，保存时也编译。
+        BuildWhileTyping,
+        /// 只在保存时编译。
+        BuildOnSave,
+        /// 点了“编译”才编译。
+        BuildByHand,
         /// 写了左边的括号，自动补右边。
         ToggleAutoClose,
         /// 在 PDF 里找到光标所在的行。
@@ -185,9 +185,10 @@ pub fn bind_keys(cx: &mut App) {
 pub fn set_menus(cx: &mut App) {
     let session = cx.global::<Session>();
     let settings = session.settings();
-    let (wrap, auto_build, sync) = (settings.wrap, settings.auto_build, settings.sync);
-    let (auto_save, latex_speed) = (settings.auto_save, settings.latex_standby);
-    let latex_live = settings.latex_live;
+    let (wrap, sync) = (settings.wrap, settings.sync);
+    let auto_save = settings.auto_save;
+    let typing = settings.latex_standby && settings.latex_live;
+    let (while_typing, on_save) = (settings.auto_build && typing, settings.auto_build && !typing);
     let auto_close = settings.auto_close;
     let recent: Vec<_> = session.projects().iter().take(RECENT).map(|p| p.path.clone()).collect();
     let menus = || {
@@ -252,9 +253,10 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandCancelBuild, &CancelBuild),
                 item(Msg::CommandLive, &ToggleLive),
                 item(Msg::CommandBuildPdf, &BuildPdf),
-                item(Msg::CommandAutoBuild, &ToggleAutoBuild).checked(auto_build),
-                item(Msg::CommandLatexSpeed, &ToggleLatexSpeed).checked(latex_speed),
-                item(Msg::CommandLatexLive, &ToggleLatexLive).checked(latex_speed && latex_live),
+                sep(),
+                item(Msg::CommandBuildWhileTyping, &BuildWhileTyping).checked(while_typing),
+                item(Msg::CommandBuildOnSave, &BuildOnSave).checked(on_save),
+                item(Msg::CommandBuildByHand, &BuildByHand).checked(!while_typing && !on_save),
                 sep(),
                 item(Msg::CommandShowInPdf, &ShowInPdf),
                 item(Msg::CommandToggleSync, &ToggleSync).checked(sync),

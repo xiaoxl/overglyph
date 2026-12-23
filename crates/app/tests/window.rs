@@ -594,6 +594,17 @@ async fn side_sections_stay_folded(cx: &mut TestAppContext) {
     };
     app.open(cx, &[&p.a]);
     assert_eq!(folded(cx), (vec![], false));
+    // 没有标题就只剩一行，不算用户收起来的
+    use overglyph::dock::Panel as _;
+    let slim = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        app.workspace.read_with(cx, |w, cx| w.outline().read(cx).folded())
+    };
+    assert_eq!(slim(cx), Some(true));
+    let file = app.file("one.tex", "\\section{One}\n");
+    app.open(cx, &[&p.a, &file]);
+    assert_eq!(slim(cx), Some(false));
     app.update(cx, |w, _, cx| {
         w.files().clone().update(cx, |files, cx| {
             files.fold(Section::References, true, cx);
@@ -1385,10 +1396,10 @@ async fn saving_uses_the_waiting_engine(cx: &mut TestAppContext) {
     assert!(!record.exists());
     assert!(std::fs::read_to_string(out.join("main.aux")).unwrap().contains("\\newlabel{hm}{{2}{2}"));
 
-    // 关掉加速，就结束等着的引擎，只用 latexmk
+    // 不自动编译了，就结束等着的引擎，只用 latexmk
     let waiting = || std::fs::read_dir(out.join("standby")).unwrap().count();
     assert!(waiting() > 0);
-    app.act(cx, ToggleLatexSpeed);
+    app.act(cx, BuildByHand);
     cx.run_until_parked();
     for _ in 0..200 {
         if waiting() == 0 {
@@ -1397,9 +1408,14 @@ async fn saving_uses_the_waiting_engine(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(waiting(), 0);
+    let before = time();
     assert_eq!(replace("Hm", "Well", cx), 0);
-    assert!(record.exists() && waiting() == 0);
-    app.act(cx, ToggleLatexSpeed);
+    assert!(time() == before, "保存也不编译");
+    app.act(cx, Build);
+    cx.run_until_parked();
+    settle(cx);
+    assert!(record.exists() && time() > before && waiting() == 0);
+    app.act(cx, BuildWhileTyping);
     cx.run_until_parked();
     assert_eq!(replace("Well", "Now", cx), 0);
     assert_eq!(replace("Now", "Then", cx), 0);
@@ -2584,7 +2600,7 @@ async fn builds_unsaved_text_after_a_pause(cx: &mut TestAppContext) {
     assert_eq!((app.dirty(cx), made()), (false, before));
 
     // 关掉就等保存
-    app.act(cx, ToggleLatexLive);
+    app.act(cx, BuildOnSave);
     replace("Three!", "Three.\\newpage Four.", cx);
     assert_eq!(state(cx), (0, 3));
 }

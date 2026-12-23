@@ -501,10 +501,14 @@ impl Panel for Outline {
     }
 
     fn folded(&self) -> Option<bool> {
-        Some(self.folded)
+        // 没有标题就不占地方
+        Some(self.folded || self.headings.is_empty())
     }
 
     fn toggle_fold(&mut self, cx: &mut Context<Self>) {
+        if self.headings.is_empty() {
+            return;
+        }
         self.fold(!self.folded, cx);
         cx.emit(Folded);
     }
@@ -644,6 +648,9 @@ impl Outline {
     /// 换成新的标题。
     pub fn set(&mut self, headings: Vec<Heading>, cx: &mut Context<Self>) {
         if self.headings != headings {
+            if self.headings.is_empty() != headings.is_empty() {
+                cx.emit(Folded);
+            }
             self.headings = headings;
             cx.notify();
         }
@@ -659,9 +666,6 @@ impl Focusable for Outline {
 impl Render for Outline {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let base = v_flex().size_full().track_focus(&self.focus);
-        if self.headings.is_empty() {
-            return base.child(hint(t(Msg::OutlineEmpty), cx));
-        }
         let top = self.headings.iter().map(|h| h.level).min().unwrap_or_default();
         base.child(
             uniform_list(

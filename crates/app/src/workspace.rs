@@ -242,7 +242,10 @@ impl Workspace {
         let dock = cx.new(|cx| Dock::new(side, vec![(&problems).into()], window, cx).expect("开头的摆放是固定的"));
         let subscriptions = vec![
             cx.subscribe_in(&files, window, Self::on_files),
-            cx.subscribe_in(&outline, window, |this, _, _: &Folded, window, cx| this.remember(window, cx)),
+            cx.subscribe_in(&outline, window, |this, _, _: &Folded, window, cx| {
+                this.dock.update(cx, |dock, cx| dock.folds_changed(cx));
+                this.remember(window, cx);
+            }),
             cx.subscribe_in(&find, window, Self::on_find),
             cx.subscribe_in(&git, window, Self::on_git),
             cx.subscribe_in(&problems, window, |this, _, ProblemsEvent::Open(path, line), window, cx| {
@@ -1137,25 +1140,22 @@ impl Workspace {
         self.selected_source = None;
     }
 
-    fn toggle_auto_build(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.change_settings(&[Key::AutoBuild], |s| s.auto_build = !s.auto_build, window, cx);
-    }
-
-    fn toggle_latex_speed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.change_settings(&[Key::LatexStandby], |s| s.latex_standby = !s.latex_standby, window, cx);
+    /// 什么时候自动编译：保存时，写的时候。
+    fn build_when(&mut self, saving: bool, typing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // 不自动编译时，别的设置留着
+        let keys = if saving { &[Key::AutoBuild, Key::LatexLive, Key::LatexStandby][..] } else { &[Key::AutoBuild] };
+        let change = |s: &mut Settings| {
+            s.auto_build = saving;
+            if saving {
+                // 边写边编译要靠等着的引擎；关掉它不影响加速
+                (s.latex_live, s.latex_standby) = (typing, s.latex_standby || typing);
+            }
+        };
+        self.change_settings(keys, change, window, cx);
     }
 
     fn toggle_auto_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.change_settings(&[Key::AutoClose], |s| s.auto_close = !s.auto_close, window, cx);
-    }
-
-    fn toggle_latex_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let on = {
-            let settings = cx.global::<Session>().settings();
-            settings.latex_live && settings.latex_standby
-        };
-        let change = |s: &mut Settings| (s.latex_live, s.latex_standby) = (!on, s.latex_standby || !on);
-        self.change_settings(&[Key::LatexLive, Key::LatexStandby], change, window, cx);
     }
 
     /// 标签被拖到另一组以后，让它成为当前标签，可以接着编辑。

@@ -96,9 +96,9 @@ toggle_sidebar = "Side Bar"
 toggle_wrap = "Word Wrap"
 build = "Build"
 cancel_build = "Stop Build"
-auto_build = "Build on Save"
-latex_speed = "Speed Up LaTeX"
-latex_live = "Build LaTeX While Typing"
+build_while_typing = "Build While Typing"
+build_on_save = "Build on Save Only"
+build_by_hand = "Build Manually"
 show_in_pdf = "Show in PDF"
 toggle_sync = "Highlight Matching Lines on Selection"
 toggle_markdown = "Markdown Preview"
@@ -117,9 +117,6 @@ plain = "Plain Text"
 
 [welcome]
 hint = "Open a file or folder to start"
-
-[outline]
-empty = "No headings"
 
 [files]
 set_main = "Set as Main LaTeX File"
@@ -347,7 +344,7 @@ auto_save_delay = "Seconds to wait before saving, 0.5 to 60"
 auto_build = "Build after saving. LaTeX builds only on Ctrl+S, not on auto save; latex_live updates the PDF meanwhile"
 latex_engine = "LaTeX engine: lualatex, xelatex, pdflatex. A choice made for the project or a % !TEX program line comes first"
 latex_standby = "Speed up LaTeX: keep engines waiting with the packages read and the earlier pages typeset, so a save shows its result sooner. Uses 100 to 400 MB more memory while you edit, freed after ten minutes without a build. When off, every build is a plain latexmk run"
-latex_live = "Build while typing: about 0.3 seconds after you pause, typeset what is in the editor without waiting for a save. While a formula is not closed or there is a new error, the last good result stays. Needs latex_standby and one build first"
+latex_live = "Build while typing: about 0.3 seconds after you pause, typeset what is in the editor without waiting for a save. While a formula is not closed or there is a new error, the last good result stays. Needs latex_standby and auto_build, and an earlier result in the out folder"
 preview = "Show the preview when a Markdown file opens"
 sync = "Highlight matching lines in the source and the PDF on selection"
 
