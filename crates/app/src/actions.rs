@@ -70,6 +70,14 @@ actions!(
         ToggleWrap,
         /// 切换浅色和深色。
         ToggleDark,
+        /// 打开设置文件。
+        OpenSettings,
+        /// 正文的字大一点。
+        FontLarger,
+        /// 正文的字小一点。
+        FontSmaller,
+        /// 正文的字号回到默认。
+        FontReset,
         /// 切换界面语言。
         SwitchLanguage,
         /// 关闭所有窗口并退出。
@@ -124,6 +132,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("alt-j"), ShowInPdf, None),
         KeyBinding::new(main!("shift-m"), ToggleProblems, None),
         KeyBinding::new(main!("/"), ToggleComment, None),
+        KeyBinding::new(main!(","), OpenSettings, None),
+        KeyBinding::new(main!("="), FontLarger, None),
+        KeyBinding::new(main!("+"), FontLarger, None),
+        KeyBinding::new(main!("-"), FontSmaller, None),
+        KeyBinding::new(main!("0"), FontReset, None),
         KeyBinding::new("alt-z", ToggleWrap, None),
         KeyBinding::new(main!("q"), Quit, None),
     ]);
@@ -132,8 +145,9 @@ pub fn bind_keys(cx: &mut App) {
 /// 按现在的语言和主题重建菜单。之后各窗口的菜单栏还要 `reload`。
 pub fn set_menus(cx: &mut App) {
     let session = cx.global::<Session>();
-    let (wrap, auto_build, sync) = (session.wrap, session.auto_build, session.sync);
-    let auto_save = session.auto_save;
+    let settings = session.settings();
+    let (wrap, auto_build, sync) = (settings.wrap, settings.auto_build, settings.sync);
+    let auto_save = settings.auto_save;
     let recent: Vec<_> = session.projects().iter().take(RECENT).map(|p| p.path.clone()).collect();
     let menus = || {
         let item = |msg, action: &dyn Action| {
@@ -161,6 +175,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandSave, &Save),
                 item(Msg::CommandSaveAs, &SaveAs),
                 item(Msg::CommandAutoSave, &ToggleAutoSave).checked(auto_save),
+                item(Msg::CommandSettings, &OpenSettings),
                 sep(),
                 item(Msg::CommandCloseTab, &CloseTab),
                 item(Msg::CommandQuit, &Quit),
@@ -195,6 +210,9 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandToggleWeb, &ToggleWeb),
                 item(Msg::CommandToggleWrap, &ToggleWrap).checked(wrap),
                 item(Msg::CommandToggleDark, &ToggleDark).checked(cx.theme().mode.is_dark()),
+                item(Msg::CommandFontLarger, &FontLarger),
+                item(Msg::CommandFontSmaller, &FontSmaller),
+                item(Msg::CommandFontReset, &FontReset),
                 item(Msg::CommandLanguage, &SwitchLanguage),
                 sep(),
                 item(Msg::CommandNextTab, &NextTab),

@@ -10,3 +10,4 @@ pub mod project;
 pub mod recovery;
 pub mod render;
 pub mod search;
+pub mod settings;

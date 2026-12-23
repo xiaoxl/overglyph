@@ -537,6 +537,7 @@ impl PdfView {
             .gap_1()
             .px_2()
             .py_1()
+            .bg(cx.theme().background)
             .border_b_1()
             .border_color(cx.theme().border)
             .text_xs()
@@ -603,6 +604,7 @@ impl PdfView {
             .gap_1()
             .px_2()
             .py_1()
+            .bg(cx.theme().background)
             .border_b_1()
             .border_color(cx.theme().border)
             .text_xs()
@@ -626,7 +628,7 @@ impl PdfView {
             .child(
                 button("pdf-sync")
                     .label(t(Msg::PdfSync))
-                    .selected(cx.global::<Session>().sync)
+                    .selected(cx.global::<Session>().settings().sync)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSync), cx)),
             )
             .child(

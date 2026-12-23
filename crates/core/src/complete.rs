@@ -356,6 +356,8 @@ pub struct Document<'a> {
     pub path: Option<&'a Path>,
     /// LaTeX 的相对路径从哪里算起：主文件所在的文件夹。
     pub base: Option<&'a Path>,
+    /// 一层缩进。
+    pub unit: &'a str,
 }
 
 /// 菜单里的一条。
@@ -440,7 +442,7 @@ pub fn worth_asking(line: &str, language: Language) -> bool {
 
 /// 光标处可以补全什么，合适的在前。
 pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
-    let Document { text, cursor, language, path, base } = *document;
+    let Document { text, cursor, language, path, base, unit } = *document;
     let line_start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
     let Some((want, start)) = want(&text[line_start..cursor], language) else { return vec![] };
     let start = line_start + start;
@@ -484,7 +486,7 @@ pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
                     add(name.clone(), String::new(), name, close.to_owned(), start..cursor);
                     continue;
                 }
-                let insert = format!("{name}}}\n{indent}{}", body(&name));
+                let insert = format!("{name}}}\n{indent}{}", body(&name, unit));
                 add(name, String::new(), insert, format!("\n{indent}{closing}"), start..end);
             }
         }
@@ -538,16 +540,16 @@ pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
 }
 
 /// 环境里第一行的开头。
-fn body(name: &str) -> &'static str {
+fn body(name: &str, unit: &str) -> String {
     match name {
-        "document" => "",
-        "itemize" | "enumerate" => "  \\item ",
-        _ => "  ",
+        "document" => String::new(),
+        "itemize" | "enumerate" => format!("{unit}\\item "),
+        _ => unit.to_owned(),
     }
 }
 
-/// 刚写完 `\begin{名字}` 时，光标前后还要加上什么；已经有 `\end` 时是 `None`。
-pub fn close_environment(text: &str, cursor: usize, language: Language) -> Option<(String, String)> {
+/// 刚写完 `\begin{名字}` 时，光标前后还要加上什么，`unit` 是一层缩进；已经有 `\end` 时是 `None`。
+pub fn close_environment(text: &str, cursor: usize, language: Language, unit: &str) -> Option<(String, String)> {
     static OPENED: LazyLock<Regex> = LazyLock::new(|| regex(r"\\begin\s*\{([^{}\n]+)\}$"));
     if !matches!(language, Language::Latex | Language::Markdown | Language::Quarto) {
         return None;
@@ -563,7 +565,7 @@ pub fn close_environment(text: &str, cursor: usize, language: Language) -> Optio
         return None;
     }
     let indent = &line[..line.len() - line.trim_start().len()];
-    Some((format!("\n{indent}{}", body(name)), format!("\n{indent}{closing}")))
+    Some((format!("\n{indent}{}", body(name, unit)), format!("\n{indent}{closing}")))
 }
 
 /// 还没有写 `\end` 的最里面一层。
@@ -631,7 +633,7 @@ mod tests {
         let close = |text: &str| {
             let at = text.find('|').unwrap();
             let text = text.replace('|', "");
-            let (a, b) = close_environment(&text, at, Language::Latex)?;
+            let (a, b) = close_environment(&text, at, Language::Latex, "  ")?;
             Some(format!("{}{a}|{b}{}", &text[..at], &text[at..]))
         };
         assert_eq!(close("x\n  \\begin{foo}|\ny").unwrap(), "x\n  \\begin{foo}\n    |\n  \\end{foo}\ny");
@@ -648,6 +650,7 @@ mod tests {
         let cursor = text.find('|').unwrap();
         let text = text.replacen('|', "", 1);
         let document = Document {
+            unit: "  ",
             text: &text,
             cursor,
             language,
@@ -703,7 +706,8 @@ mod tests {
         let index = Index::default().refresh(dir.path());
         let path = dir.path().join("main.tex");
         let ask = |text: &str, language| {
-            let document = Document { text, cursor: text.len(), language, path: Some(&path), base: Some(dir.path()) };
+            let document =
+                Document { text, cursor: text.len(), language, path: Some(&path), base: Some(dir.path()), unit: "  " };
             complete(&document, &index)
         };
         let label = &ask("\\label{eq:x} \\cref{eq:x, se", Language::Latex)[0];

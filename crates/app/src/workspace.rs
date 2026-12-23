@@ -15,19 +15,17 @@ use gpui_kit::component::input::{Position, RopeExt as _};
 use gpui_kit::component::menu::{AppMenuBar, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::status_bar::StatusBar;
-use gpui_kit::component::{
-    ActiveTheme as _, Placement, Sizable as _, Theme, ThemeMode, TitleBar, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Placement, Sizable as _, TitleBar, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use host::process::Cancel;
 use i18n::{Lang, Msg, fill, t};
 use overglyph_core::file::{self, Change, LoadError, Loaded};
 use overglyph_core::project::{self, Engine, Kind, Project};
+use overglyph_core::settings::{Interface, Key, Look};
 use overglyph_core::{comment, complete, folder, outline};
 use overglyph_tex::log::Level;
 use overglyph_tex::target;
-use serde_json::json;
 
 use crate::actions::*;
 use crate::complete::Library;
@@ -42,6 +40,9 @@ use crate::sidebar::{Files, FilesEvent, GoToLine, Outline, display_name};
 use crate::watch::Watch;
 use crate::web::{WebEvent, WebPanel};
 
+/// 菜单里最多列出几个主文件，别的可以在文件树里指定。
+const MAX_MAINS: usize = 12;
+
 /// 停止输入多久后更新大纲。
 const OUTLINE_DELAY: Duration = Duration::from_millis(200);
 
@@ -49,6 +50,7 @@ mod aside;
 mod build;
 mod files;
 mod git;
+mod settings;
 
 /// 编译到了哪一步。
 #[derive(Clone, Copy, PartialEq)]
@@ -90,6 +92,10 @@ pub struct Workspace {
     /// 检测到的项目类型。
     detected: Kind,
     engine: Option<Engine>,
+    /// 用户指定的 LaTeX 主文件。
+    entry: Option<PathBuf>,
+    /// 项目里可以当主文件的。
+    mains: Vec<PathBuf>,
     /// 上次编译的主文件。
     main: Option<PathBuf>,
     problems: Entity<Problems>,
@@ -217,6 +223,7 @@ impl Workspace {
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
+                    this.reload_settings(window, cx);
                     this.refresh_files(cx);
                     this.check_disk(true, window, cx);
                 } else {
@@ -224,6 +231,11 @@ impl Workspace {
                     for tab in this.tabs.clone() {
                         this.auto_save(&tab, window, cx);
                     }
+                }
+            }),
+            cx.observe_window_appearance(window, |_, _, cx| {
+                if cx.global::<Session>().settings().theme == Look::Auto {
+                    cx.defer(crate::settings::apply_look);
                 }
             }),
         ];
@@ -245,6 +257,8 @@ impl Workspace {
             kind: None,
             detected: Kind::Folder,
             engine: None,
+            entry: None,
+            mains: vec![],
             main: None,
             problems,
             pdfs: vec![],
@@ -383,6 +397,8 @@ impl Workspace {
                 return false;
             };
             opened.await;
+            // 不等用户回答，后面的文件先打开
+            let _ = this.update_in(cx, |this, window, cx| this.welcome_folder(window, cx));
             true
         })
     }
@@ -394,6 +410,8 @@ impl Workspace {
         self.detected = Kind::Folder;
         self.engine = project.engine;
         self.main = project.main.clone();
+        self.entry = project.entry.clone();
+        self.mains = vec![];
         self.cancel.cancel();
         self.build = BuildState::Idle;
         self.trust_explained = false;
@@ -720,6 +738,7 @@ impl Workspace {
                 let beside = *from == self.references && self.side(cx).is_some();
                 self.open(vec![path.clone()], beside, window, cx).detach();
             }
+            FilesEvent::SetMain(path) => self.set_entry(Some(path.clone()), window, cx),
             FilesEvent::OpenBeside(path) => self.open(vec![path.clone()], true, window, cx).detach(),
             FilesEvent::CopyToProject(path) => self.copy_to_project(path.clone(), window, cx),
             FilesEvent::OpenAsProject(path) => {
@@ -785,7 +804,8 @@ impl Workspace {
 
     /// 有项目时，项目以外的文件都是参考。
     fn is_reference(&self, path: &Path, cx: &App) -> bool {
-        self.root(cx).is_some_and(|root| !project::contains(root, path))
+        let settings = cx.global::<Session>().settings_file();
+        settings != Some(path) && self.root(cx).is_some_and(|root| !project::contains(root, path))
     }
 
     fn classify(&self, tab: &Entity<Tab>, cx: &mut Context<Self>) {
@@ -818,14 +838,14 @@ impl Workspace {
         let Some(root) = self.root(cx).map(Path::to_owned) else { return };
         let work = cx.background_spawn({
             let root = root.clone();
-            async move { project::detect(&root) }
+            async move { (project::detect(&root), project::main_files(&root)) }
         });
         cx.spawn(async move |this, cx| {
-            let kind = work.await;
+            let (kind, mains) = work.await;
             let _ = this.update(cx, |this, cx| {
                 // 等的时候可能已经换了项目
-                if this.root(cx) == Some(&root) && this.detected != kind {
-                    this.detected = kind;
+                if this.root(cx) == Some(&root) && (this.detected != kind || this.mains != mains) {
+                    (this.detected, this.mains) = (kind, mains);
                     cx.notify();
                 }
             });
@@ -836,6 +856,14 @@ impl Workspace {
     /// 指定项目类型；`None` 是自动检测。
     pub fn set_kind(&mut self, kind: Option<Kind>, window: &mut Window, cx: &mut Context<Self>) {
         self.kind = kind;
+        self.remember(window, cx);
+        cx.notify();
+    }
+
+    /// 指定 LaTeX 主文件；`None` 是看正在写哪个。
+    pub fn set_entry(&mut self, entry: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.entry = entry;
+        self.update_library(cx);
         self.remember(window, cx);
         cx.notify();
     }
@@ -897,7 +925,7 @@ impl Workspace {
         match event {
             PdfEvent::Jump(path, line) => self.go_to(path.clone(), Some(line - 1), window, cx),
             PdfEvent::Selected(files) => {
-                if cx.global::<Session>().sync || files.is_empty() {
+                if cx.global::<Session>().settings().sync || files.is_empty() {
                     self.mark_sources(files, window, cx);
                 }
             }
@@ -922,7 +950,7 @@ impl Workspace {
 
     /// 选中正文时，在 PDF 上标出对应的行。每次光标闪烁也会来，所以没有变化就马上返回。
     fn sync_selection(&mut self, tab: &Entity<Tab>, cx: &mut Context<Self>) {
-        if self.pdfs.is_empty() || !cx.global::<Session>().sync {
+        if self.pdfs.is_empty() || !cx.global::<Session>().settings().sync {
             return;
         }
         let (editor, path) = (tab.read(cx).editor.read(cx), tab.read(cx).path.clone());
@@ -964,8 +992,10 @@ impl Workspace {
     }
 
     fn toggle_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sync = !cx.global::<Session>().sync;
-        cx.global_mut::<Session>().sync = sync;
+        self.change_settings(&[Key::Sync], |s| s.sync = !s.sync, window, cx);
+    }
+
+    fn sync_changed(&mut self, sync: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.synced = None;
         if !sync {
             for pdf in &self.pdfs {
@@ -977,13 +1007,10 @@ impl Workspace {
             }
         }
         self.selected_source = None;
-        self.set_state("sync", json!(sync), window, cx);
     }
 
     fn toggle_auto_build(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let auto = !cx.global::<Session>().auto_build;
-        cx.global_mut::<Session>().auto_build = auto;
-        self.set_state("auto_build", json!(auto), window, cx);
+        self.change_settings(&[Key::AutoBuild], |s| s.auto_build = !s.auto_build, window, cx);
     }
 
     /// 标签所在的那一组：组的编号、组里的标签、它是第几个。
@@ -1051,6 +1078,7 @@ impl Workspace {
             path,
             kind: self.kind,
             engine: self.engine,
+            entry: self.entry.clone(),
             main: self.main.clone(),
             references: self.references.read(cx).roots().to_vec(),
             files: files.clone(),
@@ -1091,7 +1119,7 @@ impl Workspace {
             let tab = tab.read(cx);
             tab.dirty() && tab.path.is_some() && !tab.conflict && tab.stamp.is_some()
         };
-        if !ready || self.closing || !cx.global::<Session>().auto_save {
+        if !ready || self.closing || !cx.global::<Session>().settings().auto_save {
             return;
         }
         let tab = tab.clone();
@@ -1102,10 +1130,7 @@ impl Workspace {
     }
 
     fn toggle_auto_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let on = !cx.global::<Session>().auto_save;
-        cx.global_mut::<Session>().auto_save = on;
-        self.set_state("auto_save", on.into(), window, cx);
-        self.refresh_menus(cx);
+        self.change_settings(&[Key::AutoSave], |s| s.auto_save = !s.auto_save, window, cx);
     }
 
     async fn save_steps(
@@ -1190,7 +1215,12 @@ impl Workspace {
                         this.update_library(cx);
                         this.refresh_git(cx);
                     }
-                    let auto = cx.global::<Session>().auto_build && !this.saving_all && !this.closing;
+                    let settings = cx.global::<Session>().settings_file() == Some(&*path);
+                    if settings {
+                        this.reload_settings(window, cx);
+                    }
+                    let auto =
+                        !settings && cx.global::<Session>().settings().auto_build && !this.saving_all && !this.closing;
                     if auto && this.builds_on_save(&path) && !tab.read(cx).reference {
                         this.build(false, window, cx);
                     }
@@ -1294,6 +1324,9 @@ impl Workspace {
                         }
                         Some(loaded) if !dirty => {
                             tab.update(cx, |tab, cx| tab.reload(loaded, window, cx));
+                            if cx.global::<Session>().settings_file() == tab.read(cx).path.as_deref() {
+                                this.reload_settings(window, cx);
+                            }
                             if locked || !tell {
                                 continue;
                             }
@@ -1478,7 +1511,8 @@ impl Workspace {
             return;
         }
         let (text, cursor) = (editor.read(cx).text().to_string(), editor.read(cx).cursor());
-        let Some((before, after)) = complete::close_environment(&text, cursor, language) else { return };
+        let unit = " ".repeat(cx.global::<Session>().settings().tab_width);
+        let Some((before, after)) = complete::close_environment(&text, cursor, language, &unit) else { return };
         self.closing_brace = false;
         editor.update(cx, |e, cx| {
             let at = cursor + before.len();
@@ -1499,39 +1533,17 @@ impl Workspace {
     }
 
     fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wrap = !cx.global::<Session>().wrap;
-        cx.global_mut::<Session>().wrap = wrap;
-        for (_, workspace) in cx.global::<Session>().windows.clone() {
-            let tabs = if workspace == cx.weak_entity() {
-                self.tabs.clone()
-            } else {
-                workspace.read_with(cx, |w, _| w.tabs.clone()).unwrap_or_default()
-            };
-            for tab in tabs {
-                let editor = tab.read(cx).editor.clone();
-                editor.update(cx, |e, cx| e.set_soft_wrap(wrap, window, cx));
-            }
-        }
-        self.set_state("wrap", json!(wrap), window, cx);
+        self.change_settings(&[Key::Wrap], |s| s.wrap = !s.wrap, window, cx);
     }
 
     fn toggle_dark(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dark = !cx.theme().mode.is_dark();
-        Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
-        self.set_state("dark", json!(dark), window, cx);
+        let look = if cx.theme().mode.is_dark() { Look::Light } else { Look::Dark };
+        self.change_settings(&[Key::Theme], |s| s.theme = look, window, cx);
     }
 
     fn switch_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let lang = if i18n::lang() == Lang::Zh { Lang::En } else { Lang::Zh };
-        crate::set_language(lang);
-        self.set_state("lang", json!(lang.code()), window, cx);
-    }
-
-    /// 记住一项设置，并让所有窗口的菜单跟上。
-    fn set_state(&mut self, key: &str, value: serde_json::Value, window: &mut Window, cx: &mut Context<Self>) {
-        let result = cx.global_mut::<Session>().set(key, value);
-        self.report_state(result, window, cx);
-        self.refresh_menus(cx);
+        let language = if i18n::lang() == Lang::Zh { Interface::En } else { Interface::Zh };
+        self.change_settings(&[Key::Language], |s| s.language = language, window, cx);
     }
 
     /// 重建菜单，让所有窗口跟上。
@@ -1587,11 +1599,20 @@ impl Workspace {
     fn kind_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (chosen, detected, this) = (self.kind, self.detected, cx.weak_entity());
         let (latex, engine) = (self.kind() == Kind::Latex, self.engine);
-        Button::new("project-kind")
-            .ghost()
-            .xsmall()
-            .label(fill(t(Msg::ProjectLabel), &[("kind", &kind_name(self.kind()))]))
-            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+        let label = fill(t(Msg::ProjectLabel), &[("kind", &kind_name(self.kind()))]);
+        // 指定的已经删了，就和没指定一样
+        let entry = self.entry.clone().filter(|entry| latex && entry.is_file());
+        let main = entry.clone().or(self.main.clone()).filter(|_| latex);
+        let label = main.map_or(label.clone(), |main| format!("{label} · {}", display_name(&main)));
+        let root = self.root(cx).map(Path::to_owned).unwrap_or_default();
+        let mut mains = self.mains.clone();
+        mains.truncate(MAX_MAINS);
+        if let Some(entry) = entry.clone().filter(|entry| !mains.contains(entry)) {
+            mains.push(entry);
+        }
+        Button::new("project-kind").ghost().xsmall().label(label).dropdown_menu_with_anchor(
+            Anchor::BottomRight,
+            move |menu, _, _| {
                 let item = |label: String, kind: Option<Kind>| {
                     let this = this.clone();
                     PopupMenuItem::new(label).checked(chosen == kind).on_click(move |_, window, cx| {
@@ -1605,6 +1626,17 @@ impl Workspace {
                 if !latex {
                     return menu;
                 }
+                let main = |label: String, choice: Option<PathBuf>| {
+                    let this = this.clone();
+                    PopupMenuItem::new(label).checked(entry == choice).on_click(move |_, window, cx| {
+                        let _ = this.update(cx, |this, cx| this.set_entry(choice.clone(), window, cx));
+                    })
+                };
+                let menu = menu.separator().item(main(t(Msg::ProjectMainAuto).to_owned(), None));
+                let menu = mains.iter().fold(menu, |menu, path| {
+                    let name = path.strip_prefix(&root).unwrap_or(path).display().to_string();
+                    menu.item(main(fill(t(Msg::ProjectMain), &[("name", &name)]), Some(path.clone())))
+                });
                 // 再点一次已经选中的，就回到默认
                 Engine::ALL.into_iter().fold(menu.separator(), |menu, other| {
                     let this = this.clone();
@@ -1617,7 +1649,8 @@ impl Workspace {
                         });
                     }))
                 })
-            })
+            },
+        )
     }
 
     fn document_status(bar: StatusBar, tab: &Tab, cx: &App) -> StatusBar {
@@ -1761,6 +1794,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ToggleComment, window, cx| this.toggle_comment(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleWrap, window, cx| this.toggle_wrap(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleDark, window, cx| this.toggle_dark(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &FontLarger, window, cx| this.zoom(Some(1.), window, cx)))
+            .on_action(cx.listener(|this, _: &FontSmaller, window, cx| this.zoom(Some(-1.), window, cx)))
+            .on_action(cx.listener(|this, _: &FontReset, window, cx| this.zoom(None, window, cx)))
             .on_action(cx.listener(|this, _: &SwitchLanguage, window, cx| this.switch_language(window, cx)))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.open_paths(paths.paths().to_vec(), window, cx);

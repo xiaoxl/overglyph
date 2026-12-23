@@ -11,6 +11,8 @@ use lsp_types::{CompletionContext, CompletionItem, CompletionResponse, Completio
 use overglyph_core::complete::{Document, Index, Suggestion, complete, worth_asking};
 use overglyph_core::language::Language;
 
+use crate::session::Session;
+
 /// 一个窗口的标签共用的：项目里有哪些名字和文件。
 #[derive(Default)]
 pub struct Library {
@@ -60,10 +62,11 @@ impl CompletionProvider for Completer {
             return Task::ready(Ok(CompletionResponse::Array(vec![])));
         }
         let rope = text.clone();
+        let unit = " ".repeat(cx.global::<Session>().settings().tab_width);
         cx.background_spawn(async move {
             let text = rope.to_string();
             let (path, base) = (path.as_deref(), base.as_deref());
-            let found = complete(&Document { text: &text, cursor: offset, language, path, base }, &index);
+            let found = complete(&Document { text: &text, cursor: offset, language, path, base, unit: &unit }, &index);
             Ok(CompletionResponse::Array(found.into_iter().map(|s| item(s, &rope)).collect()))
         })
     }

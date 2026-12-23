@@ -10,6 +10,7 @@ pub mod math;
 pub mod preview;
 pub mod problems;
 pub mod session;
+pub mod settings;
 pub mod sidebar;
 pub mod syntax;
 pub mod watch;
@@ -19,10 +20,11 @@ pub mod workspace;
 use std::path::PathBuf;
 
 use gpui_kit::component::notification::NotificationType;
-use gpui_kit::component::{Theme, ThemeMode, TitleBar};
+use gpui_kit::component::{Theme, TitleBar};
 use gpui_kit::*;
 use i18n::{Lang, Msg, fill, t};
 use overglyph_core::recovery::{Orphan, Recovery};
+use overglyph_core::settings::Problem;
 
 use session::{Session, path_from};
 use workspace::Workspace;
@@ -56,14 +58,10 @@ pub fn set_language(lang: Lang) {
 /// 准备好命令、语法、主题和共用的状态。要在 `gpui_kit::init` 之后调用。
 pub fn init(session: Session, cx: &mut App) {
     syntax::register();
-    let lang = session.get("lang").and_then(|v| v.as_str()).map(str::to_owned).or_else(sys_locale::get_locale);
-    set_language(lang.map_or(Lang::Zh, |l| Lang::from_code(&l)));
-    if let Some(dark) = session.get("dark").and_then(serde_json::Value::as_bool) {
-        Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
-    }
+    cx.set_global(session);
+    settings::apply_look(cx);
     // 网页会盖住右边的提示
     Theme::global_mut(cx).notification.placement = Anchor::BottomLeft;
-    cx.set_global(session);
     actions::bind_keys(cx);
     actions::set_menus(cx);
 
@@ -124,8 +122,9 @@ pub fn open_window(cx: &mut App, ready: impl FnOnce(&mut Workspace, &mut Window,
 }
 
 /// 第一个窗口：找回上次没保存的内容，再打开命令行给的文件；没给就打开上次的。
-pub fn start(paths: Vec<PathBuf>, orphans: Vec<Orphan>, errors: Vec<String>, cx: &mut App) {
+pub fn start(paths: Vec<PathBuf>, orphans: Vec<Orphan>, errors: Vec<String>, problems: Vec<Problem>, cx: &mut App) {
     open_window(cx, move |workspace, window, cx| {
+        workspace.report_settings(&problems, window, cx);
         for error in errors {
             let text = fill(t(Msg::NoticeStateFailed), &[("error", &error)]);
             workspace.notify_user(NotificationType::Warning, text, window, cx);
@@ -166,9 +165,9 @@ pub fn recovery_dir(dirs: &host::dirs::AppDirs) -> PathBuf {
 }
 
 /// 读程序状态和恢复文件。出错时程序照样能用，只把原因告诉用户。
-pub fn load_session() -> (Session, Vec<Orphan>, Vec<String>) {
+pub fn load_session() -> (Session, Vec<Orphan>, Vec<String>, Vec<Problem>) {
     let Some(dirs) = host::dirs::app_dirs() else {
-        return (Session::new(None, None), vec![], vec![]);
+        return (Session::new(None, None), vec![], vec![], vec![]);
     };
     let mut errors = vec![];
     let state = match host::state::State::load(dirs.data.join(host::dirs::STATE)) {
@@ -192,5 +191,7 @@ pub fn load_session() -> (Session, Vec<Orphan>, Vec<String>) {
     };
     let mut session = Session::new(state, recovery);
     session.watch = true;
-    (session, orphans, errors)
+    session.ask = true;
+    let problems = session.use_settings(dirs.config.join(settings::FILE));
+    (session, orphans, errors, problems)
 }

@@ -109,6 +109,9 @@ pub struct Project {
     /// 用户指定的 LaTeX 引擎；没有指定就按文件和 `.latexmkrc`，再没有就用 LuaLaTeX。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<Engine>,
+    /// 用户指定的 LaTeX 主文件；没有指定就看正在写哪个。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<PathBuf>,
     /// 上次编译的 LaTeX 主文件。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main: Option<PathBuf>,
@@ -123,7 +126,7 @@ pub struct Project {
 impl Project {
     /// 第一次打开的项目。
     pub fn new(path: PathBuf) -> Project {
-        Project { path, kind: None, engine: None, main: None, references: vec![], files: vec![] }
+        Project { path, kind: None, engine: None, entry: None, main: None, references: vec![], files: vec![] }
     }
 }
 

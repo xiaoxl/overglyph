@@ -9,8 +9,10 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use host::state::State;
+use overglyph_core::file::{self, Format};
 use overglyph_core::project::{self, Project};
 use overglyph_core::recovery::{Draft, Orphan, Recovery};
+use overglyph_core::settings::{Interface, Key, Look, Problem, Settings};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -26,20 +28,17 @@ pub struct Session {
     pub recovery: Option<Drafts>,
     /// 打开着的窗口。
     pub windows: Vec<(AnyWindowHandle, WeakEntity<Workspace>)>,
-    /// 是否自动换行。
-    pub wrap: bool,
+    settings: Settings,
+    /// 设置文件；没有就只在这次运行里有效。
+    settings_file: Option<PathBuf>,
+    /// 上次读到或写下的设置文件内容。
+    settings_text: Option<String>,
     /// 打开过的项目，最近的在前。
     projects: Vec<Project>,
-    /// 保存时自动编译。
-    pub auto_build: bool,
-    /// 停止输入后自动保存。
-    pub auto_save: bool,
-    /// 打开 Markdown 时自动显示预览。
-    pub preview: bool,
-    /// 选中时标出正文和 PDF 里对应的行。
-    pub sync: bool,
     /// 盯着打开的文件夹，自动发现变化。测试里不开。
     pub watch: bool,
+    /// 打开文件夹时问要不要信任。测试里不开。
+    pub ask: bool,
     next_id: u64,
 }
 
@@ -48,24 +47,72 @@ impl Global for Session {}
 impl Session {
     /// `state` 和 `recovery` 可以没有，那时不记住状态、不能恢复。
     pub fn new(state: Option<State>, recovery: Option<Recovery>) -> Session {
-        let on = |key: &str| state.as_ref().and_then(|s| s.get(key)?.as_bool()).unwrap_or(true);
-        let (wrap, auto_build, sync) = (on("wrap"), on("auto_build"), on("sync"));
+        let settings = state.as_ref().map(old_settings).unwrap_or_default();
         // 有一条读不懂，不影响其他的
         let projects = state.as_ref().and_then(|s| s.get("projects")?.as_array()).into_iter().flatten();
         let projects = projects.filter_map(|p| serde_json::from_value(p.clone()).ok()).collect();
         Session {
-            preview: on("preview"),
-            auto_save: on("auto_save"),
-            auto_build,
-            sync,
+            settings,
+            settings_file: None,
+            settings_text: None,
             projects,
             state,
             recovery: recovery.map(Drafts::start),
             windows: vec![],
-            wrap,
             watch: false,
+            ask: false,
             next_id: 0,
         }
+    }
+
+    /// 现在的设置。
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// 设置文件在哪里。
+    pub fn settings_file(&self) -> Option<&Path> {
+        self.settings_file.as_deref()
+    }
+
+    /// 从这个文件读设置，以后也存在这里；返回里面的问题。
+    pub fn use_settings(&mut self, file: PathBuf) -> Vec<Problem> {
+        self.settings_file = Some(file);
+        self.load_settings().unwrap_or_default()
+    }
+
+    /// 重新读设置文件，返回里面的问题；读不到或者没有变时是 `None`。
+    pub fn load_settings(&mut self) -> Option<Vec<Problem>> {
+        let text = file::load(self.settings_file.as_deref()?).ok()?.text;
+        if self.settings_text.as_ref() == Some(&text) {
+            return None;
+        }
+        let (settings, problems) = self.settings.read(&text);
+        (self.settings, self.settings_text) = (settings, Some(text));
+        Some(problems)
+    }
+
+    /// 改几项设置并存进文件。没存成时，这次运行里仍然有效。
+    pub fn change_settings(&mut self, keys: &[Key], change: impl FnOnce(&mut Settings)) -> io::Result<()> {
+        // 用户可能刚在别处改过，先读进来
+        self.load_settings();
+        change(&mut self.settings);
+        let Some(path) = &self.settings_file else { return Ok(()) };
+        let (text, format) = match file::load(path) {
+            Ok(loaded) => (loaded.text, loaded.format),
+            Err(file::LoadError::Io(e)) if e.kind() == io::ErrorKind::NotFound => (String::new(), Format::default()),
+            Err(e) => return Err(io::Error::other(e.to_string())),
+        };
+        let new = self.settings.write(&text, keys, crate::settings::help);
+        let new = new.ok_or_else(|| io::Error::other(i18n::t(i18n::Msg::SettingsBroken)))?;
+        if new != text {
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            file::save(path, &new, format)?;
+        }
+        self.settings_text = Some(new);
+        Ok(())
     }
 
     /// 文档的编号，一次运行内不重复。
@@ -120,6 +167,22 @@ impl Session {
         self.set("trusted", trusted)
     }
 
+    /// 刚打开这个文件夹，要不要问信不信任。说过不信任的不再问；
+    /// 用户的主文件夹和整个磁盘范围太大，也不主动问。
+    pub fn should_ask_trust(&self, folder: &Path) -> bool {
+        let wide = folder.parent().is_none() || std::env::home_dir().is_some_and(|home| home == folder);
+        self.ask && !wide && !self.trusts(folder) && !self.folders("declined").iter().any(|other| other == folder)
+    }
+
+    /// 记住用户不信任这个文件夹，下次打开不再问。
+    pub fn decline_trust(&mut self, folder: &Path) -> io::Result<()> {
+        let mut folders = self.folders("declined");
+        if !folders.iter().any(|other| other == folder) {
+            folders.push(folder.to_owned());
+        }
+        self.set("declined", folders)
+    }
+
     fn folders(&self, key: &str) -> Vec<PathBuf> {
         self.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(path_from).collect()
     }
@@ -144,6 +207,26 @@ impl Session {
     /// 恢复功能现在是不是好的。
     pub fn recovery_works(&self) -> bool {
         self.recovery.as_ref().is_some_and(|r| !r.failed.load(Ordering::Relaxed))
+    }
+}
+
+/// 以前的版本把这些选择记在程序状态里。
+fn old_settings(state: &State) -> Settings {
+    let on = |key: &str| state.get(key).and_then(Value::as_bool);
+    let language = state.get("lang").and_then(Value::as_str);
+    Settings {
+        wrap: on("wrap").unwrap_or(true),
+        auto_build: on("auto_build").unwrap_or(true),
+        auto_save: on("auto_save").unwrap_or(true),
+        preview: on("preview").unwrap_or(true),
+        sync: on("sync").unwrap_or(true),
+        theme: on("dark").map_or(Look::Auto, |dark| if dark { Look::Dark } else { Look::Light }),
+        language: match language {
+            Some("zh") => Interface::Zh,
+            Some("en") => Interface::En,
+            _ => Interface::Auto,
+        },
+        ..Settings::default()
     }
 }
 

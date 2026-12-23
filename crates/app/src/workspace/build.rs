@@ -32,8 +32,8 @@ enum Stopped {
     Because(String),
 }
 
-fn latex(main: &Path, engine: Option<Engine>, cancel: &Cancel) -> Result<Built, Stopped> {
-    let output = build::run(main, target::engine(main, engine), cancel).map_err(|e| match e {
+fn latex(main: &Path, engine: Option<Engine>, usual: Engine, cancel: &Cancel) -> Result<Built, Stopped> {
+    let output = build::run(main, target::engine(main, engine, usual), cancel).map_err(|e| match e {
         build::Failure::NoLatexmk => Stopped::Because(t(Msg::NoticeNoLatexmk).to_owned()),
         build::Failure::NoPerl => Stopped::Because(t(Msg::NoticeNoPerl).to_owned()),
         build::Failure::Cancelled => Stopped::Cancelled,
@@ -117,6 +117,8 @@ impl Workspace {
         let active = active.filter(|_| !self.active_is_reference(cx));
         let (root, last, chosen, kind) =
             (self.root(cx).map(Path::to_owned), self.main.clone(), self.engine, self.kind());
+        let entry = self.entry.clone();
+        let usual = cx.global::<Session>().settings().latex_engine;
         // 正在编译的已经过时
         self.cancel.cancel();
         let cancel = Cancel::default();
@@ -136,7 +138,9 @@ impl Workspace {
                 Job::Latex => {
                     // 普通文件夹里只编译正在写的这个
                     let search = root.clone().filter(|_| kind == Kind::Latex);
-                    let find = async move { target::main_file(active.as_deref(), search.as_deref(), last.as_deref()) };
+                    let find = async move {
+                        target::main_file(entry.as_deref(), active.as_deref(), search.as_deref(), last.as_deref())
+                    };
                     cx.background_spawn(find).await
                 }
             };
@@ -176,7 +180,7 @@ impl Workspace {
                 let cancel = cancel.clone();
                 async move {
                     match job {
-                        Job::Latex => latex(&main, chosen, &cancel),
+                        Job::Latex => latex(&main, chosen, usual, &cancel),
                         _ => render(&main, &cancel),
                     }
                 }
@@ -209,33 +213,40 @@ impl Workspace {
     ) -> Result<bool> {
         let folder = root.filter(|root| project::contains(root, main));
         let folder = folder.or_else(|| main.parent().map(Path::to_owned)).unwrap_or_default();
+        if this.update(cx, |_, cx| cx.global::<Session>().trusts(main))? {
+            return Ok(true);
+        }
+        if asked { Self::prompt_trust(this, &folder, cx).await } else { Ok(false) }
+    }
+
+    async fn prompt_trust(this: &WeakEntity<Self>, folder: &Path, cx: &mut AsyncWindowContext) -> Result<bool> {
         let answer = this.update_in(cx, |_, window, cx| {
-            if cx.global::<Session>().trusts(main) {
-                return Some(None);
-            }
-            asked.then(|| {
-                Some(window.prompt(
-                    PromptLevel::Warning,
-                    &fill(t(Msg::PromptTrust), &[("name", &display_name(&folder))]),
-                    Some(&fill(t(Msg::PromptTrustDetail), &[("path", &folder.display())])),
-                    &[PromptButton::ok(t(Msg::PromptTrustOk)), PromptButton::cancel(t(Msg::PromptCancel))],
-                    cx,
-                ))
-            })
+            window.prompt(
+                PromptLevel::Warning,
+                &fill(t(Msg::PromptTrust), &[("name", &display_name(folder))]),
+                Some(&fill(t(Msg::PromptTrustDetail), &[("path", &folder.display())])),
+                &[PromptButton::ok(t(Msg::PromptTrustOk)), PromptButton::cancel(t(Msg::PromptTrustNo))],
+                cx,
+            )
         })?;
-        match answer {
-            None => Ok(false),
-            Some(None) => Ok(true),
-            Some(Some(answer)) => {
-                if answer.await != Ok(0) {
-                    return Ok(false);
-                }
-                this.update_in(cx, |this, window, cx| {
-                    let result = cx.global_mut::<Session>().trust(&folder);
-                    this.report_state(result, window, cx);
-                })?;
-                Ok(true)
-            }
+        let trusted = answer.await == Ok(0);
+        this.update_in(cx, |this, window, cx| {
+            let session = cx.global_mut::<Session>();
+            let result = if trusted { session.trust(folder) } else { session.decline_trust(folder) };
+            this.report_state(result, window, cx);
+            this.refresh_git(cx);
+        })?;
+        Ok(trusted)
+    }
+
+    /// 刚打开一个项目：还没说过信不信任就问一次，编译和 Git 都不用再问。
+    pub(super) fn welcome_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = self.root(cx).map(Path::to_owned) else { return };
+        if cx.global::<Session>().should_ask_trust(&folder) {
+            cx.spawn_in(window, async move |this, cx| {
+                let _ = Self::prompt_trust(&this, &folder, cx).await;
+            })
+            .detach();
         }
     }
 

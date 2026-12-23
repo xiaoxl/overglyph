@@ -11,8 +11,8 @@ fn main() {
     let paths = std::env::args_os().skip(1).map(Into::into).collect();
     gpui_kit::application().with_assets(overglyph::Icons).run(move |cx| {
         gpui_kit::init(cx);
-        let (session, orphans, errors) = overglyph::load_session();
+        let (session, orphans, errors, problems) = overglyph::load_session();
         overglyph::init(session, cx);
-        overglyph::start(paths, orphans, errors, cx);
+        overglyph::start(paths, orphans, errors, problems, cx);
     });
 }

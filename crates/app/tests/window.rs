@@ -46,9 +46,12 @@ impl App0 {
         state.set("preview", false.into()).unwrap();
         // 只在测它的时候打开，免得别的测试等着等着就存了
         state.set("auto_save", false.into()).unwrap();
+        state.set("lang", "zh".into()).unwrap();
         cx.update(|cx| {
             gpui_kit::init(cx);
-            overglyph::init(Session::new(Some(state), Some(recovery)), cx);
+            let mut session = Session::new(Some(state), Some(recovery));
+            session.use_settings(dir.path().join("settings.toml"));
+            overglyph::init(session, cx);
         });
         overglyph::set_language(Lang::Zh);
         let (window, workspace) = new_window(cx);
@@ -425,8 +428,12 @@ async fn view_options_are_remembered(cx: &mut TestAppContext) {
     app.act(cx, ToggleSidebar);
 
     let state = host::state::State::load(app.dir.path().join("state.json")).unwrap().state;
-    assert_eq!(state.get("dark").and_then(|v| v.as_bool()), Some(!dark));
-    assert_eq!(state.get("wrap").and_then(|v| v.as_bool()), Some(false));
+    let settings = std::fs::read_to_string(app.dir.path().join("settings.toml")).unwrap();
+    assert!(settings.contains(if dark { "theme = \"light\"" } else { "theme = \"dark\"" }), "{settings}");
+    assert!(
+        settings.contains("wrap = false") && settings.contains("auto_save = false"),
+        "以前的选择也搬过来：{settings}"
+    );
     assert!(state.get("files").unwrap().to_string().contains("a.md"));
     let left_open = app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_dock_open(DockPlacement::Left));
     assert!(!left_open);
@@ -633,7 +640,7 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     app.act(cx, Save);
     assert!(!cx.has_pending_prompt(), "保存时不问要不要信任");
     app.act(cx, Build);
-    cx.simulate_prompt_answer(t(Msg::PromptCancel));
+    cx.simulate_prompt_answer(t(Msg::PromptTrustNo));
     cx.run_until_parked();
     assert!(!main.with_file_name("out").exists());
 
@@ -1239,4 +1246,98 @@ async fn runs_git_only_where_allowed(cx: &mut TestAppContext) {
     assert!(allowed(cx));
     // 记住了，下次不再问
     assert!(cx.read(|cx| cx.global::<Session>().allows_git()(&dir)));
+}
+
+#[gpui_kit::test]
+async fn follows_the_settings_file(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let path = app.dir.path().join("settings.toml");
+    let folder = app.dir.path().join("项目");
+    std::fs::create_dir(&folder).unwrap();
+    app.open(cx, &[&folder]);
+    app.act(cx, OpenSettings);
+    let text = app.text(cx);
+    assert!(text.contains("# 自动换行\nwrap = true") && text.contains("auto_save = false"), "{text}");
+    let locked = app.active(cx).read_with(cx, |tab, _| tab.locked());
+    assert!(!locked, "设置文件在项目以外，也能直接改");
+
+    let write = |app: &App0, cx: &mut TestAppContext, text: &str| {
+        let editor = app.active(cx).read_with(cx, |tab, _| tab.editor.clone());
+        app.update(cx, |_, window, cx| editor.update(cx, |e, cx| e.set_value(text.to_owned(), window, cx)));
+        app.act(cx, Save);
+    };
+    let font = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let theme = gpui_kit::component::ActiveTheme::theme(cx);
+            (theme.mono_font_family.to_string(), theme.mono_font_size, theme.mode.is_dark())
+        })
+    };
+    write(
+        &app,
+        cx,
+        "# 我的\neditor_font = \"Consolas\"\neditor_font_size = 20\ntheme = \"dark\"\ntab_width = 4\nauto_save = false\n",
+    );
+    assert_eq!(font(cx), ("Consolas".to_owned(), px(20.), true));
+
+    // 写错一项，别的照样生效，这一项保持原样
+    write(&app, cx, "editor_font_size = \"大\"\ntheme = \"light\"\ntab_width = 4\nauto_save = false\n");
+    let (name, size, dark) = font(cx);
+    assert_eq!((name == "Consolas", size, dark), (false, px(20.), false));
+
+    app.act(cx, FontLarger);
+    assert_eq!(font(cx).1, px(21.));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("editor_font_size = 21\ntheme = \"light\"\n"), "{text}");
+    assert!(app.text(cx).starts_with("editor_font_size = 21\n"), "打开着的设置文件跟上");
+    app.act(cx, FontReset);
+    assert_eq!(font(cx).1, px(14.));
+}
+
+#[gpui_kit::test]
+async fn asks_once_whether_to_trust_a_folder(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let p = app.projects();
+    cx.update(|cx| cx.global_mut::<Session>().ask = true);
+    let trusted = |cx: &mut TestAppContext, path: &Path| cx.read(|cx| cx.global::<Session>().trusts(path));
+
+    app.open(cx, &[&p.a]);
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    cx.run_until_parked();
+    assert!(trusted(cx, &p.a) && cx.read(|cx| cx.global::<Session>().allows_git()(&p.a)), "Git 也不用再问");
+
+    app.open(cx, &[&p.b]);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustNo));
+    cx.run_until_parked();
+    assert!(!trusted(cx, &p.b));
+    app.open(cx, &[&p.a]);
+    app.open(cx, &[&p.b]);
+    assert!(!cx.has_pending_prompt(), "回答过就不再问");
+}
+
+#[gpui_kit::test]
+async fn builds_the_main_file_the_user_chose(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    let root = app.dir.path().join("p");
+    std::fs::create_dir(&root).unwrap();
+    let text = "\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n";
+    let (paper, slides) = (app.file("p/paper.tex", text), app.file("p/slides.tex", text));
+    cx.update(|cx| cx.global_mut::<Session>().trust(&root)).unwrap();
+    app.open(cx, &[&root, &slides]);
+    let files = app.workspace.read_with(cx, |w, _| w.files().clone());
+    files.update(cx, |_, cx| cx.emit(FilesEvent::SetMain(paper.clone())));
+    cx.run_until_parked();
+    app.act(cx, Build);
+    settle(cx);
+    assert!(root.join("out/paper.pdf").exists() && !root.join("out/slides.pdf").exists(), "写着别的也编译指定的");
+    let saved = cx.read(|cx| cx.global::<Session>().project(&root).unwrap().entry.clone());
+    assert_eq!(saved, Some(paper));
+
+    app.update(cx, |w, window, cx| w.set_entry(None, window, cx));
+    app.act(cx, Build);
+    settle(cx);
+    assert!(root.join("out/slides.pdf").exists(), "自动：编译正在写的");
 }

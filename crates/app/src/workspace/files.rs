@@ -41,7 +41,7 @@ impl Workspace {
     /// 后台重新看一遍项目里的标签、文献和文件，给补全用。
     pub(super) fn update_library(&mut self, cx: &mut Context<Self>) {
         let root = self.root(cx).map(Path::to_owned);
-        let (old, main) = (self.library.borrow().index.clone(), self.main.clone());
+        let (old, main) = (self.library.borrow().index.clone(), self.entry.clone().or(self.main.clone()));
         let work = cx.background_spawn(async move {
             let index = root.as_ref().map(|root| old.refresh(root)).unwrap_or_default();
             let main = main.or_else(|| project::main_files(root.as_ref()?).into_iter().next());
@@ -86,7 +86,7 @@ impl Workspace {
                 tab.update(cx, |tab, cx| tab.moved(path, cx));
             }
         }
-        for path in [&mut self.main, &mut self.rendered] {
+        for path in [&mut self.main, &mut self.entry, &mut self.rendered] {
             if let Some(new) = path.as_deref().and_then(moved) {
                 *path = Some(new);
             }

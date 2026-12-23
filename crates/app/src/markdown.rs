@@ -288,7 +288,7 @@ impl MarkdownView {
             .child(
                 button("markdown-sync")
                     .label(t(Msg::PdfSync))
-                    .selected(cx.global::<Session>().sync)
+                    .selected(cx.global::<Session>().settings().sync)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSync), cx)),
             )
     }

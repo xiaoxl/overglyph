@@ -61,6 +61,7 @@ jobs:
           mkdir Overglyph
           cp target/release/overglyph.exe Overglyph/Overglyph.exe
           cp LICENSE, NOTICE Overglyph/
+          python .github/licenses.py Overglyph/THIRD-PARTY-LICENSES.txt
       - uses: actions/upload-artifact@v4
         with:
           name: Overglyph-windows-x64

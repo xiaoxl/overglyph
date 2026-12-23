@@ -32,8 +32,16 @@ fn magic(path: &Path, names: &[&str]) -> Option<String> {
     None
 }
 
-/// 用户正在写 `active` 时应该编译哪个主文件。`last` 是上次编译的。
-pub fn main_file(active: Option<&Path>, root: Option<&Path>, last: Option<&Path>) -> Option<PathBuf> {
+/// 用户正在写 `active` 时应该编译哪个主文件。`entry` 是用户指定的，只要还在就总是它；`last` 是上次编译的。
+pub fn main_file(
+    entry: Option<&Path>,
+    active: Option<&Path>,
+    root: Option<&Path>,
+    last: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(entry) = entry.filter(|p| p.is_file()) {
+        return Some(entry.to_owned());
+    }
     let active = active.filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("tex")));
     if let Some(active) = active {
         if let Some(main) = magic(active, &["root"]) {
@@ -57,8 +65,8 @@ pub(crate) fn latexmkrc(main: &Path) -> String {
     texts.map(|text| String::from_utf8_lossy(&text).into_owned()).collect::<Vec<_>>().join("\n")
 }
 
-/// 用哪个引擎。`None` 表示项目的 `.latexmkrc` 自己有规定，不要干涉。
-pub fn engine(main: &Path, chosen: Option<Engine>) -> Option<Engine> {
+/// 用哪个引擎；都没有说时用 `usual`。`None` 表示项目的 `.latexmkrc` 自己有规定，不要干涉。
+pub fn engine(main: &Path, chosen: Option<Engine>, usual: Engine) -> Option<Engine> {
     let named = magic(main, &["program", "ts-program"]).and_then(|name| match name.to_ascii_lowercase().as_str() {
         "lualatex" => Some(Engine::LuaLatex),
         "xelatex" => Some(Engine::XeLatex),
@@ -67,7 +75,7 @@ pub fn engine(main: &Path, chosen: Option<Engine>) -> Option<Engine> {
     });
     let decided = named.or(chosen);
     let own = || latexmkrc(main).lines().any(|l| l.trim_start().starts_with("$pdf_mode"));
-    if decided.is_none() && own() { None } else { Some(decided.unwrap_or_default()) }
+    if decided.is_none() && own() { None } else { Some(decided.unwrap_or(usual)) }
 }
 
 #[cfg(test)]
@@ -88,14 +96,17 @@ mod tests {
         let main = file("main.tex", "\\documentclass{article}");
         let chapter = file("ch/one.tex", "一章");
         let marked = file("ch/two.tex", "%% 说明\n% !TeX root = ../a-slides.tex\n");
-        let find = |active: Option<&Path>, last: Option<&Path>| main_file(active, Some(d), last);
+        let find = |active: Option<&Path>, last: Option<&Path>| main_file(None, active, Some(d), last);
         assert_eq!(find(None, None).as_ref(), Some(&main), "名字叫 main 的优先");
         assert_eq!(find(Some(&slides), None).as_ref(), Some(&slides), "正在写的就是主文件");
         assert_eq!(find(Some(&chapter), Some(&slides)).as_ref(), Some(&slides), "接着上次的");
         assert_eq!(find(Some(&chapter), Some(&d.join("删了.tex"))).as_ref(), Some(&main));
         let found = find(Some(&marked), None).unwrap();
         assert_eq!(found.canonicalize().unwrap(), slides.canonicalize().unwrap());
-        assert_eq!(main_file(Some(&chapter), None, None), None);
+        assert_eq!(main_file(None, Some(&chapter), None, None), None);
+        let fixed = |entry: &Path| main_file(Some(entry), Some(&slides), Some(d), None);
+        assert_eq!(fixed(&main).as_ref(), Some(&main), "指定了就总是它");
+        assert_eq!(fixed(&d.join("删了.tex")).as_ref(), Some(&slides));
     }
 
     #[test]
@@ -103,11 +114,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let main = dir.path().join("a.tex");
         std::fs::write(&main, "\\documentclass{article}").unwrap();
-        assert_eq!(engine(&main, None), Some(Engine::LuaLatex));
+        assert_eq!(engine(&main, None, Engine::LuaLatex), Some(Engine::LuaLatex));
+        assert_eq!(engine(&main, None, Engine::XeLatex), Some(Engine::XeLatex));
         std::fs::write(dir.path().join(".latexmkrc"), "# x\n$pdf_mode = 5;\n").unwrap();
-        assert_eq!(engine(&main, None), None);
-        assert_eq!(engine(&main, Some(Engine::PdfLatex)), Some(Engine::PdfLatex));
+        assert_eq!(engine(&main, None, Engine::LuaLatex), None);
+        assert_eq!(engine(&main, Some(Engine::PdfLatex), Engine::LuaLatex), Some(Engine::PdfLatex));
         std::fs::write(&main, "% !TEX program = XeLaTeX\n").unwrap();
-        assert_eq!(engine(&main, Some(Engine::PdfLatex)), Some(Engine::XeLatex), "文件里写的优先");
+        assert_eq!(engine(&main, Some(Engine::PdfLatex), Engine::LuaLatex), Some(Engine::XeLatex), "文件里写的优先");
     }
 }

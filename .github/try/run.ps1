@@ -30,7 +30,8 @@ Push-Location C:\work\warm; latexmk -lualatex -outdir=out -synctex=1 -interactio
 New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\triscript\data" | Out-Null
 [IO.File]::WriteAllText("$env:LOCALAPPDATA\triscript\data\state.json", '{"lang":"zh"}')
 $app = Start-Process app/Overglyph.exe -ArgumentList "`"$dir`"", "`"$tex`"" -PassThru
-Start-Sleep 7
+foreach ($i in 1..100) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
+Start-Sleep 2; Shot "0trust"; Keys "{ENTER}" 2000
 Keys "^{HOME}"; Keys "{DOWN}{DOWN}{END}" 300; Keys "{ENTER}" 300
 Keys "\begin{{}center{}}" 800; Keys "Inside" 3500
 [IO.File]::WriteAllText("$dir\main.pdf", "old")
@@ -39,9 +40,7 @@ Keys "^/" 3500
 "---- 注释"; Get-Content $tex; Shot "2comment"
 Keys "^/" 3500
 "---- 取消"; Get-Content $tex
-$watch = [Diagnostics.Stopwatch]::StartNew(); Keys "^%b" 0
-while ([U.M]::FindWindow("#32770", "Warning") -eq [IntPtr]::Zero -and $watch.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 50 }
-"确认框等了 $($watch.ElapsedMilliseconds) 毫秒"; Start-Sleep 1; Keys "{ENTER}"
+Keys "^%b"
 foreach ($i in 1..60) { if (Test-Path "$out\main.synctex.gz") { break }; Start-Sleep 1 }
 Start-Sleep 7
 "---- 编译等了 $i 秒"; Get-ChildItem $dir -Recurse -File | ForEach-Object { $_.FullName }
@@ -69,5 +68,14 @@ git -C $dir remote add origin C:\work\r.git
 Click 420 128; Keys "^+g" 3000
 Click 199 86; Start-Sleep 5; Shot "10push"
 git -C C:\work\r.git log --oneline --all; git -C C:\work\r.git branch
+"==== 设置"
+Keys "^," 3000; Shot "11settings"
+$file = Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter settings.toml -ErrorAction SilentlyContinue | Where-Object FullName -like "*overglyph*" | Select-Object -First 1
+$file.FullName; $text = [IO.File]::ReadAllText($file.FullName); "CRLF: " + $text.Contains("`r`n")
+[IO.File]::WriteAllText($file.FullName, $text.Replace('theme = "auto"', 'theme = "dark"').Replace('editor_font = ""', 'editor_font = "Consolas"'))
+Start-Sleep 4; Shot "12dark"
+Keys "^{TAB}" 1000; Keys "^{=}" 300; Keys "^{=}" 1500; Shot "13larger"
+Select-String -Path $file.FullName -Pattern "editor_font_size =", "theme ="
 Stop-Process -Id $app.Id
+Get-ChildItem app | ForEach-Object { "$($_.Name) $($_.Length)" }
 "旧文件夹还在: " + (Test-Path "$env:LOCALAPPDATA\triscript\data"); Get-ChildItem "$env:LOCALAPPDATA\overglyph\data" | ForEach-Object { $_.Name }

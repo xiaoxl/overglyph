@@ -109,8 +109,7 @@ impl Workspace {
     }
 
     fn remember_markdown(&mut self, show: bool, window: &mut Window, cx: &mut Context<Self>) {
-        cx.global_mut::<Session>().preview = show;
-        self.set_state("preview", json!(show), window, cx);
+        self.change_settings(&[Key::Preview], |s| s.preview = show, window, cx);
     }
 
     /// 让预览跟上当前标签：是 Markdown 就显示它，没有打开着的 Markdown 时关掉。
@@ -125,7 +124,7 @@ impl Workspace {
         let Some(tab) = self.active.clone().filter(|tab| previewable(tab.read(cx))) else { return };
         let view = match &self.markdown {
             Some(view) => view.clone(),
-            None if cx.global::<Session>().preview => {
+            None if cx.global::<Session>().settings().preview => {
                 let view = cx.new(MarkdownView::new);
                 self._subscriptions.push(cx.subscribe_in(&view, window, Self::on_markdown));
                 self.markdown = Some(view.clone());
@@ -153,7 +152,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let sync = cx.global::<Session>().sync;
+        let sync = cx.global::<Session>().settings().sync;
         let Some(tab) = self.markdown_tab(cx) else {
             if matches!(event, MarkdownEvent::Closed) && self.markdown.as_ref() == Some(view) {
                 self.markdown = None;
@@ -198,7 +197,7 @@ impl Workspace {
         let Some(view) = self.markdown.clone().filter(|view| view.read(cx).source() == Some(tab.entity_id())) else {
             return;
         };
-        if !cx.global::<Session>().sync {
+        if !cx.global::<Session>().settings().sync {
             return;
         }
         let id = tab.entity_id();

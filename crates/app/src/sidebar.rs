@@ -67,6 +67,8 @@ pub enum FilesEvent {
     Listed,
     /// 打开文件。
     Open(PathBuf),
+    /// 指定这个文件为 LaTeX 主文件。
+    SetMain(PathBuf),
     /// 在旁边打开文件。
     OpenBeside(PathBuf),
     /// 把文件复制到当前项目。
@@ -288,6 +290,9 @@ impl Files {
                 found.push(command(Msg::FilesRemoveReference, FilesEvent::RemoveReference));
             }
         } else {
+            if !is_dir && path.extension().is_some_and(|x| x.eq_ignore_ascii_case("tex")) {
+                found.push(command(Msg::FilesSetMain, FilesEvent::SetMain));
+            }
             let dir = if is_dir { Some(path) } else { path.parent() }.unwrap_or(path).to_owned();
             for (msg, new_dir) in [(Msg::FilesNewFile, false), (Msg::FilesNewFolder, true)] {
                 let dir = dir.clone();

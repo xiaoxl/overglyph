@@ -22,12 +22,10 @@ use overglyph_core::recovery::Draft;
 use crate::complete::{Completer, Library, Place};
 use crate::preview::mark_color;
 use crate::session::Session;
+use crate::settings::tab_size;
 
 /// 停止输入多久后写恢复文件。
 const DRAFT_DELAY: Duration = Duration::from_secs(1);
-
-/// 停止输入多久后自动保存。
-const SAVE_DELAY: Duration = Duration::from_secs(2);
 
 /// 文档从哪里来。
 pub enum Source {
@@ -112,7 +110,7 @@ impl Tab {
     /// 建一个标签。
     pub fn new(source: Source, library: Rc<RefCell<Library>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let id = cx.global_mut::<Session>().next_id();
-        let wrap = cx.global::<Session>().wrap;
+        let settings = cx.global::<Session>().settings().clone();
         let recovered = matches!(source, Source::Draft(..));
         let (path, text, format, stamp, number) = match source {
             Source::New(n) => (None, String::new(), Format::default(), None, n),
@@ -123,8 +121,9 @@ impl Tab {
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language(language.id())
-                .line_number(true)
-                .soft_wrap(wrap)
+                .line_number(settings.line_numbers)
+                .soft_wrap(settings.wrap)
+                .tab_size(tab_size(&settings))
                 .searchable(true)
                 .default_value(text)
         });
@@ -279,8 +278,9 @@ impl Tab {
 
     /// 过一会儿自动保存。
     pub fn save_later(&mut self, cx: &mut Context<Self>) {
+        let delay = Duration::from_secs_f64(cx.global::<Session>().settings().auto_save_delay);
         self.save_timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SAVE_DELAY).await;
+            cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |_, cx| cx.emit(TabEvent::AutoSave));
         }));
     }
@@ -470,7 +470,7 @@ impl Render for Tab {
                 .readonly(self.locked())
                 .h(relative(1.))
                 .font_family(cx.theme().mono_font_family.clone())
-                .text_size(px(14.)),
+                .text_size(cx.theme().mono_font_size),
         );
         v_flex().size_full().bg(cx.theme().background).children(bar).child(editor)
     }
