@@ -76,48 +76,22 @@ function Open-Web {
   "网页用了 {0:N1} 秒" -f $watch.Elapsed.TotalSeconds
 }
 
-"==== plain"
-@'
-now <- function() as.numeric(Sys.time())
-set.seed(1); d <- data.frame(x = rnorm(1e5), y = rnorm(1e5)); f <- tempfile()
-for (aa in c("default", "none")) {
-  png(f, 7, 5, "in", res = 200, antialias = aa); dev.control("enable")
-  t <- now(); plot(d); t <- now() - t
-  plot(1); w <- c(strwidth("Hello legend", "inches"), strheight("Hg", "inches"), strwidth("\u4e2d\u6587", "inches"), strwidth("mmmm", cex = .7, units = "inches"))
-  dev.off(); cat("R", aa, round(t, 2), "s widths", round(w, 4), "\n")
-}
-dir.create("C:/work/big/out", recursive = TRUE)
-pdf("C:/work/big/out/latex.pdf", 8.5, 11); par(mar = rep(1, 4)); plot.new(); text(.5, seq(.02, .98, .03), "The Trapezoidal Rule: enlarged text stays sharp"); invisible(dev.off())
-jpeg("C:/work/big/p.jpg", 6000, 4000); par(mar = rep(0, 4)); image(matrix(runif(600), 30), col = rainbow(20)); invisible(dev.off())
-'@ | Set-Content m.R
-Rscript m.R
-$dir = "C:\work\big"
-[IO.File]::WriteAllText("$dir\latex.tex", "\documentclass{article}`n\begin{document}`nHello`n\end{document}`n")
-[IO.File]::WriteAllText("$dir\b.md", "# 照片`n`n![图](p.jpg)`n")
-[IO.File]::WriteAllText("$dir\a.py", "import matplotlib.pyplot as plt`nplt.plot([1, 3, 2])`n")
-New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\overglyph\data" | Out-Null
-[IO.File]::WriteAllText("$env:LOCALAPPDATA\overglyph\data\state.json", '{"lang":"zh"}')
-function Open($file) {
-  $script:app = Start-Process app/Overglyph.exe -ArgumentList "`"$dir`"", "`"$dir\$file`"" -PassThru
-  foreach ($i in 1..15) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { Start-Sleep 1; Keys "{ENTER}" 1500; break }; Start-Sleep -Milliseconds 200 }
-  Start-Sleep 3; $w = Wins | Select-Object -First 1
-  [void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 720, $true); Start-Sleep 2
-}
-function Shut { if (-not $app.HasExited) { Stop-Process -Id $app.Id }; Start-Sleep 1; Remove-Item "$env:LOCALAPPDATA\overglyph\data\state.json" -ErrorAction SilentlyContinue; [IO.File]::WriteAllText("$env:LOCALAPPDATA\overglyph\data\state.json", '{"lang":"zh"}') }
-"==== 照片"
-Open "b.md"; Start-Sleep 2; Shot "1photo"; Cost "一张 6000x4000 的照片"; Shut
-"==== PDF"
-Open "latex.tex"; Shot "2pdf"; Cost "PDF"
-[void][U.M]::SetCursorPos(780, 300); Start-Sleep -Milliseconds 300
-[System.Windows.Forms.SendKeys]::Flush()
-Add-Type -Namespace U -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, System.UIntPtr e);'
-[U.K]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
-1..40 | ForEach-Object { [U.M]::mouse_event(0x800, 0, 0, 120, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60 }
-[U.K]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
-Start-Sleep 2; Shot "3zoom"; Cost "PDF 500%"; Shut
-"==== Python"
-Open "a.py"; Click 330 100; Keys "^+{ENTER}" 12000; Shot "4python"; Cost "Python 的图"
-Click 858 84; Start-Sleep 1
-"剪贴板里有图: $([System.Windows.Forms.Clipboard]::ContainsImage())"
-Shut
+"==== 时间"
+cargo build --release --quiet -p quicktex --example watch
+New-Item -ItemType Directory -Force C:/work | Out-Null
+Copy-Item -Recurse demo C:/work/demo -Force
+Set-Location C:/work/demo
+function Mk { $t = Measure-Command { latexmk -lualatex -synctex=1 -interaction=nonstopmode -file-line-error -outdir=out latex.tex *> mk.txt }; "费用 latexmk $($t.TotalSeconds) 秒，返回 $LASTEXITCODE" }
+$src = [IO.File]::ReadAllText("C:/work/demo/latex.tex")
+function Edit($k) { [IO.File]::WriteAllText("C:/work/demo/latex.tex", $src.Replace("\end{document}", "Edited $k.`n\end{document}")) }
+Mk; if ($LASTEXITCODE) { Get-Content mk.txt -Tail 40 }
+Edit "a"; Mk; Edit "b"; Mk
+$exe = (Get-ChildItem $env:GITHUB_WORKSPACE/target/release/examples/watch.exe).FullName
+$p = Start-Process $exe -ArgumentList "lualatex", "latex.tex" -PassThru -NoNewWindow -RedirectStandardOutput w.txt
+foreach ($k in 1..4) { Start-Sleep 6; Edit "c$k" }
+Start-Sleep 6
+Get-Process lualatex, luahbtex, luatex -ErrorAction SilentlyContinue | ForEach-Object { "费用 $($_.Name) 私有内存 $([int]($_.PrivateMemorySize64/1MB)) MB" }
+Stop-Process -Id $p.Id; Start-Sleep 2
+"留下的引擎：$((Get-Process lualatex, luahbtex, luatex -ErrorAction SilentlyContinue | Measure-Object).Count)"
+Get-Content w.txt | ForEach-Object { "费用 $_" }
 exit 0
