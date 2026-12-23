@@ -46,8 +46,8 @@ function Wins {
 }
 function Said($what) { "---- $what"; Wins | ForEach-Object { "  $($_.Name)  $($_.X),$($_.Y) $($_.W)x$($_.H)" } }
 function Cost($what) { $p = Get-Process -Id $app.Id; $t = $p.TotalProcessorTime; Start-Sleep 4; $p = Get-Process -Id $app.Id; "费用 ${what}：私有内存 {0:N0} MB，工作集 {1:N0} MB，空闲处理器 {2:N1}%，句柄 {3}" -f ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB), (($p.TotalProcessorTime - $t).TotalSeconds / 4 * 100), $p.HandleCount }
-function Launch {
-  $script:app = Start-Process app/Overglyph.exe -ArgumentList $dir, "$dir\main.tex" -PassThru
+function Launch($exe) {
+  $script:app = Start-Process $exe -ArgumentList "`"$dir`"", "`"$dir\body_v2.tex`"" -PassThru
   foreach ($i in 1..40) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { Start-Sleep 1; Keys "{ENTER}" 1500; break }; Start-Sleep -Milliseconds 200 }
   Start-Sleep 4
   $w = Wins | Select-Object -First 1; [void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 700, $true); Start-Sleep 1
@@ -58,52 +58,46 @@ function Stats($name) {
     if ($v.Count) { "==== $name ${kind}：{0} 次，中位 {1:N0}，95% {2:N0}，最长 {3:N0} 毫秒" -f $v.Count, $v[[int][math]::Floor($v.Count / 2)], $v[[int][math]::Floor($v.Count * .95)], $v[-1] } else { "==== $name ${kind}：没有" }
   }
 }
+
 "==== plain"
-$dir = "C:\work\one"; New-Item -ItemType Directory -Force $dir | Out-Null
+"==== 杀毒：$((Get-MpComputerStatus).RealTimeProtectionEnabled)"
 $utf = New-Object Text.UTF8Encoding $false
-$text = "\documentclass{article}`n\usepackage{amsmath,amsthm,hyperref}`n\newtheorem{thm}{Theorem}[section]`n\begin{document}`n\tableofcontents`n"
-foreach ($i in 0..39) {
+$data = "$env:LOCALAPPDATA\overglyph\data"; $config = "$env:APPDATA\overglyph"
+New-Item -ItemType Directory -Force $data, $config | Out-Null
+$pre = "\documentclass[12pt]{amsart}`n\usepackage{amsmath,amssymb}`n\usepackage{unicode-math}`n\usepackage[margin=2.5cm]{geometry}`n\usepackage{graphicx}`n\title{T}\author{A, B}\date{\today}`n\newtheorem{thm}{Theorem}[section]`n\begin{document}`n\maketitle`n"
+$text = ""
+foreach ($i in 0..7) {
   $text += "\section{Part $i}\label{s$i}`n"
   foreach ($j in 0..5) { $text += ("Some plain words about nothing in particular, see \ref{s$i}. " * 6) + "`n`n\begin{thm}\label{t$i-$j} A claim. \end{thm}`n\begin{equation}\label{e$i-$j}\int_0^$j f(x)\,dx = \sum_{k=1}^n \frac{a_k}{k^2}\end{equation}`n`n" }
 }
-$data = "$env:LOCALAPPDATA\overglyph\data"; $config = "$env:APPDATA\overglyph"
-New-Item -ItemType Directory -Force $data, $config | Out-Null
-# 只剩 uv 的 Python
-$env:PATH = ($env:PATH.Split(";") | Where-Object { $_ -notmatch "Python|WindowsApps" }) -join ";"
-$words = " quick words here now"
-foreach ($mode in "live", "off") {
-  [IO.File]::WriteAllText("$dir\main.tex", $text + "\end{document}`n", $utf); Remove-Item -Recurse -Force "$dir\out" -ErrorAction Ignore
-  [IO.File]::WriteAllText("$config\settings.toml", $(if ($mode -eq "off") { "latex_live = false`n" } else { "" }), $utf)
-  [IO.File]::WriteAllText("$data\state.json", (@{ lang = "zh"; trusted = @($dir) } | ConvertTo-Json -Depth 9), $utf)
-  $env:OVERGLYPH_PACE = "$env:RUNNER_TEMP\pace-$mode"
-  Launch
-  Keys "^%b" 25000
-  Click 400 300; Keys "^{END}" 400; Keys "{UP 3}" 300; Keys "{END}" 500
-  Start-Sleep 1; [IO.File]::WriteAllText($env:OVERGLYPH_PACE, "")
-  foreach ($n in 1..12) { foreach ($c in $words.ToCharArray()) { Keys "$c" 60 }; Start-Sleep -Milliseconds $(if ($n % 3) { 500 } else { 1200 }) }
-  Start-Sleep 3; Stats $mode; Shot $mode
-  if ($mode -eq "live") {
-    Keys "^s" 5000; Shot saved
-    Keys " \oops " 300; Keys "^s" 9000; Shot error1
-    Keys " more " 300; Keys "^s" 6000; Shot error2
-    Keys " `$x{DELETE}" 300; Keys "{UP 5}" 2500; Shot held
-    # 改好，关掉，再打开直接写，不按保存
-    Stop-Process -Id $app.Id; Start-Sleep 2
-    [IO.File]::WriteAllText("$dir\main.tex", $text + "The end \oops here.`n`nLast words.`n\end{document}`n", $utf)
-    [IO.File]::WriteAllText($env:OVERGLYPH_PACE, "")
-    Launch; Shot opened
-    Keys "^%b" 20000; Stop-Process -Id $app.Id; Start-Sleep 2
-    "记录："; Get-ChildItem "$dir\out" | Select-Object -ExpandProperty Name
-    Launch
-    Click 400 300; Keys "^{END}" 400; Keys "{UP 2}" 300; Keys "{END}" 500
-    Keys " reopened" 200
-    foreach ($n in 1..20) { if (-not (Test-Path "$dir\out\main.fdb_latexmk")) { "==== 重开以后 $($n * 0.5) 秒更新"; break }; Start-Sleep -Milliseconds 500 }
-    Start-Sleep 4; Shot reopened
-    # 鼠标扫过正文，找到有说明的地方
-    foreach ($y in 440, 461, 482, 503, 524, 545, 566, 587) { [void][U.M]::SetCursorPos(372, $y); Start-Sleep -Milliseconds 300; Shot "hover$y" }
-    Click 118 16; Start-Sleep 1; Shot menu; Keys "{ESC}" 500
+# 等到 PDF 换新，说用了多久、是不是完整编译
+function Wait-Pdf($what, $before) {
+  $begun = Get-Date; $pdf = "$dir\out\main_v2.pdf"
+  while (((Get-Date) - $begun).TotalSeconds -lt 40) {
+    if ((Test-Path $pdf) -and (Get-Item $pdf).LastWriteTimeUtc -gt $before) {
+      Start-Sleep -Milliseconds 700
+      "==== $name ${what}：{0:N1} 秒，完整编译 {1}" -f (((Get-Date) - $begun).TotalSeconds - 0.7), (Test-Path "$dir\out\main_v2.fdb_latexmk"); return
+    }
+    Start-Sleep -Milliseconds 50
   }
+  "==== $name ${what}：40 秒没有更新，out 里有 $((Get-ChildItem "$dir\out" -Filter *.pdf -ErrorAction Ignore).Name)"
+}
+foreach ($case in @("旧版", "old", "C:\work\two"), @("新版", "app", "C:\work\two"), @("新版中文", "app", "C:\work\我的 论文")) {
+  $name, $exe, $dir = $case
+  Remove-Item -Recurse -Force $dir -ErrorAction Ignore; New-Item -ItemType Directory -Force $dir | Out-Null
+  [IO.File]::WriteAllText("$dir\main.tex", $pre + "\input{body.tex}`n\end{document}`n", $utf)
+  [IO.File]::WriteAllText("$dir\main_v2.tex", $pre + "\input{body_v2.tex}`n\end{document}`n", $utf)
+  [IO.File]::WriteAllText("$dir\body.tex", "Old text.`n", $utf); [IO.File]::WriteAllText("$dir\body_v2.tex", $text, $utf)
+  [IO.File]::WriteAllText("$config\settings.toml", "", $utf)
+  [IO.File]::WriteAllText("$data\state.json", (@{ lang = "zh"; trusted = @($dir) } | ConvertTo-Json -Depth 9), $utf)
+  $env:OVERGLYPH_PACE = "$env:RUNNER_TEMP\pace-$exe"; [IO.File]::WriteAllText($env:OVERGLYPH_PACE, "")
+  Launch "$exe/Overglyph.exe"
+  Click 400 300; Keys "^{HOME}" 300; Keys "{DOWN 1}{END}" 300
+  $t = (Get-Date).ToUniversalTime(); Keys " first words" 100; Wait-Pdf "直接写" $t; Start-Sleep 5
+  $t = (Get-Date).ToUniversalTime(); Keys " saved" 100; Keys "^s" 10; Wait-Pdf "第一次保存" $t; Start-Sleep 8
+  foreach ($n in 1..3) { $t = (Get-Date).ToUniversalTime(); Keys " typed$n" 100; Wait-Pdf "边写$n" $t; Start-Sleep 5 }
+  foreach ($n in 1..3) { $t = (Get-Date).ToUniversalTime(); Keys " saved$n" 100; Keys "^s" 10; Wait-Pdf "保存$n" $t; Start-Sleep 5 }
+  Shot "end-$exe-$($dir.Length)"
+  if ($exe -eq "app") { Click 118 16; Start-Sleep 1; Keys "{UP}" 300; Keys "{ENTER}" 1000; "==== 记录"; Get-Clipboard; "==== 记录完" }
   Stop-Process -Id $app.Id; Start-Sleep 2
 }
-"==== 留下的引擎"
-Get-Process lualatex, luahbtex -ErrorAction Ignore | Select-Object -ExpandProperty Name

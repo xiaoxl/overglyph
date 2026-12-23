@@ -24,7 +24,14 @@ jobs:
         with:
           name: Overglyph-windows-x64
           path: app
-          run-id: 51443436499
+          run-id: 51460298615
+          github-token: ${{ github.token }}
+      # 对照
+      - uses: actions/download-artifact@v4
+        with:
+          name: Overglyph-windows-x64
+          path: old
+          run-id: "51450697111"
           github-token: ${{ github.token }}
       - name: 安装 TeX
         if: env.TOOLS == 'true'
@@ -50,7 +57,7 @@ jobs:
           & "$bin/tlmgr.bat" update --self 2>&1 | Select-Object -Last 3
           # 镜像偶尔没有响应，换一个再试
           foreach ($n in 1..5) {
-            & "$bin/tlmgr.bat" install natbib cite biblatex biber logreq biblatex-trad xstring csquotes cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 8
+            & "$bin/tlmgr.bat" install amscls natbib cite biblatex biber logreq biblatex-trad xstring csquotes cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 8
             if ((& "$bin/kpsewhich.exe" cite.sty cleveref.sty) -and (Test-Path "$bin/makeindex.exe")) { break }
             if ($n -eq 5) { throw "宏包没有装上" }
             Start-Sleep 10
@@ -59,13 +66,13 @@ jobs:
         shell: pwsh
         run: |
           pip install -q uv; uv python install 3.13 2>&1 | Out-Null; "uv 完成"
-      - name: 引擎的测试
+      - name: 打开杀毒
         shell: pwsh
         continue-on-error: true
         run: |
-          "==== 引擎"
-          cargo test -p quicktex --test real -- --test-threads 2
-          cargo test -p overglyph --test window -- waiting builds_quietly saving_takes writing_continues the_pdf_follows side_sections
+          Get-MpPreference | Select-Object -ExpandProperty ExclusionPath | ForEach-Object { Remove-MpPreference -ExclusionPath $_ }
+          Set-MpPreference -DisableRealtimeMonitoring $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false
+          Start-Sleep 5; Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, BehaviorMonitorEnabled
       - name: 操作
         shell: pwsh
         run: .github/try/windows.ps1
