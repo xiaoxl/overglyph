@@ -1154,6 +1154,12 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     // 错误标在正文里，跟着走；那一行改了就不标了
     let oops = |line: usize| vec![(line, "Undefined control sequence. \\oops".to_owned())];
     assert_eq!(faults(cx), oops(2));
+    // 停在上面就说是什么错
+    put_cursor(cx, 0);
+    let row = editor.read_with(cx, |e, _| e.row_bounds(2).unwrap());
+    let to = point(row.origin.x + px(70.), row.center().y);
+    VisualTestContext::from_window(app.window, cx).simulate_mouse_move(to, None, Modifiers::none());
+    assert!(editor.read_with(cx, |e, _| e.diagnostic_popover().is_some()));
     put_cursor(cx, 0);
     app.type_text(cx, "Zero.\n\n");
     assert_eq!(faults(cx), oops(4));

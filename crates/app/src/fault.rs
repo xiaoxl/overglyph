@@ -51,6 +51,12 @@ impl Fault {
     }
 }
 
+/// 说明会当成 Markdown 显示，里面的符号要照原样。
+fn plain(message: &str) -> String {
+    let escape = |c: char| c.is_ascii_punctuation().then_some('\\').into_iter().chain([c]);
+    message.chars().flat_map(escape).collect()
+}
+
 /// 画在编辑器里的样子，一行一处。
 pub fn marks<'a>(faults: impl Iterator<Item = &'a Fault>, text: &Rope) -> Vec<Diagnostic> {
     let mut faults: Vec<_> = faults.collect();
@@ -59,10 +65,10 @@ pub fn marks<'a>(faults: impl Iterator<Item = &'a Fault>, text: &Rope) -> Vec<Di
         let start = text.line_start_offset(same[0].line);
         let part = same[0].part();
         let at = |offset: usize| text.offset_to_position(start + offset);
-        let mut messages: Vec<_> = same.iter().map(|fault| fault.message.as_str()).collect();
+        let mut messages: Vec<_> = same.iter().map(|fault| plain(&fault.message)).collect();
         messages.dedup();
         messages.truncate(5);
-        Diagnostic::new(at(part.start)..at(part.end), messages.join("\n")).with_severity(DiagnosticSeverity::Error)
+        Diagnostic::new(at(part.start)..at(part.end), messages.join("\n\n")).with_severity(DiagnosticSeverity::Error)
     });
     lines.collect()
 }
@@ -81,6 +87,7 @@ mod tests {
         assert_eq!((open.line, part(&open).as_str()), (3, "C $x"));
         let marks = marks([&open, &oops, &oops].into_iter(), &text);
         assert_eq!(marks.iter().map(|mark| mark.range.start.line).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(marks[1].message.as_str(), "Missing \\$ inserted\\.");
 
         assert!(oops.follow(&Rope::from("New.\nOne.\n  A 中 \\oops b.\n"), 1) && oops.line == 2);
         assert!(oops.follow(&Rope::from("New.\nOne.\n  A 中 \\oops b.\nAfter\n"), 1) && oops.line == 2);

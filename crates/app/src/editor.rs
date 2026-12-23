@@ -395,7 +395,9 @@ impl Tab {
     /// 标出来的错误：第几行（从 0 开始）和说明，给测试用。
     pub fn shown_faults(&self, cx: &App) -> Vec<(usize, String)> {
         let shown = self.editor.read(cx).diagnostics().into_iter().flat_map(|shown| shown.iter());
-        shown.map(|mark| (mark.diagnostic.range.start.line as usize, mark.diagnostic.message.to_string())).collect()
+        // 去掉 Markdown 的转义
+        let message = |text: &str| text.replace("\\\\", "\0").replace('\\', "").replace('\0', "\\");
+        shown.map(|mark| (mark.diagnostic.range.start.line as usize, message(&mark.diagnostic.message))).collect()
     }
 
     /// 过一会儿自动保存。
