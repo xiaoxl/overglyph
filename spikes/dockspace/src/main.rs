@@ -139,7 +139,7 @@ impl Shell {
         let pdf = cx.new(|cx| Pane::new("PDF", Content::Pdf(view), cx));
         let web = cx.new(|cx| Pane::new("Web", Content::Web(None), cx));
 
-        let ids = [1, 2, 3, 4].map(|n| ItemId::new(n).unwrap());
+        let ids = [1, 2, 3, 4].map(|n| ItemId::new(std::num::NonZeroU64::new(n).unwrap()));
         let node = DockNode::equal_split(
             Axis::Horizontal,
             [DockNode::tabs([ids[0], ids[1]]), DockNode::tabs([ids[2], ids[3]])],
