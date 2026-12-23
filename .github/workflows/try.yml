@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 45
     env:
       # 这次的脚本要不要 TeX 和 Quarto
-      TOOLS: "true"
+      TOOLS: "false"
     steps:
       - uses: actions/checkout@v4
       # 要试的
@@ -24,7 +24,7 @@ jobs:
         with:
           name: Overglyph-windows-x64
           path: app
-          run-id: 51374417378
+          run-id: 51378330563
           github-token: ${{ github.token }}
       - name: 安装 TeX
         if: env.TOOLS == 'true'
@@ -49,13 +49,6 @@ jobs:
           & "$bin/tlmgr.bat" option repository https://mirror.ctan.org/systems/texlive/tlnet | Select-Object -Last 1
           & "$bin/tlmgr.bat" update --self 2>&1 | Select-Object -Last 3
           & "$bin/tlmgr.bat" install cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 8
-      - name: 引擎待命的测试
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          "==== 待命"
-          cargo test -p quicktex --test real -- --nocapture --test-threads 1
-          cargo test -p overglyph --test window -- waiting
       - name: 操作
         shell: pwsh
         run: .github/try/windows.ps1
