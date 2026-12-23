@@ -82,9 +82,54 @@ impl Workspace {
                 self.dock.update(cx, |dock, cx| dock.move_panel(id, target, window, cx));
             }
         }
+        self.gather(window, cx);
         let zones =
             self.all_groups(cx).into_iter().filter_map(|group| Some((group.node, self.zone(*group.panels.first()?))));
         self.zones = zones.collect();
+    }
+
+    /// 新分出来的一栏夹进了另一区中间，就并回自己那一区。预览区只有这一栏时，放在哪里都行。
+    fn gather(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let together = |zone| {
+            let dock = self.dock.read(cx);
+            dock.layout(DockPlacement::Center).is_none_or(|tree| self.together(tree.root(), zone))
+        };
+        if together(Zone::Edit) && together(Zone::Preview) {
+            return;
+        }
+        let (old, new): (Vec<_>, Vec<_>) =
+            self.all_groups(cx).into_iter().partition(|group| self.zones.contains_key(&group.node));
+        for group in new {
+            let zone = self.zone(group.panels[0]);
+            let Some(home) = old.iter().find(|old| self.zone(old.panels[0]) == zone) else { continue };
+            for id in group.panels {
+                let target = InsertTarget::Tabs { node: home.node, ix: None, activate: true };
+                self.dock.update(cx, |dock, cx| dock.move_panel(id, target, window, cx));
+            }
+        }
+    }
+
+    /// 这一区的各栏是不是连在一起，中间没有夹着另一区的。
+    fn together(&self, node: &PaneNode, zone: Zone) -> bool {
+        let PaneRef::Split { children, .. } = node.kind() else { return true };
+        // 每一栏里有没有这一区的、有没有另一区的
+        let kinds: Vec<_> = children
+            .iter()
+            .map(|child| {
+                let (mut ours, mut others) = (false, false);
+                child.walk(&mut |node| {
+                    if let PaneRef::Tabs { panels, .. } = node.kind()
+                        && let Some(&id) = panels.first()
+                    {
+                        if self.zone(id) == zone { ours = true } else { others = true }
+                    }
+                });
+                (ours, others)
+            })
+            .collect();
+        let Some(first) = kinds.iter().position(|kind| kind.0) else { return true };
+        let last = kinds.iter().rposition(|kind| kind.0).unwrap_or(first);
+        if first == last { self.together(&children[first], zone) } else { kinds[first..=last].iter().all(|k| !k.1) }
     }
 
     /// 预览区现在显示的面板。
@@ -120,9 +165,9 @@ impl Workspace {
         let Some(tab) = self.active.clone().filter(|tab| !tab.read(cx).reference) else { return };
         let Some(shown) = self.shown_preview(cx) else { return };
         let candidates = self.previews_of(&tab, cx);
-        if !candidates.contains(&shown) {
-            let last = self.watched.get(&tab.entity_id()).filter(|id| candidates.contains(id));
-            if let Some(&id) = last.or(candidates.first()) {
+        let last = self.watched.get(&tab.entity_id()).copied().filter(|id| candidates.contains(id));
+        if last.is_some_and(|last| last != shown) || !candidates.contains(&shown) {
+            if let Some(id) = last.or(candidates.first().copied()) {
                 self.dock.update(cx, |dock, cx| dock.select_panel(id, window, cx));
             } else if let Some(path) = tab.read(cx).path.clone().filter(|path| is_tex_source(path)) {
                 self.show_built_pdf(path, window, cx);
@@ -132,8 +177,13 @@ impl Workspace {
 
     /// 记住这个文件在看哪一种预览。
     pub(super) fn remember_preview(&mut self, cx: &App) {
+        let shown = self.shown_preview(cx);
+        // 快速预览只有一个，换文件时它跟着变，不是用户选了它
+        if std::mem::replace(&mut self.previewed, shown) == shown {
+            return;
+        }
         if let Some(tab) = &self.active
-            && let Some(shown) = self.shown_preview(cx)
+            && let Some(shown) = shown
             && self.previews_of(tab, cx).contains(&shown)
         {
             self.watched.insert(tab.entity_id(), shown);

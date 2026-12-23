@@ -1620,6 +1620,34 @@ async fn previews_stay_apart_and_follow(cx: &mut TestAppContext) {
     assert_eq!(app.groups(cx), [2, 2]);
     assert_eq!(pdf(cx, "a"), Some(a));
 
+    // 在预览区里可以拆开，夹到编辑区中间的并回来
+    let split = |cx: &mut TestAppContext, panel: PanelId, onto: PanelId, placement: Placement| {
+        app.update(cx, |w, window, cx| {
+            w.dock().clone().update(cx, |dock, cx| {
+                let node = dock.layout(DockPlacement::Center).unwrap().find_panel_node(onto).unwrap();
+                dock.split_at(node, panel, placement, window, cx);
+            });
+        });
+    };
+    split(cx, a, b, Placement::Bottom);
+    assert_eq!(app.groups(cx), [2, 1, 1]);
+    split(cx, a, source, Placement::Bottom);
+    assert_eq!(app.groups(cx), [2, 2]);
+    split(cx, source, a, Placement::Right);
+    assert_eq!(app.groups(cx), [2, 2]);
+
+    // 快速预览是两个文件共用的，切回来仍然是上次看的 PDF
+    let choose = |cx: &mut TestAppContext, panel: PanelId| {
+        app.update(cx, |w, window, cx| w.dock().clone().update(cx, |dock, cx| dock.select_panel(panel, window, cx)));
+    };
+    app.act(cx, ToggleMarkdown);
+    app.open(cx, &[&papers[0]]);
+    choose(cx, a);
+    app.open(cx, &[&papers[1]]);
+    app.open(cx, &[&papers[0]]);
+    assert_eq!(shown(cx)[1], a);
+    app.act(cx, ToggleMarkdown);
+
     // 关掉的预览，换回那个文件时用编译好的重新打开
     app.open(cx, &[&papers[1]]);
     app.update(cx, |w, window, cx| {

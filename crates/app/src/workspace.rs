@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
-    DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId, PaneRef, PanelId, PanelStyle,
-    panel_handle,
+    DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId, PaneNode, PaneRef, PanelId,
+    PanelStyle, panel_handle,
 };
 use gpui_kit::component::input::{Position, RopeExt as _};
 use gpui_kit::component::menu::{AppMenuBar, DropdownMenu as _, PopupMenuItem};
@@ -119,6 +119,8 @@ pub struct Workspace {
     zones: HashMap<NodeId, Zone>,
     /// 每个文件上次看的是哪一种预览。
     watched: HashMap<EntityId, PanelId>,
+    /// 预览区刚才显示的面板。
+    previewed: Option<PanelId>,
     /// 上次让预览对齐到哪个标签的哪一行；`None` 表示接下来的滚动是预览引起的。
     scrolled: Option<(EntityId, Option<usize>)>,
     /// 上次在预览里标出了哪个标签的哪一段。
@@ -287,6 +289,7 @@ impl Workspace {
             rendered_pdfs: HashMap::new(),
             zones: HashMap::new(),
             watched: HashMap::new(),
+            previewed: None,
             scrolled: None,
             selected_source: None,
             build: BuildState::Idle,
