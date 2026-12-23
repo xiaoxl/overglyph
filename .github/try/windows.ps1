@@ -46,84 +46,48 @@ function Wins {
 }
 function Said($what) { "---- $what"; Wins | ForEach-Object { "  $($_.Name)  $($_.X),$($_.Y) $($_.W)x$($_.H)" } }
 function Cost($what) { $p = Get-Process -Id $app.Id; $t = $p.TotalProcessorTime; Start-Sleep 4; $p = Get-Process -Id $app.Id; "费用 ${what}：私有内存 {0:N0} MB，工作集 {1:N0} MB，空闲处理器 {2:N1}%，句柄 {3}" -f ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB), (($p.TotalProcessorTime - $t).TotalSeconds / 4 * 100), $p.HandleCount }
-function Pixel($x, $y) {
-  $image = New-Object System.Drawing.Bitmap 1, 1
-  [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($x, $y, 0, 0, $image.Size)
-  $image.GetPixel(0, 0)
+function Launch {
+  $script:app = Start-Process app/Overglyph.exe -ArgumentList $dir, "$dir\main.tex" -PassThru
+  foreach ($i in 1..40) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { Start-Sleep 1; Keys "{ENTER}" 1500; break }; Start-Sleep -Milliseconds 200 }
+  Start-Sleep 4
+  $w = Wins | Select-Object -First 1; [void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 700, $true); Start-Sleep 1
 }
-# 预览区的工具栏现在的样子
-function Bar {
-  $image = New-Object System.Drawing.Bitmap 360, 20
-  [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(620, 72, 0, 0, $image.Size)
-  $stream = New-Object IO.MemoryStream; $image.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
-  [Convert]::ToBase64String($stream.ToArray())
+function Stats($name) {
+  foreach ($kind in "key", "stall") {
+    $v = @(Get-Content $env:OVERGLYPH_PACE | Where-Object { $_ -like "$kind *" } | ForEach-Object { [double]$_.Split(" ")[1] } | Sort-Object)
+    if ($v.Count) { "==== $name ${kind}：{0} 次，中位 {1:N0}，95% {2:N0}，最长 {3:N0} 毫秒" -f $v.Count, $v[[int][math]::Floor($v.Count / 2)], $v[[int][math]::Floor($v.Count * .95)], $v[-1] } else { "==== $name ${kind}：没有" }
+  }
 }
-function Start-App($exe) {
-  $script:app = Start-Process $exe -ArgumentList $dir, "$dir\a.md", "$dir\b.md", "$dir\a.pdf" -PassThru
-  foreach ($i in 1..60) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { Start-Sleep 1; Keys "{ENTER}" 1500; break }; Start-Sleep -Milliseconds 200 }
-  Start-Sleep 3
-  $w = Wins | Select-Object -First 1
-  [void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 480, $true); Start-Sleep 1
+"==== plain"
+$dir = "C:\work\one"; New-Item -ItemType Directory -Force $dir | Out-Null
+$utf = New-Object Text.UTF8Encoding $false
+$text = "\documentclass{article}`n\usepackage{amsmath,amsthm,hyperref}`n\newtheorem{thm}{Theorem}[section]`n\begin{document}`n\tableofcontents`n"
+foreach ($i in 0..39) {
+  $text += "\section{Part $i}\label{s$i}`n"
+  foreach ($j in 0..5) { $text += ("Some plain words about nothing in particular, see \ref{s$i}. " * 6) + "`n`n\begin{thm}\label{t$i-$j} A claim. \end{thm}`n\begin{equation}\label{e$i-$j}\int_0^$j f(x)\,dx = \sum_{k=1}^n \frac{a_k}{k^2}\end{equation}`n`n" }
 }
-# 打开网页面板，输入本地文件，到红色的网页画出来为止
-function Open-Web {
-  Click 168 16; Keys "{DOWN 5}" 200; [void][U.M]::SetCursorPos(400, 300); Start-Sleep -Milliseconds 800
-  $before = Bar; $watch = [Diagnostics.Stopwatch]::StartNew(); Keys "{ENTER}" 0
-  while ($watch.Elapsed.TotalSeconds -lt 30 -and (Bar) -eq $before) { Start-Sleep -Milliseconds 20 }
-  "面板用了 {0:N1} 秒" -f $watch.Elapsed.TotalSeconds
-  Start-Sleep 1; Click 800 82; Start-Sleep -Milliseconds 300; Keys "$dir\p.html" 200; $watch.Restart(); Keys "{ENTER}" 0
-  while ($watch.Elapsed.TotalSeconds -lt 30) { $c = Pixel 800 300; if ($c.R -gt 200 -and $c.G -lt 50) { break }; Start-Sleep -Milliseconds 20 }
-  "网页用了 {0:N1} 秒" -f $watch.Elapsed.TotalSeconds
+$data = "$env:LOCALAPPDATA\overglyph\data"; $config = "$env:APPDATA\overglyph"
+New-Item -ItemType Directory -Force $data, $config | Out-Null
+# 只剩 uv 的 Python
+$env:PATH = ($env:PATH.Split(";") | Where-Object { $_ -notmatch "Python|WindowsApps" }) -join ";"
+$words = " quick words here now"
+foreach ($mode in "live", "off") {
+  [IO.File]::WriteAllText("$dir\main.tex", $text + "\end{document}`n", $utf); Remove-Item -Recurse -Force "$dir\out" -ErrorAction Ignore
+  [IO.File]::WriteAllText("$config\settings.toml", $(if ($mode -eq "off") { "latex_live = false`n" } else { "" }), $utf)
+  [IO.File]::WriteAllText("$data\state.json", (@{ lang = "zh"; trusted = @($dir) } | ConvertTo-Json -Depth 9), $utf)
+  $env:OVERGLYPH_PACE = "$env:RUNNER_TEMP\pace-$mode"
+  Launch
+  Keys "^%b" 25000
+  Click 400 300; Keys "^{END}" 400; Keys "{UP 3}" 300; Keys "{END}" 500
+  Start-Sleep 1; [IO.File]::WriteAllText($env:OVERGLYPH_PACE, "")
+  foreach ($n in 1..12) { foreach ($c in $words.ToCharArray()) { Keys "$c" 60 }; Start-Sleep -Milliseconds $(if ($n % 3) { 500 } else { 1200 }) }
+  Start-Sleep 3; Stats $mode; Shot $mode
+  if ($mode -eq "live") {
+    Click 32 16; Keys "{UP 3}" 300; Keys "{ENTER}" 6000; Shot tools; Keys "{ESC}" 800
+    foreach ($k in @("shell", 2), @("python", 3), @("r", 4)) { Click 164 16; Keys "{UP $($k[1])}" 300; Keys "{ENTER}" 2500; Shot $k[0] }
+    Get-Content "$data\state.json" | Select-String '"path"|"version"'
+  }
+  Stop-Process -Id $app.Id; Start-Sleep 2
 }
-
-"==== 时间"
-cargo build --release --quiet -p quicktex --example watch
-New-Item -ItemType Directory -Force C:/work/long | Out-Null
-Set-Location C:/work/long
-@'
-import sys,random
-def make(d,secs):
-    random.seed(1); w="the model of a random field and its limit under weak noise gives a stable bound for every small step in time where we use local norms".split()
-    def para(n=70): return " ".join(random.choice(w) for _ in range(n)).capitalize()+"."
-    o=[r"\documentclass{article}",r"\usepackage{amsmath,amsthm,amssymb,graphicx,hyperref,cleveref,tikz,booktabs}",r"\newtheorem{thm}{Theorem}[section]",r"\begin{document}",r"\tableofcontents",""]
-    for i in range(secs):
-        o+=[rf"\section{{Part {i}}}\label{{s{i}}}","",para()]
-        for j in range(4):
-            o+=["",para(),r"\begin{equation}",rf"\label{{e{i}-{j}}} \int_0^{{{j}}} f_{{{i}}}(x)\,dx = \sum_{{k=1}}^n \frac{{a_k}}{{k^{j+1}}}",r"\end{equation}",rf"By \cref{{e{i}-{j}}} and \cref{{s{i}}}, "+para(40),""]
-        o+=[r"\begin{thm}",rf"\label{{t{i}}}",para(30),r"\end{thm}","",para(),""]
-    o+=[r"\end{document}",""]
-    open(d+"/main.tex","w").write("\n".join(o))
-make(sys.argv[1],int(sys.argv[2]))
-
-'@ | Set-Content -Encoding utf8 mk.py
-python mk.py . 25
-$file = "C:/work/long/main.tex"
-$src = [IO.File]::ReadAllText($file)
-function Edit($k, $at) { $i = $src.IndexOf("By \cref{e$at-1}"); [IO.File]::WriteAllText($file, $src.Insert($i, "Edited $k. ")) }
-function Mk { $t = Measure-Command { latexmk -lualatex -synctex=1 -interaction=nonstopmode -file-line-error -outdir=out main.tex *> mk.txt }; "费用 latexmk $($t.TotalSeconds) 秒，返回 $LASTEXITCODE" }
-Mk; if ($LASTEXITCODE) { Select-String -Path mk.txt -Pattern "not found|^!|:\d+: " | Select-Object -First 8 | ForEach-Object { "Problem $($_.Line)" } }
-Edit "a" 24; Mk; Edit "b" 24; Mk; Edit "c" 24; Mk
-$exe = (Get-ChildItem $env:GITHUB_WORKSPACE/target/release/examples/watch.exe).FullName
-function Tex { Get-Process lualatex, luahbtex, luatex -ErrorAction SilentlyContinue }
-foreach ($at in 24, 12) {
-  "费用 ==== 改第 $at 节"
-  $p = Start-Process $exe -ArgumentList "lualatex", "main.tex" -PassThru -NoNewWindow -RedirectStandardOutput w.txt
-  Start-Sleep 12
-  foreach ($k in 1..5) { Edit "x$k" $at; Start-Sleep 6 }
-  Get-Content w.txt | ForEach-Object { "费用 $_" }
-  "费用 引擎私有内存 $((Tex | ForEach-Object { [int]($_.PrivateMemorySize64/1MB) }) -join ', ') MB，处理器时间 $((Tex | ForEach-Object { [math]::Round($_.CPU, 2) }) -join ', ') 秒"
-  Stop-Process -Id $p.Id; Start-Sleep 2
-  "留下的引擎：$((Tex | Measure-Object).Count)"
-}
-
-"费用 ==== 加小节、索引、引用"
-1..20 | ForEach-Object { "@book{b$_, author={Name$_ Some}, title={Title $_}, year=2001, publisher={P}}" } | Set-Content refs.bib
-$src = $src.Replace("\begin{document}", "\usepackage{natbib,makeidx}\makeindex`n\begin{document}").Replace("\end{document}", "\cite{b1}\index{a}`n`nEND.`n`n\bibliographystyle{plainnat}\bibliography{refs}\printindex`n\end{document}")
-[IO.File]::WriteAllText($file, $src)
-$p = Start-Process $exe -ArgumentList "lualatex", "main.tex" -PassThru -NoNewWindow -RedirectStandardOutput w.txt
-Start-Sleep 20
-foreach ($t in "A.", "A.`n\section{Newer}`nB.", "A.`n\section{Newer}`nB\index{b}.", "A.`n\section{Newer}`nB\index{b} \cite{b7}.") { [IO.File]::WriteAllText($file, $src.Replace("END.", $t)); Start-Sleep 10 }
-Get-Content w.txt | ForEach-Object { "费用 $_" }
-Stop-Process -Id $p.Id; Start-Sleep 2
-"留下的引擎：$((Tex | Measure-Object).Count)"
-exit 0
+"==== 留下的引擎"
+Get-Process lualatex, luahbtex -ErrorAction Ignore | Select-Object -ExpandProperty Name

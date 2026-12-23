@@ -1,4 +1,4 @@
-# 在真的 Windows 上试一下，结果看日志
+# 在真的 Windows 上用键盘鼠标操作已经构建好的程序，截图放在日志里
 name: Try
 
 on:
@@ -8,27 +8,58 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   try:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      # 这次的脚本要不要 TeX 和 Quarto
+      TOOLS: "true"
     steps:
       - uses: actions/checkout@v4
-      - name: 打开终端要多久
+      # 要试的
+      - uses: actions/download-artifact@v4
+        with:
+          name: Overglyph-windows-x64
+          path: app
+          run-id: 51402099573
+          github-token: ${{ github.token }}
+      - name: 安装 TeX
+        if: env.TOOLS == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = (Invoke-RestMethod https://api.github.com/repos/rstudio/tinytex-releases/releases/latest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }).assets
+          $assets.name
+          $pick = $assets | Where-Object { $_.name -match '^TinyTeX-1-.*(zip|exe)$' -and $_.name -notmatch 'linux|darwin|mac|arm' } | Select-Object -First 1
+          if (-not $pick) { throw "没有合适的文件" }
+          "用 $($pick.name)"
+          curl.exe -fsSL -o $pick.name $pick.browser_download_url
+          if ($LASTEXITCODE) { throw "下载失败" }
+          New-Item -ItemType Directory C:/tex | Out-Null
+          7z x $pick.name -oC:/tex -y | Select-Object -Last 3
+          Get-ChildItem C:/tex
+          $bin = (Get-ChildItem C:/tex -Recurse -Filter lualatex.exe | Select-Object -First 1).DirectoryName
+          $bin >> $env:GITHUB_PATH
+          if (-not $bin) { throw "没有 lualatex" }
+          & "$bin/latexmk.exe" --version
+          & "$bin/tlmgr.bat" option repository https://mirror.ctan.org/systems/texlive/tlnet | Select-Object -Last 1
+          & "$bin/tlmgr.bat" update --self 2>&1 | Select-Object -Last 3
+          & "$bin/tlmgr.bat" install natbib cite biblatex biber logreq biblatex-trad xstring csquotes cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 8
+      - name: uv 的 Python
         shell: pwsh
         run: |
-          cargo build -q --release -p overglyph-terminal --example slow
-          mkdir C:/empty | Out-Null
-          "==== plain"
-          target/release/examples/slow.exe C:/empty
-          "==== R 自己"
-          $r = (Get-ChildItem "C:/Program Files/R" -Directory | Select-Object -Last 1).FullName; $r
-          foreach ($i in 1..3) { "{0:n0} 毫秒 R --no-save" -f (Measure-Command { & "$r/bin/R.exe" --no-save --quiet -e 1 }).TotalMilliseconds }
-          foreach ($i in 1..3) { "{0:n0} 毫秒 bin/x64/R" -f (Measure-Command { & "$r/bin/x64/R.exe" --no-save --quiet -e 1 }).TotalMilliseconds }
-          "==== 登记在注册表里的"
-          reg query HKLM\SOFTWARE\R-core\R 2>$null
-          reg query HKCU\SOFTWARE\R-core\R 2>$null
-          reg query HKLM\SOFTWARE\Python /s /f InstallPath 2>$null | Select-Object -First 12
-          "==== uv"
-          pip install -q uv; uv python install 3.13 2>&1; uv python dir; Get-ChildItem (uv python dir); uv python find 3.13
+          pip install -q uv; uv python install 3.13 2>&1 | Out-Null; "uv 完成"
+      - name: 引擎的测试
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          "==== 引擎"
+          cargo test -p quicktex --test real -- --test-threads 2
+          cargo test -p overglyph --test window -- waiting unsaved remembers
+      - name: 操作
+        shell: pwsh
+        run: .github/try/windows.ps1
