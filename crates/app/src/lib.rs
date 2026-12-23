@@ -76,6 +76,7 @@ pub fn init(session: Session, cx: &mut App) {
     })
     .detach();
     cx.on_app_quit(|cx| {
+        cx.global_mut::<Session>().stop_previews();
         if let Some(drafts) = &cx.global::<Session>().recovery {
             drafts.flush();
         }

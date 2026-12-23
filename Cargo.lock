@@ -6030,6 +6030,7 @@ dependencies = [
  "host",
  "overglyph-core",
  "overglyph-tex",
+ "similar",
  "tempfile",
 ]
 

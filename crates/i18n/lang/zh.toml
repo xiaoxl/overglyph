@@ -18,6 +18,9 @@ problems = "问题"
 build_log = "编译日志"
 
 [status]
+live = "实时预览"
+live_starting = "正在启动实时预览…"
+live_stop = "关掉实时预览"
 position = "行 {line}，列 {column}"
 unsaved = "未保存"
 building = "正在编译…"
@@ -26,6 +29,8 @@ build_failed = "编译出错"
 recovery_off = "崩溃恢复不可用"
 
 [command]
+build_pdf = "渲染成 PDF"
+live = "Quarto 实时预览"
 settings = "设置…"
 font_larger = "放大正文"
 font_smaller = "缩小正文"
@@ -180,6 +185,9 @@ delete_detail = "可以从系统的回收站里找回。"
 delete_ok = "移到回收站"
 
 [notice]
+live_only_quarto = "先打开一个 .qmd 文件，再打开实时预览"
+tex_in_the_way = "旁边有一个手写的 {name}，Quarto 渲染 PDF 时会覆盖并删掉它，所以没有做。请先把其中一个改名"
+live_ended = "实时预览停了：{error}"
 picture_unsaved = "先保存这个文件，才知道图片该放在哪里"
 picture_failed = "没能粘贴图片：{error}"
 picture_svg = "LaTeX 不能直接插入 SVG，请先转成 PDF 或 PNG"

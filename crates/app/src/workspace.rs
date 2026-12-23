@@ -25,6 +25,7 @@ use overglyph_core::project::{self, Engine, Kind, Project};
 use overglyph_core::settings::{Interface, Key, Look};
 use overglyph_core::{comment, complete, folder, outline};
 use overglyph_tex::log::Level;
+use overglyph_tex::synctex::SyncTex;
 use overglyph_tex::target;
 
 use crate::actions::*;
@@ -50,6 +51,7 @@ mod aside;
 mod build;
 mod files;
 mod git;
+mod live;
 mod pictures;
 mod settings;
 
@@ -104,8 +106,12 @@ pub struct Workspace {
     pdfs: Vec<Entity<PdfView>>,
     markdown: Option<Entity<MarkdownView>>,
     web: Option<Entity<WebPanel>>,
+    /// Quarto 的实时预览。
+    live: Option<live::Live>,
     /// 用户渲染过的 Quarto 文件或网页，保存后自动更新它。
     rendered: Option<PathBuf>,
+    /// 哪些 `.qmd` 做成了 PDF，和 PDF 在哪里。PDF 开着时，保存后更新它。
+    rendered_pdfs: HashMap<PathBuf, PathBuf>,
     /// 上次让预览对齐到哪个标签的哪一行；`None` 表示接下来的滚动是预览引起的。
     scrolled: Option<(EntityId, Option<usize>)>,
     /// 上次在预览里标出了哪个标签的哪一段。
@@ -126,6 +132,8 @@ pub struct Workspace {
     render_time: Option<(PathBuf, Duration)>,
     /// 上次按哪个标签的哪些行去 PDF 里找过。
     synced: Option<(EntityId, std::ops::RangeInclusive<usize>)>,
+    /// 正文里上次选中的行，用来知道选择有没有变。
+    chosen: Option<(EntityId, std::ops::RangeInclusive<usize>)>,
     outline: Entity<Outline>,
     find: Entity<Find>,
     git: Entity<GitPanel>,
@@ -265,7 +273,9 @@ impl Workspace {
             pdfs: vec![],
             markdown: None,
             web: None,
+            live: None,
             rendered: None,
+            rendered_pdfs: HashMap::new(),
             scrolled: None,
             selected_source: None,
             build: BuildState::Idle,
@@ -277,6 +287,7 @@ impl Workspace {
             opened_problems: false,
             render_time: None,
             synced: None,
+            chosen: None,
             outline,
             find,
             git,
@@ -418,6 +429,8 @@ impl Workspace {
         self.trust_explained = false;
         self.problems.update(cx, |problems, cx| problems.set(vec![], None, cx));
         self.rendered = None;
+        self.rendered_pdfs.clear();
+        self.stop_live(cx);
         self.find.update(cx, |find, cx| find.clear(cx));
         for pdf in std::mem::take(&mut self.pdfs) {
             self.dock.update(cx, |dock, cx| dock.remove_panel(pdf, window, cx));
@@ -462,7 +475,7 @@ impl Workspace {
                         Task::ready(true)
                     }
                     None if is_pdf(&path) => {
-                        this.show_pdf(path, false, window, cx);
+                        this.show_pdf(path, false, None, window, cx);
                         Task::ready(true)
                     }
                     None if project => {
@@ -622,8 +635,17 @@ impl Workspace {
             move |this, _, window, cx| {
                 if let Some(tab) = tab.upgrade().filter(|tab| this.active.as_ref() == Some(tab)) {
                     this.close_environment(window, cx);
+                    // 在正文里另选了一处，预览那边标过来的就过时了
+                    let selected = tab.read(cx).selected_lines(cx).map(|lines| (tab.entity_id(), lines));
+                    if this.chosen != selected {
+                        if selected.is_some() && !tab.read(cx).marks().is_empty() {
+                            tab.update(cx, |tab, cx| tab.mark(vec![], window, cx));
+                        }
+                        this.chosen = selected;
+                    }
                     this.sync_selection(&tab, cx);
                     this.sync_markdown(&tab, cx);
+                    this.sync_live(&tab, cx);
                 }
                 cx.notify();
             }
@@ -912,12 +934,19 @@ impl Workspace {
     }
 
     /// 显示 PDF；已经打开的重新读。放在正在写的文件旁边，不抢焦点。
-    fn show_pdf(&mut self, path: PathBuf, outdated: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_pdf(
+        &mut self,
+        path: PathBuf,
+        outdated: bool,
+        sync: Option<SyncTex>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.synced = None;
         if let Some(pdf) = self.pdfs.iter().find(|pdf| pdf.read(cx).path() == path) {
-            return pdf.update(cx, |pdf, cx| pdf.reload(outdated, cx));
+            return pdf.update(cx, |pdf, cx| pdf.reload(outdated, sync, cx));
         }
-        let pdf = cx.new(|cx| PdfView::new(path, cx));
+        let pdf = cx.new(|cx| PdfView::new(path, sync, cx));
         self._subscriptions.push(cx.subscribe_in(&pdf, window, Self::on_pdf));
         self.pdfs.push(pdf.clone());
         self.place_aside(pdf.entity_id().into(), panel_handle(pdf), window, cx);
@@ -955,14 +984,8 @@ impl Workspace {
         if self.pdfs.is_empty() || !cx.global::<Session>().settings().sync {
             return;
         }
-        let (editor, path) = (tab.read(cx).editor.read(cx), tab.read(cx).path.clone());
-        let range = editor.selected_range();
-        let selected = (!range.is_empty()).then(|| {
-            let line = |at| editor.text().offset_to_position(at).line as usize + 1;
-            // 选到下一行的开头，不算选中下一行
-            let last = if editor.text().char_at(range.end - 1) == Some('\n') { range.end - 1 } else { range.end };
-            (tab.entity_id(), line(range.start)..=line(last))
-        });
+        let path = tab.read(cx).path.clone();
+        let selected = tab.read(cx).selected_lines(cx).map(|lines| (tab.entity_id(), lines));
         if selected == self.synced {
             return;
         }
@@ -981,6 +1004,8 @@ impl Workspace {
         let Some(tab) = self.active.clone() else { return };
         let line = tab.read(cx).editor.read(cx).cursor_position().line as usize + 1;
         let path = tab.read(cx).path.clone();
+        // 网页预览和 PDF 可能同时开着
+        let in_web = self.show_in_live(&tab, line, cx);
         for pdf in self.pdfs.clone() {
             let spot = pdf.read(cx).sync().and_then(|sync| sync.nearest(path.as_deref()?, line));
             if let Some(spot) = spot {
@@ -989,6 +1014,9 @@ impl Workspace {
                 self.dock.update(cx, |dock, cx| dock.select_panel(id, window, cx));
                 return pdf.update(cx, |pdf, cx| pdf.mark(vec![spot], true, cx));
             }
+        }
+        if in_web {
+            return;
         }
         self.notify_user(NotificationType::Info, t(Msg::NoticeNotInPdf).to_owned(), window, cx);
     }
@@ -1004,6 +1032,7 @@ impl Workspace {
                 pdf.update(cx, |pdf, cx| pdf.mark(vec![], false, cx));
             }
             self.mark_sources(&[], window, cx);
+            self.forget_live_marks(cx);
             if let Some(view) = &self.markdown {
                 view.update(cx, |view, cx| view.mark(0..0, cx));
             }
@@ -1047,6 +1076,13 @@ impl Workspace {
             self.active = Some(tab);
             self.update_outline(Duration::ZERO, cx);
             self.update_markdown(window, cx);
+            if self.live.is_some() {
+                // 分区正在换标签，等它换完
+                cx.defer_in(window, |this, window, cx| {
+                    this.follow_live(window, cx);
+                    this.mark_live(cx);
+                });
+            }
             cx.notify();
         }
     }
@@ -1223,7 +1259,8 @@ impl Workspace {
                     }
                     let auto =
                         !settings && cx.global::<Session>().settings().auto_build && !this.saving_all && !this.closing;
-                    if auto && this.builds_on_save(&path) && !tab.read(cx).reference {
+                    let shown = this.live_covers(&path) && !this.wants_pdf(&path, cx);
+                    if auto && this.builds_on_save(&path) && !shown && !tab.read(cx).reference {
                         this.build(false, window, cx);
                     }
                     true
@@ -1573,6 +1610,10 @@ impl Workspace {
             None => bar,
         };
         let bar = self.build_status(bar, cx);
+        let bar = match self.live_button(cx) {
+            Some(button) => bar.left(button),
+            None => bar,
+        };
         bar.when(self.root(cx).is_some(), |bar| bar.right(self.kind_button(cx)))
     }
 
@@ -1780,12 +1821,14 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split(Placement::Right, window, cx)))
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| this.split(Placement::Bottom, window, cx)))
             .on_action(cx.listener(|this, _: &Build, window, cx| this.build(true, window, cx)))
+            .on_action(cx.listener(|this, _: &BuildPdf, window, cx| this.build_as(true, true, window, cx)))
             .on_action(cx.listener(|this, _: &CancelBuild, _, cx| this.cancel_build(cx)))
             .on_action(cx.listener(|this, _: &ToggleAutoBuild, window, cx| this.toggle_auto_build(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleAutoSave, window, cx| this.toggle_auto_save(window, cx)))
             .on_action(cx.listener(|this, _: &ShowInPdf, window, cx| this.show_in_pdf(window, cx)))
             .on_action(cx.listener(|this, _: &FindInFiles, window, cx| this.find_in_files(window, cx)))
             .on_action(cx.listener(|this, _: &ShowGit, window, cx| this.show_git(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleLive, window, cx| this.toggle_live(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleWeb, window, cx| this.toggle_web(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleMarkdown, window, cx| this.toggle_markdown(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSync, window, cx| this.toggle_sync(window, cx)))

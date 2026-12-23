@@ -1,11 +1,12 @@
 //! 一个标签：一份文档和它的编辑器。
 
 use std::cell::RefCell;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::component::RopeExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::input::{
@@ -27,6 +28,9 @@ use crate::settings::tab_size;
 
 /// 停止输入多久后写恢复文件。
 const DRAFT_DELAY: Duration = Duration::from_secs(1);
+
+/// 正在实时预览时，停止输入多久后保存，单位是秒。
+const LIVE_DELAY: f64 = 0.5;
 
 /// 文档从哪里来。
 pub enum Source {
@@ -123,6 +127,8 @@ pub struct Tab {
     pub reference: bool,
     /// 是参考文件，但用户说了要改。
     pub allowed: bool,
+    /// 正在实时预览，停下来就尽快保存。
+    pub hurry: bool,
     /// 补全要知道的格式和位置。
     place: Rc<RefCell<Place>>,
     /// 要滚到这一行在顶端，还能试几帧。
@@ -192,6 +198,7 @@ impl Tab {
             conflict: false,
             reference: false,
             allowed: false,
+            hurry: false,
             place,
             scroll: None,
             marks,
@@ -236,6 +243,19 @@ impl Tab {
     pub fn scroll_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.scroll = Some((line, 8));
         self.scroll_step(window, cx);
+    }
+
+    /// 选中了哪些行，从 1 开始；没有选中是 `None`。
+    pub fn selected_lines(&self, cx: &App) -> Option<RangeInclusive<usize>> {
+        let editor = self.editor.read(cx);
+        let range = editor.selected_range();
+        if range.is_empty() {
+            return None;
+        }
+        let line = |at| editor.text().offset_to_position(at).line as usize + 1;
+        // 选到下一行的开头，不算选中下一行
+        let last = if editor.text().char_at(range.end - 1) == Some('\n') { range.end - 1 } else { range.end };
+        Some(line(range.start)..=line(last))
     }
 
     /// 正在滚到某一行。
@@ -315,7 +335,8 @@ impl Tab {
 
     /// 过一会儿自动保存。
     pub fn save_later(&mut self, cx: &mut Context<Self>) {
-        let delay = Duration::from_secs_f64(cx.global::<Session>().settings().auto_save_delay);
+        let delay = cx.global::<Session>().settings().auto_save_delay;
+        let delay = Duration::from_secs_f64(if self.hurry { delay.min(LIVE_DELAY) } else { delay });
         self.save_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |_, cx| cx.emit(TabEvent::AutoSave));

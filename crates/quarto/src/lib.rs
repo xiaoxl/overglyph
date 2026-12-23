@@ -1,5 +1,8 @@
 //! 调用本机的 Quarto 渲染：先用 q2，它不支持这份文档时改用 Quarto 1。
 
+pub mod pdf;
+pub mod preview;
+
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -7,6 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use host::process::{self, Cancel};
 use overglyph_tex::log::{Level, Problem};
+use overglyph_tex::synctex::SyncTex;
 
 /// 结果可能是这些格式，按这个顺序找。
 const FORMATS: [&str; 6] = ["html", "pdf", "docx", "pptx", "epub", "typ"];
@@ -31,6 +35,8 @@ pub struct Output {
     pub result: Option<PathBuf>,
     /// 错误和警告。
     pub problems: Vec<Problem>,
+    /// PDF 和 `.qmd` 的对应关系。
+    pub sync: Option<SyncTex>,
 }
 
 /// 没能渲染。
@@ -40,23 +46,60 @@ pub enum Failure {
     NoQuarto,
     /// 被取消。
     Cancelled,
+    /// 渲染 PDF 会覆盖这个手写的 `.tex`，所以没有做。
+    Overwrites(PathBuf),
     /// 其他原因。
     Io(io::Error),
 }
 
-/// 渲染一个文件，或者整个项目文件夹。`execute` 为假时不运行文档里的代码。
-pub fn run(input: &Path, execute: bool, cancel: &Cancel) -> Result<Output, Failure> {
-    match render(Tool::Q2, input, execute, cancel) {
+/// 渲染一个文件，或者整个项目文件夹。`to` 是指定的格式。`execute` 为假时不运行文档里的代码。
+pub fn run(input: &Path, to: Option<&str>, execute: bool, cancel: &Cancel) -> Result<Output, Failure> {
+    let Some(to) = to.filter(|to| pdf::is_pdf(to) && input.is_file()) else {
+        return attempt(&Order { input, to, execute, sync: false }, cancel);
+    };
+    let tex = pdf::tex_file(input, to);
+    let before = tex.exists();
+    // Quarto 会把旁边同名的 `.tex` 覆盖，再删掉
+    if before && !pdf::generated(&tex) {
+        return Err(Failure::Overwrites(tex));
+    }
+    let text = std::fs::read_to_string(input).unwrap_or_default();
+    let output = attempt(&Order { input, to: Some(to), execute, sync: pdf::uses_latex(&text) }, cancel);
+    let output = output.map(|output| {
+        let sync = if output.ok { pdf::sync(input, &tex) } else { None };
+        Output { sync, ..output }
+    });
+    // 这两个是为了对应关系才留下的
+    let config = preview::project(input).and_then(|(_, config)| std::fs::read_to_string(config).ok());
+    let kept = [Some(text), config].into_iter().flatten().any(|text| text.contains("keep-tex: true"));
+    if !before && !kept {
+        let _ = std::fs::remove_file(&tex);
+    }
+    let _ = std::fs::remove_file(tex.with_extension("synctex.gz"));
+    output
+}
+
+/// 渲染什么，怎么渲染。
+struct Order<'a> {
+    input: &'a Path,
+    to: Option<&'a str>,
+    execute: bool,
+    /// 留下 SyncTeX 和中间的 `.tex`。
+    sync: bool,
+}
+
+fn attempt(order: &Order, cancel: &Cancel) -> Result<Output, Failure> {
+    match render(Tool::Q2, order, cancel) {
         // 没有装 Python 或 R：至少把文字渲染出来，再说明代码没有运行
-        Ok((output, console)) if execute && !output.ok && console.contains("runtime is not available") => {
-            let mut second = run(input, false, cancel)?;
+        Ok((output, console)) if order.execute && !output.ok && console.contains("runtime is not available") => {
+            let mut second = attempt(&Order { execute: false, ..*order }, cancel)?;
             let why = output.problems.into_iter().filter(|p| p.level == Level::Error);
             second.problems.extend(why.map(|p| Problem { level: Level::Warning, ..p }));
             Ok(second)
         }
         // 这些都发生在运行代码之前，换一个重来不会让代码跑两遍
         Ok((output, console)) if !output.ok && unsupported(&console) => {
-            match render(Tool::Quarto1, input, execute, cancel) {
+            match render(Tool::Quarto1, order, cancel) {
                 Ok((second, _)) if second.ok => Ok(second),
                 Err(Failure::Cancelled) => Err(Failure::Cancelled),
                 // q2 的说明写明了位置，更有用
@@ -64,7 +107,7 @@ pub fn run(input: &Path, execute: bool, cancel: &Cancel) -> Result<Output, Failu
             }
         }
         Ok((output, _)) => Ok(output),
-        Err(Failure::NoQuarto) => render(Tool::Quarto1, input, execute, cancel).map(|(output, _)| output),
+        Err(Failure::NoQuarto) => render(Tool::Quarto1, order, cancel).map(|(output, _)| output),
         Err(e) => Err(e),
     }
 }
@@ -74,16 +117,29 @@ fn unsupported(console: &str) -> bool {
     ["Parse error", "Pandoc Version Too Old", "Pandoc Not Found", "Unsupported"].iter().any(|t| console.contains(t))
 }
 
-fn render(tool: Tool, input: &Path, execute: bool, cancel: &Cancel) -> Result<(Output, String), Failure> {
-    let folder = if input.is_dir() { input } else { input.parent().unwrap_or(Path::new("")) };
-    let programs: &[&str] = match tool {
+/// 程序叫什么，前面的找不到就试后面的。
+fn programs(tool: Tool) -> &'static [&'static str] {
+    match tool {
         Tool::Q2 => &["q2"],
         Tool::Quarto1 if cfg!(windows) => &["quarto", "quarto.cmd"],
         Tool::Quarto1 => &["quarto"],
-    };
+    }
+}
+
+fn io_failure(e: process::Failure) -> Failure {
+    match e {
+        process::Failure::NotFound => Failure::NoQuarto,
+        process::Failure::Cancelled => Failure::Cancelled,
+        process::Failure::Io(e) => Failure::Io(e),
+    }
+}
+
+fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String), Failure> {
+    let &Order { input, to, execute, sync } = order;
+    let folder = if input.is_dir() { input } else { input.parent().unwrap_or(Path::new("")) };
     let started = SystemTime::now();
     let mut result = Err(process::Failure::NotFound);
-    for program in programs {
+    for program in programs(tool) {
         let mut command = Command::new(program);
         command.arg("render").current_dir(folder).env("NO_COLOR", "1");
         if let Some(name) = input.file_name().filter(|_| !input.is_dir()) {
@@ -93,16 +149,23 @@ fn render(tool: Tool, input: &Path, execute: bool, cancel: &Cancel) -> Result<(O
         if !execute {
             command.arg("--no-execute");
         }
+        if let Some(to) = to {
+            command.args(["--to", to]);
+        }
+        if sync {
+            command.args(["-M", "keep-tex:true"]);
+            // 加在文档自己写的后面；q2 要放在 `--` 后面
+            match tool {
+                Tool::Q2 => command.args(["--", "--pdf-engine-opt", "-synctex=1"]),
+                Tool::Quarto1 => command.arg("--pdf-engine-opt=-synctex=1"),
+            };
+        }
         result = process::run(command, cancel);
         if !matches!(result, Err(process::Failure::NotFound)) {
             break;
         }
     }
-    let (ok, console) = result.map_err(|e| match e {
-        process::Failure::NotFound => Failure::NoQuarto,
-        process::Failure::Cancelled => Failure::Cancelled,
-        process::Failure::Io(e) => Failure::Io(e),
-    })?;
+    let (ok, console) = result.map_err(io_failure)?;
     let console = plain(&String::from_utf8_lossy(&console));
     let mut problems = parse(&console, folder);
     if !ok && !problems.iter().any(|p| p.level == Level::Error) {
@@ -115,8 +178,8 @@ fn render(tool: Tool, input: &Path, execute: bool, cancel: &Cancel) -> Result<(O
         let message = lines[lines.len().saturating_sub(6)..].join("\n");
         problems.insert(0, Problem { level: Level::Error, message, file: None, line: None });
     }
-    let result = if ok { find_result(input, folder, &console, started) } else { None };
-    Ok((Output { ok, tool, result, problems }, console))
+    let result = if ok { find_result(input, to, folder, &console, started) } else { None };
+    Ok((Output { ok, tool, result, problems, sync: None }, console))
 }
 
 /// 去掉终端颜色。
@@ -136,18 +199,18 @@ fn plain(text: &str) -> String {
 }
 
 /// 生成的文件在哪里。Quarto 1 会说；q2 只在项目里说输出文件夹。
-fn find_result(input: &Path, folder: &Path, console: &str, started: SystemTime) -> Option<PathBuf> {
+fn find_result(input: &Path, to: Option<&str>, folder: &Path, console: &str, started: SystemTime) -> Option<PathBuf> {
     let said = console.lines().rev().find_map(|l| l.trim().strip_prefix("Output created: "));
     if let Some(path) = said.map(|name| overglyph_tex::tidy(folder, name)).filter(|path| path.is_file()) {
         return Some(path);
     }
     let root =
         console.lines().find_map(|l| l.strip_prefix("Rendering project: ")?.rsplit_once(" (").map(|(root, _)| root));
-    let to = console.lines().find_map(|l| {
+    let site = console.lines().find_map(|l| {
         let (_, to) = l.strip_prefix("Rendered ")?.split_once(" files to ")?;
         Some(to.split(" — ").next().unwrap_or(to).trim())
     });
-    let base = match (root, to) {
+    let base = match (root, site) {
         (Some(root), Some(to)) if !input.is_dir() => {
             let (root, input) = (Path::new(root).canonicalize().ok()?, input.canonicalize().ok()?);
             Path::new(to).join(input.strip_prefix(root).ok()?)
@@ -161,7 +224,8 @@ fn find_result(input: &Path, folder: &Path, console: &str, started: SystemTime) 
         let time = path.metadata().and_then(|m| m.modified()).ok();
         time.is_some_and(|time| time + Duration::from_secs(2) >= started)
     };
-    FORMATS.iter().map(|format| base.with_extension(format)).find(fresh)
+    let wanted = to.filter(|to| pdf::is_pdf(to)).map(|_| "pdf");
+    wanted.iter().chain(&FORMATS).map(|format| base.with_extension(format)).find(fresh)
 }
 
 /// 从输出里找问题：说明在 `Error` 或 `Warning` 开头的一行，位置在后面的 `╭─[ 文件:行:列 ]`。
@@ -195,9 +259,21 @@ fn parse(console: &str, folder: &Path) -> Vec<Problem> {
             last.message.push_str(line);
         }
     }
+    // LaTeX 的一条警告有好几行，q2 把每一行当成一条，后面的都以 `(宏包)` 开头
+    let mut joined: Vec<Problem> = vec![];
+    for problem in found {
+        let rest = problem.message.strip_prefix("LaTeX warning\n(").and_then(|text| text.split_once(')'));
+        match (rest, joined.last_mut()) {
+            (Some((_, rest)), Some(last)) if last.message.starts_with("LaTeX warning\n") => {
+                last.message.push(' ');
+                last.message.push_str(rest.trim());
+            }
+            _ => joined.push(problem),
+        }
+    }
     // 同一个错误会说两遍
     let mut seen: Vec<Problem> = vec![];
-    for problem in found {
+    for problem in joined {
         if !seen.contains(&problem) {
             seen.push(problem);
         }
@@ -232,6 +308,17 @@ pandoc reported 3.1
 
 1 error
 ";
+
+    #[test]
+    fn joins_long_latex_warnings() {
+        let one = |line: &str| format!("Warning: LaTeX warning\n{line}\nℹ Set it.\n\n");
+        let console = ["Package a Warning: Unknown", "(a)      slot", "(a)   number", "Package b Warning: x"].map(one);
+        let found: Vec<_> = parse(&console.concat(), Path::new("/d")).into_iter().map(|p| p.message).collect();
+        assert_eq!(
+            found,
+            ["LaTeX warning\nPackage a Warning: Unknown slot number", "LaTeX warning\nPackage b Warning: x"]
+        );
+    }
 
     #[test]
     fn reads_problems() {
@@ -270,7 +357,7 @@ pandoc reported 3.1
             std::fs::write(&path, text).unwrap();
             path
         };
-        let render = |path: &Path| run(path, false, &Cancel::default()).unwrap();
+        let render = |path: &Path| run(path, None, false, &Cancel::default()).unwrap();
         let one = file("a b.qmd", "---\ntitle: T\n---\n\n正文\n");
         let output = render(&one);
         assert_eq!((output.ok, output.tool, output.result), (true, Tool::Q2, Some(one.with_extension("html"))));
@@ -292,5 +379,47 @@ pandoc reported 3.1
         } else {
             assert_eq!((output.ok, output.problems[0].line), (false, Some(3)));
         }
+    }
+
+    #[test]
+    fn makes_a_pdf_that_knows_its_source() {
+        if !has("q2") || !has("lualatex") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let render = |path: &Path| run(path, Some("pdf"), false, &Cancel::default());
+        let check = |folder: &Path| {
+            let one = folder.join("a b.qmd");
+            std::fs::write(&one, "---\ntitle: T\n---\n\n## One\n\nFirst words.\n\n$$\nx^2\n$$ {#eq-a}\n\nSee @eq-a.\n")
+                .unwrap();
+            let output = render(&one).unwrap();
+            assert!(output.ok, "{:?}", output.problems);
+            assert!(output.result.as_ref().is_some_and(|path| path.ends_with("a b.pdf")), "{:?}", output.result);
+            let sync = output.sync.expect("没有对应关系");
+            // 页码也会算作某一行的
+            let lines = [5, 7, 10, 13].map(|line| {
+                let mut spots = sync.lines(&one, line..=line);
+                spots.retain(|spot| spot.y < 600.);
+                spots
+            });
+            assert!(lines.iter().all(|spots| spots.len() == 1), "{lines:?}");
+            assert!(lines.windows(2).all(|w| w[0][0].y < w[1][0].y), "{lines:?}");
+            let spot = lines[1][0];
+            assert_eq!(sync.at(spot.page, spot.x, spot.y), Some((one.as_path(), 7)));
+            assert!(!folder.join("a-b.tex").exists() && !folder.join("a-b.synctex.gz").exists());
+        };
+        check(dir.path());
+        // 在项目里，结果放在别的文件夹
+        let project = dir.path().join("p");
+        std::fs::create_dir(&project).unwrap();
+        std::fs::write(project.join("_quarto.yml"), "project:\n  output-dir: out\n").unwrap();
+        check(&project);
+        assert!(project.join("out/a b.pdf").is_file());
+
+        // 手写的 `.tex` 不能丢
+        let tex = dir.path().join("a-b.tex");
+        std::fs::write(&tex, "mine").unwrap();
+        assert!(matches!(render(&dir.path().join("a b.qmd")), Err(Failure::Overwrites(path)) if path == tex));
+        assert_eq!(std::fs::read_to_string(&tex).unwrap(), "mine");
     }
 }

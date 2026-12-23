@@ -154,8 +154,8 @@ impl Layout {
 }
 
 impl PdfView {
-    /// 打开 `path`。
-    pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
+    /// 打开 `path`。`sync` 是已经知道的对应关系，没有就看它旁边的 SyncTeX 文件。
+    pub fn new(path: PathBuf, sync: Option<SyncTex>, cx: &mut Context<Self>) -> Self {
         let mut view = PdfView {
             path,
             focus: cx.focus_handle(),
@@ -183,7 +183,7 @@ impl PdfView {
             _pages: None,
             _opening: None,
         };
-        view.reload(false, cx);
+        view.reload(false, sync, cx);
         view
     }
 
@@ -208,7 +208,7 @@ impl PdfView {
     }
 
     /// 重新读文件，留在原来的位置。新的内容画好以前，先显示旧的。
-    pub fn reload(&mut self, outdated: bool, cx: &mut Context<Self>) {
+    pub fn reload(&mut self, outdated: bool, sync: Option<SyncTex>, cx: &mut Context<Self>) {
         let (send, bitmaps) = async_channel::unbounded();
         let path = self.path.clone();
         let work = cx.background_spawn(async move {
@@ -218,7 +218,7 @@ impl PdfView {
                 let _ = send.send_blocking(ready);
             })?;
             // 没有对应关系也能看
-            Ok::<_, String>((document, SyncTex::open(&path).ok().flatten()))
+            Ok::<_, String>((document, sync.or_else(|| SyncTex::open(&path).ok().flatten())))
         });
         self._opening = Some(cx.spawn(async move |this, cx| {
             let opened = work.await;

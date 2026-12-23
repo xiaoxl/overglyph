@@ -66,7 +66,10 @@ impl Workspace {
     /// 打开空的网页面板，或者关掉它。
     pub(super) fn toggle_web(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.web.take() {
-            Some(web) => self.dock.update(cx, |dock, cx| dock.remove_panel(web, window, cx)),
+            Some(web) => {
+                self.stop_live(cx);
+                self.dock.update(cx, |dock, cx| dock.remove_panel(web, window, cx));
+            }
             None => {
                 self.open_web(window, cx);
             }
@@ -82,14 +85,28 @@ impl Workspace {
         web.update(cx, |web, cx| web.open_file(path, &root, window, cx));
     }
 
+    /// 在网页面板里显示网址，并换到这个面板；不抢焦点。
+    pub(super) fn show_url(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let web = self.open_web(window, cx);
+        web.update(cx, |web, cx| web.open_url(url, window, cx));
+        self.dock.update(cx, |dock, cx| dock.select_panel(PanelId::from(web.entity_id()), window, cx));
+        if let Some(writing) = self.active.clone() {
+            writing.focus_handle(cx).focus(window, cx);
+        }
+    }
+
     fn on_web(&mut self, web: &Entity<WebPanel>, event: &WebEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             WebEvent::Blocked(url) => {
                 let text = fill(t(Msg::NoticeWebBlocked), &[("url", url)]);
                 self.notify_user(NotificationType::Info, text, window, cx);
             }
-            WebEvent::Closed if self.web.as_ref() == Some(web) => self.web = None,
+            WebEvent::Closed if self.web.as_ref() == Some(web) => {
+                self.web = None;
+                self.stop_live(cx);
+            }
             WebEvent::Closed => {}
+            _ => self.on_live(event, window, cx),
         }
     }
 

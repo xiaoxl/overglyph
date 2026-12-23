@@ -11,6 +11,7 @@ publish.workspace = true
 host = { path = "../host" }
 overglyph-core = { path = "../core" }
 overglyph-tex = { path = "../tex" }
+similar = "2.7"
 
 [dev-dependencies]
 tempfile = "3"

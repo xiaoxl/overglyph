@@ -2,6 +2,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -13,6 +14,7 @@ use overglyph_core::file::{self, Format};
 use overglyph_core::project::{self, Project};
 use overglyph_core::recovery::{Draft, Orphan, Recovery};
 use overglyph_core::settings::{Interface, Key, Look, Problem, Settings};
+use overglyph_quarto::preview::Preview;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -40,11 +42,24 @@ pub struct Session {
     /// 打开文件夹时问要不要信任。测试里不开。
     pub ask: bool,
     next_id: u64,
+    /// 正在运行的实时预览，退出时要结束。
+    previews: Vec<Weak<Preview>>,
 }
 
 impl Global for Session {}
 
 impl Session {
+    /// 记下一个实时预览，退出程序时一起结束。
+    pub fn watch_preview(&mut self, preview: &Rc<Preview>) {
+        self.previews.retain(|one| one.strong_count() > 0);
+        self.previews.push(Rc::downgrade(preview));
+    }
+
+    /// 结束所有实时预览。
+    pub fn stop_previews(&mut self) {
+        self.previews.drain(..).filter_map(|one| one.upgrade()).for_each(|one| one.stop());
+    }
+
     /// `state` 和 `recovery` 可以没有，那时不记住状态、不能恢复。
     pub fn new(state: Option<State>, recovery: Option<Recovery>) -> Session {
         let settings = state.as_ref().map(old_settings).unwrap_or_default();
@@ -62,6 +77,7 @@ impl Session {
             watch: false,
             ask: false,
             next_id: 0,
+            previews: vec![],
         }
     }
 

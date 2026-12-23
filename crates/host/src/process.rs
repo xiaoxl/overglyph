@@ -1,6 +1,6 @@
 //! 运行外部程序：可以取消，取消时连同它启动的程序一起结束。
 
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, BufRead as _, Read as _, Write as _};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
@@ -94,6 +94,28 @@ pub fn output(mut command: Command, input: &[u8], cancel: &Cancel) -> Result<Out
     let ok = finish(&mut child, cancel)?;
     read.map_err(Failure::Io)?;
     Ok(Output { ok, out, err })
+}
+
+/// 运行一个常驻的程序，直到它结束或被取消。每说一行就调用 `each`。
+pub fn serve(mut command: Command, cancel: &Cancel, mut each: impl FnMut(&str)) -> Result<bool, Failure> {
+    own_group(&mut command);
+    let (from, to) = io::pipe().map_err(Failure::Io)?;
+    command.stdin(Stdio::null()).stdout(to.try_clone().map_err(Failure::Io)?).stderr(to);
+    let mut child = start(&mut command, cancel)?;
+    // 我们手里的写端要关掉，否则永远读不完
+    drop(command);
+    let (mut from, mut line) = (io::BufReader::new(from), vec![]);
+    let read = loop {
+        line.clear();
+        match from.read_until(b'\n', &mut line) {
+            Ok(0) => break Ok(()),
+            Ok(_) => each(String::from_utf8_lossy(&line).trim_end()),
+            Err(e) => break Err(e),
+        }
+    };
+    let ok = finish(&mut child, cancel)?;
+    read.map_err(Failure::Io)?;
+    Ok(ok)
 }
 
 /// 运行到结束，返回是否成功和所有输出。

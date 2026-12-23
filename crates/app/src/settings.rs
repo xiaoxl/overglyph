@@ -33,6 +33,9 @@ pub fn apply_look(cx: &mut App) {
     let standard = Theme::default();
     let font = |name: &str, or: SharedString| if name.is_empty() { or } else { name.to_owned().into() };
     Theme::update(cx, |theme| {
+        // 半透明，才不会盖住这一行上的同步标记
+        let ink = theme.foreground.opacity(0.05);
+        std::sync::Arc::make_mut(&mut theme.highlight_theme).style.editor_active_line = Some(ink);
         // 自带的深色主题里表头几乎看不清
         theme.table_head_foreground = theme.muted_foreground;
         theme.font_family = font(&settings.ui_font, standard.font_family);

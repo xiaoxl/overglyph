@@ -18,6 +18,9 @@ problems = "Problems"
 build_log = "Build Log"
 
 [status]
+live = "Live Preview"
+live_starting = "Starting live preview…"
+live_stop = "Close the live preview"
 position = "Ln {line}, Col {column}"
 unsaved = "Unsaved"
 building = "Building…"
@@ -26,6 +29,8 @@ build_failed = "Build failed"
 recovery_off = "Crash recovery unavailable"
 
 [command]
+build_pdf = "Render as PDF"
+live = "Quarto Live Preview"
 settings = "Settings…"
 font_larger = "Larger Text"
 font_smaller = "Smaller Text"
@@ -180,6 +185,9 @@ delete_detail = "You can restore it from the system trash."
 delete_ok = "Move to Trash"
 
 [notice]
+live_only_quarto = "Open a .qmd file first, then start the live preview"
+tex_in_the_way = "There is a handwritten {name} next to this file. Quarto would overwrite and delete it when making the PDF, so nothing was done. Rename one of them first"
+live_ended = "The live preview stopped: {error}"
 picture_unsaved = "Save this file first, so the picture has a place to go"
 picture_failed = "Could not paste the picture: {error}"
 picture_svg = "LaTeX cannot include SVG directly; convert it to PDF or PNG first"

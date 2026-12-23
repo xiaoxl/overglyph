@@ -1436,3 +1436,125 @@ async fn shows_the_contents_of_a_pdf(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(pdf.read_with(cx, |pdf, _| pdf.place()) > before + 100., "滚到第二页");
 }
+
+fn has_q2() -> bool {
+    let found =
+        ["q2", "lualatex"].iter().all(|name| std::process::Command::new(name).arg("--version").output().is_ok());
+    if !found {
+        eprintln!("没有 q2 或 lualatex，跳过");
+    }
+    found
+}
+
+fn select(app: &App0, cx: &mut TestAppContext, range: std::ops::Range<usize>) {
+    let tab = app.active(cx);
+    app.update(cx, |_, _, cx| tab.update(cx, |tab, cx| tab.editor.update(cx, |e, cx| e.set_selected_range(range, cx))));
+}
+
+async fn wait_for_build(app: &App0, cx: &mut TestAppContext) {
+    let done = app.workspace.update(cx, |w, _| w.wait_for_build());
+    done.await;
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+async fn quarto_pdfs_sync_with_the_source(cx: &mut TestAppContext) {
+    if !has_q2() {
+        return;
+    }
+    let app = App0::new(cx);
+    let text = "---\ntitle: T\n---\n\n第一 First words.\n\n$$\nx^2\n$$ {#eq-a}\n\nSee @eq-a.\n".replace("第一 ", "");
+    let doc = app.file("a.qmd", &text);
+    app.open(cx, &[&doc]);
+    app.act(cx, BuildPdf);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    wait_for_build(&app, cx).await;
+    let pdf = app.workspace.read_with(cx, |w, _| w.pdfs().first().cloned()).expect("打开 PDF");
+    cx.executor().timer(Duration::from_secs(1)).await;
+    cx.run_until_parked();
+    assert!(!app.dir.path().join("a.tex").exists());
+    // 源码 → PDF
+    let marks = |cx: &mut TestAppContext| pdf.read_with(cx, |p, _| p.marks().to_vec());
+    let at = text.find("First").unwrap();
+    select(&app, cx, at..at + 5);
+    let first = marks(cx);
+    assert_eq!(first.len(), 1);
+    // PDF → 源码
+    let files: Vec<_> = pdf.read_with(cx, |p, _| {
+        p.sync().unwrap().within(first[0]).1.into_iter().map(|(p, l)| (p.to_owned(), l)).collect()
+    });
+    assert_eq!(files, [(doc.clone(), vec![5])]);
+    pdf.update(cx, |_, cx| cx.emit(overglyph::preview::PdfEvent::Selected(files)));
+    cx.run_until_parked();
+    assert_eq!(app.active(cx).read_with(cx, |t, _| t.marks()), [4]);
+    // 在正文里另选一处，标过来的就过时了
+    select(&app, cx, 0..2);
+    assert!(app.active(cx).read_with(cx, |t, _| t.marks()).is_empty());
+    // PDF 开着，保存以后更新的是它，不是网页
+    select(&app, cx, 0..0);
+    select(&app, cx, at..at);
+    app.type_text(cx, "New ");
+    app.act(cx, Save);
+    wait_for_build(&app, cx).await;
+    assert!(!app.dir.path().join("a.html").exists());
+
+    // 手写的同名文件不能被覆盖
+    let tex = app.file("a.tex", "mine");
+    app.act(cx, BuildPdf);
+    wait_for_build(&app, cx).await;
+    assert_eq!(std::fs::read_to_string(tex).unwrap(), "mine");
+}
+
+#[gpui_kit::test]
+async fn live_preview_follows_and_syncs(cx: &mut TestAppContext) {
+    use overglyph::web::WebEvent;
+    if !has_q2() {
+        return;
+    }
+    let app = App0::new(cx);
+    let text = "---\ntitle: T\nformat: pdf\n---\n\nFirst words.\n\nSecond words.\n";
+    let doc = app.file("a.qmd", text);
+    app.open(cx, &[&doc]);
+    app.act(cx, ToggleLive);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    let live = |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, _| w.live().map(str::to_owned));
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(100));
+        cx.run_until_parked();
+        if live(cx).is_none_or(|url| !url.is_empty()) {
+            break;
+        }
+    }
+    let url = live(cx).expect("还在运行");
+    assert!(url.starts_with("http://127.0.0.1:"), "{url}");
+    let web = app.workspace.read_with(cx, |w, _| w.web().cloned()).expect("打开网页面板");
+    assert_eq!(web.read_with(cx, |w, _| w.url().to_owned()), url);
+
+    // 网页 → 源码
+    let say = |cx: &mut TestAppContext, event: WebEvent| {
+        web.update(cx, |_, cx| cx.emit(event));
+        cx.run_until_parked();
+    };
+    let marks = |cx: &mut TestAppContext| app.active(cx).read_with(cx, |t, _| t.marks());
+    say(cx, WebEvent::Selected(Some(6..=8)));
+    assert_eq!(marks(cx), [5, 6, 7]);
+    say(cx, WebEvent::Selected(None));
+    assert!(marks(cx).is_empty());
+    say(cx, WebEvent::Jump(8));
+    let line = app.active(cx).read_with(cx, |t, cx| t.editor.read(cx).cursor_position().line);
+    assert_eq!(line, 7);
+
+    // 关掉面板，预览也结束
+    app.act(cx, ToggleWeb);
+    assert_eq!(live(cx), None);
+    let port = url["http://".len()..].split('/').next().unwrap().to_owned();
+    let gone = (0..50).any(|_| {
+        std::thread::sleep(Duration::from_millis(100));
+        std::net::TcpStream::connect(&port).is_err()
+    });
+    assert!(gone, "程序还在运行");
+
+    // 已经信任过，不用再问
+    app.act(cx, ToggleLive);
+    assert!(live(cx).is_some());
+}

@@ -37,6 +37,18 @@ struct Line {
     sources: Vec<(u32, u32)>,
 }
 
+impl Line {
+    /// LuaTeX 没有给所有的字记行号，没有记的写成输出这一页时读到的行，和这里的内容无关。
+    fn forget(&mut self, shipped: Option<(u32, u32)>) {
+        let Some((tag, number)) = shipped else { return };
+        let other = |&(t, n): &(u32, u32)| (t, n) != (tag, number);
+        // 前一行也在这里，就是一段正好跨到下一页，那是真的
+        if self.sources.iter().any(other) && !self.sources.contains(&(tag, number.wrapping_sub(1))) {
+            self.sources.retain(other);
+        }
+    }
+}
+
 /// 一份 PDF 的对应关系。
 #[derive(Debug, Default)]
 pub struct SyncTex {
@@ -47,6 +59,15 @@ pub struct SyncTex {
     lines: Vec<Line>,
     /// 编号、行号、是 `lines` 的第几个，已排序。
     index: Vec<(u32, u32, u32)>,
+}
+
+/// 生成的文件里的一行是从哪里来的。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Origin {
+    /// 来自这些行。
+    pub lines: Vec<u32>,
+    /// 原文里没有这一行时，离它最近的。
+    pub near: Option<u32>,
 }
 
 /// 正在读的盒子。
@@ -85,6 +106,8 @@ impl SyncTex {
         let mut found = SyncTex::default();
         let mut open: Vec<Open> = vec![];
         let (mut page, mut last_y, mut page_start) = (0, 0., 0);
+        // 输出这一页时 TeX 读到了哪里
+        let mut shipped = None;
         let mut line = vec![];
         loop {
             line.clear();
@@ -106,15 +129,21 @@ impl SyncTex {
                     page = number(rest).unwrap_or(1.).max(1.) as usize - 1;
                     open.clear();
                     page_start = found.lines.len();
+                    shipped = None;
                 }
                 // 预先做好的图形片段，不是真的一页
                 b'}' if rest == b"0" => found.lines.truncate(page_start),
+                b'}' => {
+                    let page = found.lines.get_mut(page_start..).unwrap_or_default();
+                    page.iter_mut().for_each(|line| line.forget(shipped));
+                }
                 b'[' | b'(' => {
                     let Some(node) = Node::parse(rest, &mut last_y) else { continue };
                     let [w, h, d] = node.size;
                     let spot = Spot { page, x: node.x.min(node.x + w), y: node.y - h, w: w.abs(), h: h + d };
                     let first_line = found.lines.len();
                     let horizontal = kind == b'(';
+                    shipped = shipped.or(Some((node.tag, node.line)));
                     open.push(Open { horizontal, spot, sources: vec![], trailing: vec![], first_line });
                 }
                 b']' | b')' => {
@@ -216,6 +245,25 @@ impl SyncTex {
         }
         self.index.extend(added);
         self.index.sort_unstable();
+    }
+
+    /// `from` 是从 `to` 生成的：把它的行号换成 `to` 的，其他文件的去掉。`origin` 说每一行是怎么来的。
+    pub fn redirect(mut self, from: &Path, to: &Path, origin: impl Fn(u32) -> Origin) -> SyncTex {
+        let tags = self.tags(from).to_vec();
+        for line in &mut self.lines {
+            let origins = line.sources.iter().filter(|(tag, _)| tags.contains(tag)).map(|&(_, line)| origin(line));
+            let origins: Vec<_> = origins.collect();
+            line.sources = origins.iter().flat_map(|origin| origin.lines.iter().map(|&to| (0, to))).collect();
+            if line.sources.is_empty() {
+                line.sources = origins.iter().find_map(|origin| origin.near).map(|to| (0, to)).into_iter().collect();
+            }
+            line.sources.sort_unstable();
+            line.sources.dedup();
+        }
+        let mut changed = SyncTex { lines: self.lines, ..SyncTex::default() };
+        changed.files.insert(0, to.to_owned());
+        changed.finish();
+        changed
     }
 
     /// 有没有用到这个文件。
@@ -397,6 +445,38 @@ x2,6:19734300,1315620
         assert_eq!(s.within(Spot { page: 1, x: 350., y: 12., w: 1., h: 1. }).1, [(one, vec![3, 4, 5, 6])]);
         let (spots, files) = s.within(Spot { page: 1, x: 5., y: 5., w: 10., h: 60. });
         assert_eq!((spots.len(), files), (2, vec![(main, vec![10, 11])]));
+    }
+
+    #[test]
+    fn forgets_where_the_page_was_shipped() {
+        let page = |first: u32, second: u32| {
+            format!(
+                "Input:1:/d/a.tex\n{{1\n[1,30:0,47361280:39468000,39468000,0\n(1,{first}:0,1315620:13156200,657810,0\n\
+                 g1,{first}:0,1315620\nx1,{first}:0,1315620\nx1,{second}:9,1315620\n)\n]\n}}1\n"
+            )
+        };
+        let sources = |text: String| {
+            let s = SyncTex::read(text.as_bytes(), Path::new("")).unwrap();
+            (1..40).filter(|&line| !s.lines(Path::new("/d/a.tex"), line..=line).is_empty()).collect::<Vec<_>>()
+        };
+        assert_eq!(sources(page(10, 30)), [10]);
+        assert_eq!(sources(page(29, 30)), [29, 30]);
+        assert_eq!(sources(page(30, 30)), [30]);
+    }
+
+    #[test]
+    fn redirects_to_the_original() {
+        let s = SyncTex::read(DATA.as_bytes(), Path::new("/没有")).unwrap();
+        let origin = |line| match line {
+            10 => Origin { lines: vec![3, 4], near: Some(4) },
+            _ => Origin { lines: vec![], near: Some(7) },
+        };
+        let (main, qmd) = (Path::new("/没有/main.tex"), Path::new("/没有/a.qmd"));
+        let s = s.redirect(main, qmd, origin);
+        assert!(!s.contains(main) && s.contains(qmd));
+        assert_eq!(s.at(1, 20., 15.), Some((qmd, 3)));
+        assert_eq!(s.at(1, 20., 38.), Some((qmd, 7)));
+        assert_eq!(s.lines(qmd, 4..=4).len(), 1);
     }
 
     #[test]

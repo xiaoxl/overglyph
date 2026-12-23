@@ -1,6 +1,7 @@
 //! 网页面板：显示 Quarto 的结果、本地 HTML 和普通网址。用系统自带的浏览器内核。
 
 use std::borrow::Cow;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
@@ -27,12 +28,20 @@ enum Page {
     Popup(String),
     /// 要下载，或者要打开其他程序。
     Blocked(String),
+    /// `page.js` 说的话。
+    Said(String),
 }
 
 /// 面板要告诉窗口的事。
 pub enum WebEvent {
     /// 网页想下载文件或打开其他程序，没有让它做。
     Blocked(String),
+    /// 跳到源码的这一行。行号都从 1 开始。
+    Jump(usize),
+    /// 滚到了源码的这一行。
+    Scrolled(usize),
+    /// 选中的内容来自这些行；`None` 是取消选中。
+    Selected(Option<RangeInclusive<usize>>),
     /// 用户关掉了面板。
     Closed,
 }
@@ -113,6 +122,35 @@ impl WebPanel {
         self.load(format!("{LOCAL}{}", parts.join("/")), window, cx);
     }
 
+    /// 显示这个网址；已经在显示就不动。
+    pub fn open_url(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.url != url {
+            self.load(url.to_owned(), window, cx);
+        }
+    }
+
+    /// 正在显示的网址。
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// 标出来自源码这些行的内容，需要时滚过去。
+    pub fn mark(&self, lines: Option<RangeInclusive<usize>>, cx: &App) {
+        let (from, to) = lines.map_or((0, 0), |lines| (*lines.start(), *lines.end()));
+        self.script(&format!("window.__overglyph?.mark({from}, {to}, true)"), cx);
+    }
+
+    /// 把来自源码这一行的内容滚到最上面。
+    pub fn align(&self, line: usize, cx: &App) {
+        self.script(&format!("window.__overglyph?.align({line})"), cx);
+    }
+
+    fn script(&self, code: &str, cx: &App) {
+        if let Ok(view) = &self.view {
+            let _ = view.read(cx).raw().evaluate_script(code);
+        }
+    }
+
     fn enter(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.trim();
         let path = Path::new(text);
@@ -158,6 +196,11 @@ impl WebPanel {
                 cx.notify();
             }
             Page::Title(_) => {}
+            Page::Said(text) => {
+                if let Some(event) = heard(&text) {
+                    cx.emit(event);
+                }
+            }
             Page::Popup(url) if allowed(&url) => self.load(url, window, cx),
             Page::Popup(url) | Page::Blocked(url) => cx.emit(WebEvent::Blocked(url)),
         }
@@ -197,13 +240,8 @@ impl WebPanel {
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let button =
             |id: &'static str, icon: IconName, tip: Msg| Button::new(id).ghost().xsmall().icon(icon).tooltip(t(tip));
-        let script = |code: &'static str| {
-            cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
-                if let Ok(view) = &this.view {
-                    let _ = view.read(cx).raw().evaluate_script(code);
-                }
-            })
-        };
+        let script =
+            |code: &'static str| cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| this.script(code, cx));
         h_flex()
             .flex_none()
             .gap_1()
@@ -274,8 +312,27 @@ fn build(
                 }
             }
         })
+        .with_initialization_script(include_str!("page.js"))
+        .with_ipc_handler({
+            let tell = tell.clone();
+            move |request| tell(Page::Said(request.into_body()))
+        })
         .with_document_title_changed_handler(move |title| tell(Page::Title(title)));
     WebView::build(builder, window, cx).map_err(|e| e.to_string())
+}
+
+/// 听懂 `page.js` 说的话。别的网页也能说，所以只认这几种。
+fn heard(text: &str) -> Option<WebEvent> {
+    let mut words = text.split(' ');
+    let kind = words.next()?;
+    let lines: Vec<usize> = words.map(|word| word.parse().ok().filter(|&line| line > 0)).collect::<Option<_>>()?;
+    Some(match (kind, &*lines) {
+        ("jump", &[line]) => WebEvent::Jump(line),
+        ("scroll", &[line]) => WebEvent::Scrolled(line),
+        ("select", &[]) => WebEvent::Selected(None),
+        ("select", &[from, to]) if from <= to => WebEvent::Selected(Some(from..=to)),
+        _ => return None,
+    })
 }
 
 /// 可以在面板里打开的网址。

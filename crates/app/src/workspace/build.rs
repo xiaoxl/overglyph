@@ -6,14 +6,18 @@ use overglyph_core::language::Language;
 use overglyph_quarto as quarto;
 use overglyph_tex::build;
 use overglyph_tex::log::Problem;
+use overglyph_tex::synctex::SyncTex;
 
 use super::*;
 
 /// 要做什么。
 enum Job {
     Latex,
-    /// 渲染这个文件，或者整个项目文件夹。
-    Quarto(PathBuf),
+    /// 渲染这个文件，或者整个项目文件夹；`to` 是指定的格式。
+    Quarto {
+        path: PathBuf,
+        to: Option<String>,
+    },
     /// 直接显示这个网页。
     Page(PathBuf),
 }
@@ -24,6 +28,8 @@ struct Built {
     result: Option<PathBuf>,
     log: Option<PathBuf>,
     problems: Vec<Problem>,
+    /// 从 `.qmd` 做成的 PDF 和它的对应关系；LaTeX 的在 PDF 旁边。
+    sync: Option<SyncTex>,
 }
 
 /// 没能开始，或者被取消。
@@ -39,38 +45,52 @@ fn latex(main: &Path, engine: Option<Engine>, usual: Engine, cancel: &Cancel) ->
         build::Failure::Cancelled => Stopped::Cancelled,
         build::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
     })?;
-    Ok(Built { ok: output.ok, result: output.pdf, log: output.log, problems: output.problems })
+    Ok(Built { ok: output.ok, result: output.pdf, log: output.log, problems: output.problems, sync: None })
 }
 
-fn render(input: &Path, cancel: &Cancel) -> Result<Built, Stopped> {
-    let output = quarto::run(input, true, cancel).map_err(|e| match e {
+fn render(input: &Path, to: Option<&str>, cancel: &Cancel) -> Result<Built, Stopped> {
+    let output = quarto::run(input, to, true, cancel).map_err(|e| match e {
         quarto::Failure::NoQuarto => Stopped::Because(t(Msg::NoticeNoQuarto).to_owned()),
         quarto::Failure::Cancelled => Stopped::Cancelled,
+        quarto::Failure::Overwrites(tex) => {
+            Stopped::Because(fill(t(Msg::NoticeTexInTheWay), &[("name", &display_name(&tex))]))
+        }
         quarto::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
     })?;
-    Ok(Built { ok: output.ok, result: output.result, log: None, problems: output.problems })
+    Ok(Built { ok: output.ok, result: output.result, log: None, problems: output.problems, sync: output.sync })
 }
 
 /// 渲染比这个快，保存时就自动再跑一遍文档里的代码。
 const QUICK: Duration = Duration::from_secs(5);
 
 impl Workspace {
-    /// 按正在写的文件和项目类型决定做什么。
-    fn job(&self, cx: &App) -> Option<Job> {
+    /// 按正在写的文件和项目类型决定做什么。`pdf`：要 PDF，不管文档自己写的是什么格式。
+    fn job(&self, pdf: bool, cx: &App) -> Option<Job> {
         let tab = self.active.as_ref().map(|tab| tab.read(cx)).filter(|tab| !tab.reference);
         let path = tab.and_then(|tab| tab.path.clone());
         let language = tab.filter(|_| path.is_some()).map(|tab| tab.language);
         let in_quarto = self.kind() == Kind::Quarto;
+        let quarto = |path: PathBuf| {
+            let names = tab.map(|tab| live::formats(&path, &tab.text(cx).to_string())).unwrap_or_default();
+            let is_pdf = |name: &&String| quarto::pdf::is_pdf(name);
+            // 本来就是 PDF 的也写明格式，才能得到对应关系
+            let to = if pdf {
+                Some(names.iter().find(is_pdf).cloned().unwrap_or_else(|| "pdf".to_owned()))
+            } else {
+                names.first().filter(is_pdf).cloned()
+            };
+            Job::Quarto { path, to }
+        };
         Some(match (language, path) {
-            (Some(Language::Quarto), Some(path)) => Job::Quarto(path),
+            (Some(Language::Quarto), Some(path)) => quarto(path),
             (Some(Language::Markdown), Some(path))
                 if in_quarto && self.root(cx).is_some_and(|root| project::contains(root, &path)) =>
             {
-                Job::Quarto(path)
+                quarto(path)
             }
             (Some(Language::Html), Some(path)) => Job::Page(path),
             (_, path) if self.kind() == Kind::Latex || path.as_deref().is_some_and(is_tex_source) => Job::Latex,
-            _ if in_quarto => Job::Quarto(self.root(cx)?.to_owned()),
+            _ if in_quarto => Job::Quarto { path: self.root(cx)?.to_owned(), to: None },
             _ => return None,
         })
     }
@@ -82,7 +102,20 @@ impl Workspace {
 
     /// 编译或渲染。`asked`：是用户点的，不是保存引起的。
     pub fn build(&mut self, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(job) = self.job(cx) else {
+        let path = self.active.as_ref().and_then(|tab| tab.read(cx).path.clone());
+        let pdf = !asked && path.is_some_and(|path| self.wants_pdf(&path, cx));
+        self.build_as(asked, pdf, window, cx);
+    }
+
+    /// 上次把这个 `.qmd` 做成了 PDF，而且 PDF 还开着。
+    pub(super) fn wants_pdf(&self, path: &Path, cx: &App) -> bool {
+        let pdf = self.rendered_pdfs.get(path);
+        pdf.is_some_and(|pdf| self.pdfs.iter().any(|view| view.read(cx).path() == pdf))
+    }
+
+    /// 和 [`build`](Self::build) 一样；`pdf`：Quarto 文档要做成 PDF。
+    pub(super) fn build_as(&mut self, asked: bool, pdf: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(job) = self.job(pdf, cx) else {
             // 普通的 Markdown 不用渲染，打开预览就行
             let markdown = self.active.as_ref().is_some_and(|tab| tab.read(cx).language == Language::Markdown);
             if asked && markdown {
@@ -107,7 +140,7 @@ impl Workspace {
         };
         let quick = |path: &Path| self.render_time.as_ref().is_some_and(|(last, time)| last == path && *time < QUICK);
         if !asked
-            && let Job::Quarto(path) = &job
+            && let Job::Quarto { path, .. } = &job
             && !quick(path)
             && self.active.as_ref().is_some_and(has_code)
         {
@@ -134,7 +167,7 @@ impl Workspace {
                 return;
             }
             let main = match &job {
-                Job::Quarto(path) | Job::Page(path) => Some(path.clone()),
+                Job::Quarto { path, .. } | Job::Page(path) => Some(path.clone()),
                 Job::Latex => {
                     // 普通文件夹里只编译正在写的这个
                     let search = root.clone().filter(|_| kind == Kind::Latex);
@@ -161,7 +194,7 @@ impl Workspace {
             let started = this.update_in(cx, |this, window, cx| {
                 match &job {
                     Job::Latex => this.main = Some(main.clone()),
-                    Job::Quarto(path) => this.rendered = Some(path.clone()),
+                    Job::Quarto { path, .. } => this.rendered = Some(path.clone()),
                     Job::Page(path) => {
                         this.rendered = Some(path.clone());
                         this.show_page(path, window, cx);
@@ -175,13 +208,14 @@ impl Workspace {
             if !started.unwrap_or(false) {
                 return;
             }
-            let page = matches!(job, Job::Quarto(_)).then(|| main.clone());
+            let page = matches!(job, Job::Quarto { .. }).then(|| main.clone());
             let result = cx.background_spawn({
                 let cancel = cancel.clone();
                 async move {
                     match job {
                         Job::Latex => latex(&main, chosen, usual, &cancel),
-                        _ => render(&main, &cancel),
+                        Job::Quarto { to, .. } => render(&main, to.as_deref(), &cancel),
+                        Job::Page(_) => Err(Stopped::Cancelled),
                     }
                 }
             });
@@ -191,6 +225,11 @@ impl Workspace {
                 // 已经有新的一次在等着，状态由它来改
                 if !cancel.cancelled() {
                     if let Some(path) = page.filter(|_| result.as_ref().is_ok_and(|r| r.ok)) {
+                        // 重新要了网页，保存时就不再更新 PDF
+                        match result.as_ref().ok().and_then(|r| r.result.clone()).filter(|made| is_pdf(made)) {
+                            Some(made) => this.rendered_pdfs.insert(path.clone(), made),
+                            None => this.rendered_pdfs.remove(&path),
+                        };
                         this.render_time = Some((path, started.elapsed()));
                     }
                     this.built(result, asked, window, cx);
@@ -204,7 +243,7 @@ impl Workspace {
     }
 
     /// 能不能编译这个文件；没有信任过的，用户主动编译时才问。
-    async fn ask_trust(
+    pub(super) async fn ask_trust(
         this: &WeakEntity<Self>,
         main: &Path,
         root: Option<PathBuf>,
@@ -267,6 +306,7 @@ impl Workspace {
                 return self.notify_user(NotificationType::Error, text, window, cx);
             }
         };
+        let latex = output.log.is_some();
         self.build = if output.ok { BuildState::Done } else { BuildState::Failed };
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
@@ -281,15 +321,22 @@ impl Workspace {
         match output.result {
             Some(path) if is_pdf(&path) => {
                 // 以前直接放在主文件旁边的那一份不会再更新，留着会看错
-                let old = self.main.as_ref().map(|main| main.with_extension("pdf")).filter(|old| *old != path);
+                let old = self
+                    .main
+                    .as_ref()
+                    .filter(|_| latex)
+                    .map(|main| main.with_extension("pdf"))
+                    .filter(|old| *old != path);
                 let old = self.pdfs.iter().position(|pdf| old.as_deref() == Some(pdf.read(cx).path()));
-                self.show_pdf(path, !output.ok, window, cx);
+                self.show_pdf(path, !output.ok, output.sync, window, cx);
                 if let Some(old) = old {
                     let old = self.pdfs.remove(old);
                     self.dock.update(cx, |dock, cx| dock.remove_panel(old, window, cx));
                 }
             }
-            Some(path) if has_extension(&path, &["html", "htm"]) => self.show_page(&path, window, cx),
+            Some(path) if has_extension(&path, &["html", "htm"]) && self.live.is_none() => {
+                self.show_page(&path, window, cx)
+            }
             // 保存时自动更新的，不用每次都说
             Some(path) if asked => {
                 let text = fill(t(Msg::NoticeRendered), &[("path", &path.display())]);

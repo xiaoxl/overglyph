@@ -58,6 +58,10 @@ actions!(
         FindInFiles,
         /// 打开 Git 面板。
         ShowGit,
+        /// 打开或关闭 Quarto 的实时预览。
+        ToggleLive,
+        /// 渲染成 PDF。
+        BuildPdf,
         /// 打开或关闭网页面板。
         ToggleWeb,
         /// 开关选中时标出对应的行。
@@ -124,6 +128,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("\\"), SplitRight, None),
         KeyBinding::new(main!("b"), ToggleSidebar, None),
         KeyBinding::new(main!("alt-b"), Build, None),
+        KeyBinding::new(main!("alt-p"), ToggleLive, None),
+        KeyBinding::new(main!("shift-b"), BuildPdf, None),
         KeyBinding::new(main!("shift-v"), ToggleMarkdown, None),
         KeyBinding::new(main!("shift-f"), FindInFiles, None),
         KeyBinding::new(main!("shift-g"), ShowGit, None),
@@ -197,6 +203,8 @@ pub fn set_menus(cx: &mut App) {
             Menu::new(t(Msg::MenuBuild)).items([
                 item(Msg::CommandBuild, &Build),
                 item(Msg::CommandCancelBuild, &CancelBuild),
+                item(Msg::CommandLive, &ToggleLive),
+                item(Msg::CommandBuildPdf, &BuildPdf),
                 item(Msg::CommandAutoBuild, &ToggleAutoBuild).checked(auto_build),
                 sep(),
                 item(Msg::CommandShowInPdf, &ShowInPdf),
