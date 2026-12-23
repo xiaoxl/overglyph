@@ -1039,6 +1039,38 @@ async fn saves_after_a_pause(cx: &mut TestAppContext) {
     assert!(!cx.has_pending_prompt() && app.dirty(cx));
 }
 
+/// 打开以前编译过的项目，直接写，PDF 就更新，不用先编译一次。
+#[gpui_kit::test]
+async fn writing_continues_from_the_last_result(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let main = app.file("p/main.tex", "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}\n");
+    // 跟上次关掉以前一样
+    let job = overglyph_tex::job(&main, overglyph_tex::target::engine(&main, None, Default::default()));
+    let mut before = overglyph_tex::quicktex::Session::new(job);
+    before.build(overglyph_tex::quicktex::Mode::Quick, false, &Default::default(), &mut |_| {}).unwrap();
+    app.open(cx, &[main.parent().unwrap(), &main]);
+    cx.update(|cx| cx.global_mut::<Session>().trust(main.parent().unwrap())).unwrap();
+    cx.run_until_parked();
+    settle(cx);
+    let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
+    assert_eq!(pdf.read_with(cx, |pdf, _| pdf.page_count()), 1);
+    let record = main.with_file_name("out").join("main.fdb_latexmk");
+    assert!(record.is_file());
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    let at = app.text(cx).find("One.").unwrap();
+    editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
+    app.type_text(cx, "Zero.\\newpage ");
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+    settle(cx);
+    assert!(app.dirty(cx) && !record.is_file());
+    assert_eq!(pdf.read_with(cx, |pdf, _| pdf.page_count()), 2);
+}
+
 #[gpui_kit::test]
 async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     if !has_tex() {

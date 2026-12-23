@@ -313,7 +313,7 @@ impl Workspace {
             *fresh = false;
         }
         let settings = cx.global::<Session>().settings();
-        if self.latex.is_none() && self.work == Work::Idle || !settings.latex_live {
+        if !settings.latex_live {
             return;
         }
         self.pause = cx.spawn_in(window, async move |this, cx| {
@@ -338,13 +338,8 @@ impl Workspace {
             return;
         }
         self.write_again = false;
-        let shown = |pdfs: &[Entity<PdfView>], main: &Path, cx: &App| {
-            let made =
-                main.with_file_name(quicktex::OUT).join(main.with_extension("pdf").file_name().unwrap_or_default());
-            pdfs.iter().any(|pdf| pdf.read(cx).path() == made)
-        };
-        let ready = self.latex.as_ref().is_some_and(|session| shown(&self.pdfs, &session.job().main, cx));
-        if !ready || !is_tex_source(&path) || !Self::speeds_latex(cx) {
+        // 看着 PDF 才值得排
+        if self.pdfs.is_empty() || !is_tex_source(&path) || !Self::speeds_latex(cx) {
             return;
         }
         let cancel = Cancel::default();
@@ -352,18 +347,31 @@ impl Workspace {
         let search = self.root(cx).filter(|_| self.kind() == Kind::Latex).map(Path::to_owned);
         let (entry, last) = (self.entry.clone(), self.main.clone());
         self.start_work(Work::Live { fresh: false }, window, cx, async move |this, cx| {
-            let Ok(Some(session)) = this.update(cx, |this, _| this.latex.take()) else { return };
+            let main = cx.background_spawn(async move {
+                target::main_file(entry.as_deref(), Some(&path), search.as_deref(), last.as_deref())
+            });
+            let Some(main) = main.await else { return };
+            let taken = this.update(cx, |this, cx| {
+                let made = main.with_file_name(quicktex::OUT).join(main.with_extension("pdf").file_name()?);
+                let shown = this.pdfs.iter().any(|pdf| pdf.read(cx).path() == made);
+                let ready = shown && !cancel.cancelled() && cx.global::<Session>().trusts(&main);
+                let usual = cx.global::<Session>().settings().latex_engine;
+                ready.then(|| (this.latex.take(), this.engine, usual))
+            });
+            let Ok(Some((session, chosen, usual))) = taken else { return };
             // 等引擎准备好再看文字，这期间写的也就一起排了
-            let (session, right) = cx
+            let session = cx
                 .background_spawn({
                     let cancel = cancel.clone();
                     async move {
+                        // 刚打开的项目，接着用上次的结果
+                        let session = session.filter(|session| session.job().main == main).unwrap_or_else(|| {
+                            quicktex::Session::resume(overglyph_tex::job(&main, target::engine(&main, chosen, usual)))
+                        });
                         while !session.is_ready() && !cancel.cancelled() {
                             std::thread::sleep(Duration::from_millis(20));
                         }
-                        let main = target::main_file(entry.as_deref(), Some(&path), search.as_deref(), last.as_deref());
-                        let right = main.as_ref() == Some(&session.job().main) && !cancel.cancelled();
-                        (session, right)
+                        session
                     }
                 })
                 .await;
@@ -374,7 +382,7 @@ impl Workspace {
                 }
                 this.unsaved_latex(cx)
             });
-            let texts = texts.ok().filter(|_| right && !cancel.cancelled());
+            let texts = texts.ok().filter(|_| !cancel.cancelled());
             let started = Instant::now();
             let (session, result, evidence) = cx
                 .background_spawn({
@@ -441,7 +449,9 @@ impl Workspace {
             let cancel = cancel.clone();
             async move {
                 let session = session.filter(|session| *session.job() == job);
-                let mut session = session.unwrap_or_else(|| quicktex::Session::new(job));
+                // 用户点的反正要完整地编译
+                let start = if keep && !asked { quicktex::Session::resume } else { quicktex::Session::new };
+                let mut session = session.unwrap_or_else(|| start(job));
                 let mut ok = false;
                 let mut each = |output: quicktex::Output| {
                     ok = output.ok;
