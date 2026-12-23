@@ -43,18 +43,18 @@ function Move($n, $tx, $ty, $name) { $a = Tab $n; Drag $a[0] $a[1] $tx $ty $name
 # 内存和空闲时的处理器占用，不算网页自己的进程
 function Cost($what) { $p = Get-Process -Id $app.Id; $t = $p.TotalProcessorTime; Start-Sleep 4; $p = Get-Process -Id $app.Id; "费用 ${what}：私有内存 {0:N0} MB，工作集 {1:N0} MB，空闲处理器 {2:N1}%，句柄 {3}" -f ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB), (($p.TotalProcessorTime - $t).TotalSeconds / 4 * 100), $p.HandleCount }
 Cost "一个窗口"
-Move 2 200 640; Cost "两个窗口"
-$b = Tab 1; Move 2 ($b[0] + 60) $b[1]; Cost "拖回"
-foreach ($i in 1..12) { Move 2 200 640; $b = Tab 1; Move 2 ($b[0] + 60) $b[1]; if ($i % 4 -eq 0) { Cost "拆合 $i 次" } }
+Haul 2 200 640; Cost "两个窗口"
+$b = Tab 1; Haul 2 ($b[0] + 60) $b[1]; Cost "拖回"
+foreach ($i in 1..12) { Haul 2 200 640; $b = Tab 1; Haul 2 ($b[0] + 60) $b[1]; if ($i % 4 -eq 0) { Cost "拆合 $i 次" } }
 Said "反复拆合"
 $a = Tab 4; Click $a[0] $a[1]; Start-Sleep 4; Shot "2web"; Said "选网页"
 $a = Tab 4; Click ($a[0] - 100) ($a[1] + 125); Start-Sleep -Milliseconds 300; Keys "in"; Said "网页里打字"
-Move 4 830 250 "3dragging"; Start-Sleep 1; Shot "4web-out"; Said "网页拆出"
+Haul 4 830 250 "3dragging"; Start-Sleep 1; Shot "4web-out"; Said "网页拆出"
 $a = Tab 4; Click ($a[0] + 40) ($a[1] + 125); Start-Sleep -Milliseconds 300; Keys "{END}out"; Shot "5web-typed"; Said "拆出的网页里打字"
-$b = Tab 4; Move 3 ($b[0] + 70) $b[1]; Shot "6pdf-merged"; Said "PDF 并进网页窗口"
-$b = Tab 4; Move 1 ($b[0] + 40) $b[1] "7refused"; Said "编辑器拖到预览窗口，应当没有变化"
-$b = Tab 5; Move 4 ($b[0] + 90) $b[1]; Start-Sleep 1; Shot "8web-back"; Said "网页拖回主窗口"
-Move 2 200 640; Shot "9edit-out"; Said "two.md 拆出"
+$b = Tab 4; Haul 3 ($b[0] + 70) $b[1]; Shot "6pdf-merged"; Said "PDF 并进网页窗口"
+$b = Tab 4; Haul 1 ($b[0] + 40) $b[1] "7refused"; Said "编辑器拖到预览窗口，应当没有变化"
+$b = Tab 5; Haul 4 ($b[0] + 90) $b[1]; Start-Sleep 1; Shot "8web-back"; Said "网页拖回主窗口"
+Haul 2 200 640; Shot "9edit-out"; Said "two.md 拆出"
 $a = Tab 2; Click ($a[0] + 100) ($a[1] + 100); Keys "abc中文"; Shot "10typed"; Said "拆出的编辑器里打字"
 
 # 微软拼音：装得上就真的用输入法打
@@ -72,7 +72,7 @@ $a = Tab 2; Click ($a[0] + 100) ($a[1] + 100)
 [void][U.K]::PostMessage([U.K]::GetForegroundWindow(), 0x50, [IntPtr]::Zero, $layout); Start-Sleep 2
 Press "nihao"; Start-Sleep 1; Shot "11ime"; Press " "; Start-Sleep 1; Shot "12ime-done"; Said "输入法"
 
-$b = Tab 1; Move 2 ($b[0] + 60) $b[1]; Shot "13edit-back"; Said "two.md 拖回"
+$b = Tab 1; Haul 2 ($b[0] + 60) $b[1]; Shot "13edit-back"; Said "two.md 拖回"
 "还在运行：$(-not $app.HasExited)"; "内存 {0:N0} MB" -f ((Get-Process -Id $app.Id).WorkingSet64 / 1MB)
 Get-Content "$log.err" | Select-Object -Last 20
 Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
