@@ -1496,6 +1496,8 @@ impl Workspace {
     /// 用户要关窗口：没有没保存的就让它关，否则先问，问完自己关。
     fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.tabs.iter().any(|tab| tab.read(cx).dirty()) {
+            // 拆出来的窗口可能刚移动过
+            self.remember(window, cx);
             return true;
         }
         self.close_window(window, cx).detach();

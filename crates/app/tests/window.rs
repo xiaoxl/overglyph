@@ -2076,6 +2076,18 @@ async fn own_windows_come_back(cx: &mut TestAppContext) {
     app.open(cx, &[&b]);
     app.open(cx, &[&a]);
     assert_eq!(app.groups(cx), [3]);
+
+    // 刚拆出来就关掉程序，也记得
+    take_out_last(&app, cx);
+    let saved = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<Session>().project(&a).unwrap().outs.len());
+    assert_eq!(saved(cx), 1, "PDF 的窗口");
+    assert!(VisualTestContext::from_window(app.window, cx).simulate_close());
+    assert_eq!(saved(cx), 2);
+}
+
+fn take_out_last(app: &App0, cx: &mut TestAppContext) {
+    let id = app.workspace.read_with(cx, |w, _| w.tabs().last().unwrap().entity_id());
+    take_out(app, cx, id);
 }
 
 /// 真的启动 Python：运行正文里的代码，变量留着，光标往下走，焦点不离开正文。
