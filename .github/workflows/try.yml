@@ -14,15 +14,25 @@ jobs:
   try:
     runs-on: windows-latest
     timeout-minutes: 25
+    env:
+      # 这次的脚本要不要 TeX 和 Quarto
+      TOOLS: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: Overglyph-windows-x64
           path: app
-          run-id: 51226780065
+          run-id: 51245095331
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: Overglyph-windows-x64
+          path: old
+          run-id: 51241038536
           github-token: ${{ github.token }}
       - name: 安装 TeX
+        if: env.TOOLS == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,6 +52,7 @@ jobs:
           if (-not $bin) { throw "没有 lualatex" }
           & "$bin/latexmk.exe" --version
       - name: 安装 Quarto 2 和 Pandoc
+        if: env.TOOLS == 'true'
         shell: pwsh
         run: |
           python -m venv C:/q2
@@ -53,4 +64,4 @@ jobs:
           (Get-ChildItem C:/pandoc -Recurse -Filter pandoc.exe | Select-Object -First 1).DirectoryName >> $env:GITHUB_PATH
       - name: 操作
         shell: pwsh
-        run: .github/try/quarto.ps1
+        run: .github/try/windows.ps1
