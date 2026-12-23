@@ -170,10 +170,18 @@ impl<P: Panel> DockPanelView for Handle<P> {
     fn title(&self, _: &Window, cx: &App) -> AnyElement {
         let panel = self.0.read(cx);
         if let Some(icon) = panel.icon() {
-            let count = Some(panel.count()).filter(|count| *count > 0);
-            let count = count.map(|count| div().text_xs().child(count.to_string()));
-            // 它自带的位置把图标画得太小
-            return h_flex().gap_1().child(icon.small()).children(count).into_any_element();
+            // 数字叠在图标右上角，几个标签一样宽
+            // 数字叠在图标右上角，几个标签一样宽
+            let (count, size) = match panel.count() {
+                0 => (None, 0.),
+                count @ 1..=99 => (Some(count.to_string()), 9.),
+                _ => (Some("99+".to_owned()), 8.),
+            };
+            let count = count.map(|count| {
+                div().absolute().top_0().left(px(27.)).text_size(px(size)).line_height(px(10.)).child(count)
+            });
+            let icon = div().absolute().top(px(4.)).left(px(14.)).child(icon.small());
+            return div().relative().w(px(44.)).h(px(22.)).child(icon).children(count).into_any_element();
         }
         let Some(note) = panel.note() else { return panel.title().into_any_element() };
         let note = div().text_xs().text_color(cx.theme().muted_foreground).child(note);
