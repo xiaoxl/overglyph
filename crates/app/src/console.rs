@@ -249,7 +249,7 @@ impl Console {
         });
     }
 
-    /// 运行一段代码；程序还没有准备好时先排着。
+    /// 运行一段代码；程序还没有准备好时先排着，已经结束了就重新启动。
     pub fn run(&mut self, code: &str, cx: &mut Context<Self>) {
         match &mut self.state {
             State::Starting => self.early.push(code.to_owned()),
@@ -257,7 +257,10 @@ impl Console {
                 terminal.run(code);
                 self.wait(cx);
             }
-            _ => {}
+            State::Failed(_) | State::Ended(_) => {
+                self.early.push(code.to_owned());
+                self.restart(cx);
+            }
         }
         cx.notify();
     }
@@ -298,7 +301,7 @@ impl Console {
             }
             // 界面的：缩放、设置、切换标签，和所有的 Ctrl+Shift
             ("enter", true, _) => {}
-            ("`" | "," | "=" | "+" | "-" | "0" | "tab" | "pageup" | "pagedown", true, _) | (_, true, true) => {
+            ("`" | "~" | "," | "=" | "+" | "-" | "0" | "tab" | "pageup" | "pagedown", true, _) | (_, true, true) => {
                 return false;
             }
             _ => {}

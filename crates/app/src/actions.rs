@@ -154,6 +154,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("alt-j"), ShowInPdf, None),
         KeyBinding::new(main!("shift-m"), ToggleProblems, None),
         KeyBinding::new("ctrl-`", ShowTerminal, None),
+        // Windows 上按着 Shift 时，这个键叫 ~
+        KeyBinding::new("ctrl-~", NewShell, None),
+        KeyBinding::new("ctrl-shift-~", NewShell, None),
         KeyBinding::new("ctrl-shift-`", NewShell, None),
         KeyBinding::new(main!("enter"), RunCode, Some("Document > Input")),
         KeyBinding::new(main!("shift-enter"), RunAll, Some("Document > Input")),

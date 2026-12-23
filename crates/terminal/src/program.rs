@@ -142,11 +142,25 @@ fn r_from(path: PathBuf) -> Program {
 }
 
 fn find_r(places: &Places, wanted: &str) -> Option<Program> {
-    if !wanted.is_empty() {
-        return named(places, wanted).map(r_from);
+    let installed = || if places.find("R").is_some() { None } else { installed_r() };
+    let mut program = if wanted.is_empty() {
+        let found = ["arf", "radian", "R"].into_iter().find_map(|name| places.find(name));
+        r_from(found.or_else(installed)?)
+    } else {
+        r_from(named(places, wanted)?)
+    };
+    // arf 和 radian 自己到 `PATH` 里找 R
+    if let Some(bin) = installed().as_deref().and_then(Path::parent) {
+        let old = env::var_os("PATH").unwrap_or_default();
+        set_path(&mut program, env::split_paths(&old).chain([bin.to_owned()]));
     }
-    let found = ["arf", "radian", "R"].into_iter().find_map(|name| places.find(name));
-    found.or_else(installed_r).map(r_from)
+    Some(program)
+}
+
+fn set_path(program: &mut Program, folders: impl Iterator<Item = PathBuf>) {
+    if let Ok(path) = env::join_paths(folders) {
+        program.env.insert("PATH".into(), path.to_string_lossy().into_owned());
+    }
 }
 
 /// Windows 上的 R 默认不在 `PATH` 里。
@@ -187,9 +201,7 @@ fn python_from(path: PathBuf) -> Program {
         // conda 的包要从这些地方加载，平时由 `conda activate` 设置
         let own = ["", "Library/mingw-w64/bin", "Library/usr/bin", "Library/bin", "Scripts"].map(|p| prefix.join(p));
         let old = env::var_os("PATH").unwrap_or_default();
-        if let Ok(path) = env::join_paths(own.into_iter().chain(env::split_paths(&old))) {
-            program.env.insert("PATH".into(), path.to_string_lossy().into_owned());
-        }
+        set_path(&mut program, own.into_iter().chain(env::split_paths(&old)));
     }
     program
 }

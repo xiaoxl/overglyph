@@ -223,9 +223,11 @@ impl Workspace {
         let folder = self.console_folder(cx);
         let fits = |console: &&Entity<Console>| {
             let console = console.read(cx);
-            console.kind() == code.kind && console.alive() && folder.as_deref().is_none_or(|f| f == console.folder())
+            console.kind() == code.kind && folder.as_deref().is_none_or(|f| f == console.folder())
         };
-        match self.consoles.iter().rev().find(fits).cloned() {
+        let mut fitting = self.consoles.iter().rev().filter(fits);
+        let found = fitting.clone().find(|console| console.read(cx).alive()).or_else(|| fitting.next()).cloned();
+        match found {
             Some(console) => {
                 console.update(cx, |console, cx| console.run(&code.text, cx));
                 self.reveal_console(&console, false, window, cx);

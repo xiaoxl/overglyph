@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use alacritty_terminal::Term;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
@@ -24,6 +25,9 @@ use crate::screen::{self, Screen};
 
 /// 往上能滚多少行。
 const HISTORY: usize = 10_000;
+
+/// 程序结束以后，等多久最后的输出。
+const LAST_WORDS: Duration = Duration::from_millis(200);
 
 /// 屏幕有多大。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +118,13 @@ impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
             Event::Wakeup if !self.0.told.swap(true, Ordering::AcqRel) => (self.0.note)(Note::Changed),
-            Event::ChildExit(status) => (self.0.note)(Note::Exited(status.success())),
+            Event::ChildExit(status) => {
+                // 这时在读输出的线程里，之后只再读一次。Windows 会晚一点才把最后的输出送来
+                if cfg!(windows) {
+                    std::thread::sleep(LAST_WORDS);
+                }
+                (self.0.note)(Note::Exited(status.success()));
+            }
             Event::PtyWrite(text) => self.0.write(text.into_bytes()),
             Event::ColorRequest(n, answer) => {
                 let look = *self.0.look.lock().unwrap();
