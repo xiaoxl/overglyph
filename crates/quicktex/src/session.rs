@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 use host::process::Cancel;
 
 use crate::naming::Evidence;
-use crate::numbers::Known;
+use crate::numbers::{self, Known};
+use crate::outside::{Others, Tool};
 use crate::scan::{self, Scan};
-use crate::standby::{self, Now, Seen, Source, Standby};
+use crate::standby::{self, Now, Seen, Standby};
 use crate::stops::{self, Deep, Walk};
 use crate::{Failure, Job, OUT, Output, latexmk};
 
@@ -18,7 +19,7 @@ use crate::{Failure, Job, OUT, Output, latexmk};
 const REST: Duration = Duration::from_secs(600);
 
 /// 编号和分页一直定不下来时，最多排几遍，再交给 `latexmk`。
-const PASSES: usize = 3;
+const PASSES: usize = 4;
 
 /// 停在改动的地方前面至少这么多行。
 const MARGIN: usize = 10;
@@ -45,11 +46,19 @@ enum State {
 struct Slot {
     state: Arc<(Mutex<State>, Condvar)>,
     cancel: Cancel,
+    /// 它会读到的编号和参考文献。
+    given: numbers::State,
+    list: Option<Vec<u8>>,
 }
 
 impl Slot {
-    fn new(prepare: impl FnOnce(&Cancel) -> Option<Standby> + Send + 'static) -> Self {
-        let slot = Self { state: Arc::new((Mutex::new(State::Preparing), Condvar::new())), cancel: Cancel::default() };
+    fn new(
+        given: numbers::State,
+        list: Option<Vec<u8>>,
+        prepare: impl FnOnce(&Cancel) -> Option<Standby> + Send + 'static,
+    ) -> Self {
+        let state = Arc::new((Mutex::new(State::Preparing), Condvar::new()));
+        let slot = Self { state, cancel: Cancel::default(), given, list };
         let (shared, cancel) = (slot.state.clone(), slot.cancel.clone());
         std::thread::spawn(move || {
             let made = prepare(&cancel);
@@ -108,6 +117,13 @@ impl Drop for Slot {
     }
 }
 
+/// 别的程序刚做出了新的东西，或者上一遍以后编号变了。
+#[derive(Default)]
+struct Fresh {
+    /// 以前的和现在的参考文献。
+    bibs: Option<(Vec<u8>, Vec<u8>)>,
+}
+
 /// 一份文档。不要了，等着的引擎也就结束了。
 pub struct Session {
     job: Job,
@@ -115,8 +131,10 @@ pub struct Session {
     start: Option<Slot>,
     /// 停在正在写的地方前面的引擎，和它前面有几行。
     deep: Option<(Slot, usize)>,
-    /// 参考文献这类由别的程序处理的文件。
-    others: Option<Vec<Source>>,
+    /// 参考文献这类别的程序，和它们读的文件。
+    others: Option<Others>,
+    /// 这些程序的输入变了，还没有运行。
+    owed: Vec<Tool>,
     /// 上次编译的文字。
     texts: HashMap<PathBuf, String>,
     /// 最近改的是第几行。
@@ -130,8 +148,8 @@ pub struct Session {
 impl Session {
     /// 还没有编译，也还没有启动任何程序。
     pub fn new(job: Job) -> Self {
-        let texts = HashMap::new();
-        Self { job, start: None, deep: None, others: None, texts, edited: None, scan: None, took: None }
+        let (texts, owed) = (HashMap::new(), vec![]);
+        Self { job, start: None, deep: None, others: None, owed, texts, edited: None, scan: None, took: None }
     }
 
     /// 编译的是什么。
@@ -154,7 +172,10 @@ impl Session {
 
     /// 有引擎停在正在写的地方前面，现在就能用。
     pub fn is_near(&self) -> bool {
-        let Some(now) = self.now(self.scan.clone()) else { return false };
+        let others = self.others.as_ref().and_then(|others| others.stale(&self.job));
+        let Some(now) = self.now(self.scan.clone()).filter(|_| others.is_some_and(|stale| stale.is_empty())) else {
+            return false;
+        };
         self.deep.as_ref().is_some_and(|(slot, _)| slot.look(false, |standby| standby.fits(&self.job, &now)).is_some())
     }
 
@@ -178,8 +199,12 @@ impl Session {
         }
         let done = mode == Mode::Quick && self.quick(&seen, keep, cancel, each)?;
         if !done {
+            // 中途取消的话，下次还是要由它来完成
+            self.others = None;
             let output = latexmk::run(&self.job, cancel)?;
-            self.others = if output.ok { standby::others(&self.job) } else { None };
+            standby::sweep(&self.job);
+            self.others = if output.ok { Others::after_latexmk(&self.job) } else { None };
+            self.owed.clear();
             each(output);
         }
         self.scan = seen.scan.clone();
@@ -193,9 +218,18 @@ impl Session {
 
     /// 现在的情况；`scan` 是输出文件夹里的那一遍用的源码。
     fn now(&self, scan: Option<Arc<Scan>>) -> Option<Now> {
+        self.now_with(scan, None)
+    }
+
+    /// `bibs`：参考文献刚从前一个变成后一个。
+    fn now_with(&self, scan: Option<Arc<Scan>>, bibs: Option<(Vec<u8>, Vec<u8>)>) -> Option<Now> {
         let files = standby::carried(&self.job.main.with_file_name(OUT)).ok()?;
         let stem = self.job.main.file_stem()?.to_str()?;
-        let guess = Known::new(scan, stem, &files).guess(&self.job.main);
+        let mut known = Known::new(scan, stem, &files);
+        if let Some((old, new)) = bibs {
+            known = known.with_bibs(numbers::State::read(stem, &files).follow_bibs(&old, &new));
+        }
+        let guess = known.guess(&self.job.main);
         Some(Now { files, guess })
     }
 
@@ -210,27 +244,46 @@ impl Session {
         if !latexmk::is_plain(&self.job) {
             return Ok(false);
         }
+        let Some(stale) = self.others.as_ref().and_then(|others| others.stale(&self.job)) else { return Ok(false) };
+        self.owe(stale);
+        let Some(mut fresh) = self.run_owed(cancel)? else { return Ok(false) };
         let mut scan = self.scan.clone();
         for _ in 0..PASSES {
-            let Some(now) = self.now(scan) else { return Ok(false) };
+            let bibs = fresh.as_mut().and_then(|fresh| fresh.bibs.take());
+            let Some(now) = self.now_with(scan, bibs) else { return Ok(false) };
             let fits = |standby: &Standby| standby.fits(&self.job, &now);
             // 停在后面的还没准备好就不等了，用停在开头的
             let deep = self.deep.as_ref().and_then(|(slot, _)| slot.look(false, fits));
-            let start = || self.start.as_ref().and_then(|slot| slot.look(true, fits));
+            // 它读的已经旧了，不用等它准备好
+            let state = &now.guess.state;
+            let stuck = |slot: &Slot| {
+                slot.given.is_stuck(state) || state.is_biblatex() && slot.list.as_ref() != self.list(&now.files)
+            };
+            if self.start.as_ref().is_some_and(stuck) {
+                self.start = None;
+            }
+            let start = |slot: &Option<Slot>| slot.as_ref().and_then(|slot| slot.look(true, fits));
             let (slot, plan) = if let Some(plan) = deep {
                 (self.deep.take().map(|(slot, _)| slot), plan)
-            } else if let Some(plan) = start() {
+            } else if let Some(plan) = start(&self.start) {
+                (self.start.take(), plan)
+            } else if fresh.is_some() {
+                // 等着的已经读过旧的了，重新读一遍宏包
+                self.start = self.prepare(seen, None, now.files.clone());
+                let Some(plan) = start(&self.start) else { return Ok(false) };
                 (self.start.take(), plan)
             } else {
                 return Ok(false);
             };
-            let Some(standby) = slot.and_then(Slot::take) else { return Ok(false) };
+            let Some((standby, others)) = slot.and_then(Slot::take).zip(self.others.as_ref()) else {
+                return Ok(false);
+            };
             let (at_start, begun) = (standby.at_start(), Instant::now());
             if at_start && keep {
                 // 现在就准备下一个，要补一遍时正好用上
                 self.start = self.prepare(seen, None, now.files.clone());
             }
-            let made = match standby.finish(plan, &now, cancel) {
+            let made = match standby.finish(plan, &now, others, cancel) {
                 Ok(Some(made)) => made,
                 Err(host::process::Failure::Cancelled) => return Err(Failure::Cancelled),
                 // 不管什么原因，正常编译时会再遇到，由它来说
@@ -239,20 +292,71 @@ impl Session {
             if at_start {
                 self.took = Some(begun.elapsed());
             }
-            let last = made.output.last;
+            let output = made.output.clone();
             each(made.output);
-            if last || !made.again {
-                return Ok(last);
+            if output.last {
+                return Ok(true);
             }
+            let Some(tools) = made.tools else { return Ok(false) };
+            self.owe(tools);
+            let Some(ran) = self.run_owed(cancel)? else { return Ok(false) };
+            if made.settled && ran.is_none() {
+                // 索引这类跟原来一样，刚才的就是最后的
+                each(Output { last: true, ..output });
+                return Ok(true);
+            }
+            fresh = Some(ran.unwrap_or_default());
             scan = seen.scan.clone();
         }
         Ok(false)
     }
 
+    fn owe(&mut self, tools: Vec<Tool>) {
+        for tool in tools {
+            if !self.owed.contains(&tool) {
+                self.owed.push(tool);
+            }
+        }
+    }
+
+    /// 运行该运行的程序。外面的 `None`：出错了，由 `latexmk` 来说；里面的 `None`：结果都跟原来一样。
+    fn run_owed(&mut self, cancel: &Cancel) -> Result<Option<Option<Fresh>>, Failure> {
+        let Some(others) = self.others.as_mut() else { return Ok(None) };
+        let out = self.job.main.with_file_name(OUT);
+        let mut fresh = None;
+        while let Some(&tool) = self.owed.first() {
+            let made = out.join(self.job.main.with_extension(tool.makes()).file_name().unwrap_or_default());
+            let old = std::fs::read(&made).ok();
+            match others.run(tool, &self.job, cancel) {
+                Ok(true) => {}
+                Err(host::process::Failure::Cancelled) => return Err(Failure::Cancelled),
+                Ok(false) | Err(_) => return Ok(None),
+            }
+            self.owed.remove(0);
+            let new = std::fs::read(&made).ok();
+            if new != old {
+                let fresh = fresh.get_or_insert_with(Fresh::default);
+                if tool.makes() == "bbl"
+                    && let (Some(old), Some(new)) = (old, new)
+                {
+                    fresh.bibs = Some((old, new));
+                }
+            }
+        }
+        Ok(Some(fresh))
+    }
+
+    /// 参考文献。
+    fn list<'a>(&self, files: &'a HashMap<PathBuf, Vec<u8>>) -> Option<&'a Vec<u8>> {
+        files.get(std::path::Path::new(self.job.main.with_extension("bbl").file_name()?))
+    }
+
     /// 在后台准备一个引擎。
     fn prepare(&self, seen: &Arc<Seen>, deep: Option<Deep>, given: HashMap<PathBuf, Vec<u8>>) -> Option<Slot> {
-        let (job, others, seen) = (self.job.clone(), self.others.clone()?, seen.clone());
-        Some(Slot::new(move |cancel| Standby::prepare(&job, &seen, deep, given, others, cancel).ok().flatten()))
+        let (job, seen) = (self.job.clone(), seen.clone());
+        let state = numbers::State::read(job.main.file_stem()?.to_str()?, &given);
+        let list = self.list(&given).cloned();
+        Some(Slot::new(state, list, move |cancel| Standby::prepare(&job, &seen, deep, given, cancel).ok().flatten()))
     }
 
     /// 准备下一次要用的引擎；还能用的就留着。
