@@ -3,14 +3,18 @@
 //! 用的时候给每份文档一个 [`Session`]。它在两次编译之间让引擎提前读好宏包等着（`standby`），编译之前先把变了的编号
 //! 算好（`numbers`），拿不准时一律回到 [`latexmk`]。
 
+mod bib;
+mod bookmarks;
 pub mod latexmk;
 pub mod log;
 mod naming;
 mod numbers;
+mod outside;
 mod scan;
 mod session;
 mod standby;
 mod stops;
+mod texts;
 
 use std::path::{Component, Path, PathBuf};
 
@@ -52,7 +56,7 @@ pub struct Job {
 }
 
 /// 编译的结果。
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Output {
     /// 成功了。
     pub ok: bool,

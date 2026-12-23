@@ -11,6 +11,7 @@ use std::process::Command;
 
 pub use host::process::Cancel;
 use host::process::{Failure, Output, output};
+use host::tools;
 use overglyph_core::file;
 use overglyph_core::project::{self, Kind};
 
@@ -184,7 +185,7 @@ pub struct Repo {
 
 impl Repo {
     fn command(&self) -> Command {
-        let mut command = Command::new("git");
+        let mut command = tools::command("git");
         for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
             command.env_remove(name);
         }

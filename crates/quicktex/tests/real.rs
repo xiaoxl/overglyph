@@ -42,17 +42,39 @@ fn aux(main: &Path) -> String {
     std::fs::read_to_string(main.with_file_name("out").join("my paper.aux")).unwrap()
 }
 
+/// 排出来的文字和书签；没有装 Poppler 就只看文字以外的。
+fn pages(main: &Path) -> Vec<u8> {
+    let pdf = main.with_file_name("out").join("my paper.pdf");
+    let run = |program: &str, args: &[&str]| {
+        Command::new(program).args(args).arg(&pdf).arg("-").output().map(|o| o.stdout).unwrap_or_default()
+    };
+    // 嵌入的字体每次的名字不一样
+    let html = run("pdftohtml", &["-xml", "-i", "-stdout"]);
+    let html: Vec<_> = html.split(|b| *b == b'\n').filter(|l| !l.windows(9).any(|w| w == b"<fontspec")).collect();
+    [run("pdftotext", &["-layout"]), html.concat()].concat()
+}
+
 /// 和从头编译的一样。
 fn same_as_latexmk(main: &Path, engine: Engine) {
-    let ours = aux(main);
-    let _ = std::fs::remove_dir_all(main.with_file_name("ours"));
-    let dir = main.parent().unwrap();
-    std::fs::create_dir(dir.join("ours")).unwrap();
-    for entry in std::fs::read_dir(dir.join("out")).unwrap().flatten().filter(|e| e.path().is_file()) {
+    let out = main.with_file_name("out");
+    let files = || {
+        let read = |end: &&str| std::fs::read_to_string(out.join(format!("my paper.{end}"))).ok();
+        ["aux", "toc", "out", "bbl", "ind"].iter().map(read).collect::<Vec<_>>()
+    };
+    let ours = (files(), pages(main));
+    for entry in std::fs::read_dir(&out).unwrap().flatten().filter(|e| e.path().is_file()) {
         std::fs::remove_file(entry.path()).unwrap();
     }
-    quicktex::latexmk::run(&Job { main: main.to_owned(), engine: Some(engine) }, &Cancel::default()).unwrap();
-    assert_eq!(aux(main), ours);
+    quicktex::latexmk::run(&Job { main: main.to_owned(), engine: Some(engine) }, false, &Cancel::default()).unwrap();
+    assert_eq!(files(), ours.0);
+    if pages(main) != ours.1 {
+        let d = std::path::Path::new("/tmp/claude-0/s/263541142203/scratchpad/dif");
+        std::fs::create_dir_all(d).unwrap();
+        let n = format!("{engine:?}");
+        std::fs::write(d.join(n.clone() + "1"), &ours.1).unwrap();
+        std::fs::write(d.join(n + "2"), pages(main)).unwrap();
+    }
+    assert!(pages(main) == ours.1, "排出来的不一样");
 }
 
 fn text(pieces: &str) -> String {
@@ -99,8 +121,7 @@ fn numbers_are_known_beforehand() {
         assert!(aux(&main).contains("\\newlabel{e3}{{4}"));
         assert!(run("", ""), "{packages}：删掉");
         let section = "\\section{Zero}\\label{s0}";
-        // hyperref 的书签在 \begin{document} 时就读了，改不了，所以要再来一遍；没有它就不用
-        assert_eq!(run("", section), !packages.contains("hyperref"), "{packages}：加小节");
+        assert!(run("", section), "{packages}：加小节");
         assert!(aux(&main).contains("\\newlabel{t1}{{3.1}"));
         same_as_latexmk(&main, Engine::PdfLatex);
     }
@@ -138,14 +159,20 @@ fn check(engine: Engine, program: &str) {
     assert_eq!(build(&mut session, Mode::Quick), [false, true]);
     same_as_latexmk(main, engine);
 
-    // 索引、新的文献由别的程序处理，要由 latexmk 补
+    // 索引、新的文献由别的程序处理，也不用 latexmk
+    let more = "@book{knuth, author={D. Knuth}, title={The TeXbook}, year=1984, publisher={A}}\n\
+        @book{abel, author={Ann Abel}, title={First}, year=2001, publisher={A}}\n";
     for piece in ["Word\\index{other}.", "Word \\nocite{*}."] {
         save("Word.");
         build(&mut session, Mode::Quick);
         save(piece);
         assert_eq!(build(&mut session, Mode::Quick), [false, true], "{piece}");
-        assert!(used_latexmk(main), "{piece}");
+        assert!(!used_latexmk(main), "{piece}");
     }
+    write("refs.bib", more);
+    assert_eq!(build(&mut session, Mode::Quick), [true], "编号事先算好");
+    assert!(!used_latexmk(main));
+    same_as_latexmk(main, engine);
 
     // 导言区、导言区读的文件、参考文献变了，都要正常编译
     let normal = |session: &mut Session, why: &str| {
@@ -156,9 +183,6 @@ fn check(engine: Engine, program: &str) {
     normal(&mut session, ".aux 被别人改过");
     std::fs::write(main, text("x").replace("amsmath", "amssymb")).unwrap();
     normal(&mut session, "导言区");
-    std::thread::sleep(Duration::from_millis(1100));
-    write("refs.bib", "@book{knuth, author={D. Knuth}, title={The TeXbook}, year=1984, publisher={A}}\n");
-    normal(&mut session, "参考文献");
     std::thread::sleep(Duration::from_millis(1100));
     write("macros.tex", "\\newcommand{\\word}{second}\n");
     normal(&mut session, "导言区读的文件");
@@ -202,7 +226,8 @@ fn near(engine: Engine, program: &str) {
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("my paper.tex");
     std::fs::create_dir(dir.path().join("ch")).unwrap();
-    let mut text = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\nSee \\ref{c}.\n\n".to_owned();
+    let mut text =
+        "\\documentclass{article}\n\\usepackage{amsmath,hyperref}\n\\begin{document}\nSee \\ref{c}.\n\n".to_owned();
     for i in 0..700 {
         text += &format!("\\section{{S {i}}}\\label{{s{i}}}\nSome words $x^{{{i}}}$ and more, see \\ref{{s{i}}}.\n\n");
     }
@@ -239,6 +264,17 @@ fn near(engine: Engine, program: &str) {
         assert!(!used_latexmk(&main), "{program} {at}");
         session.settle();
     }
+    // 停在后面的也能加小节：书签等到唤醒以后才读
+    let last = |words: &str| std::fs::write(&main, text.replace("The end.", words)).unwrap();
+    for words in ["The end.", "The end. More."] {
+        last(words);
+        build(&mut session, Mode::Quick);
+        session.settle();
+    }
+    last("The end. More.\n\\section{Extra}\nWords.");
+    assert!(session.is_near(), "{program}");
+    assert_eq!(build(&mut session, Mode::Quick), [true], "{program}：加小节");
+    assert!(!used_latexmk(&main), "{program}");
     let sync = |at: &Path| {
         let mut text = vec![];
         flate2::read::GzDecoder::new(std::fs::File::open(at).unwrap()).read_to_end(&mut text).unwrap();
@@ -260,7 +296,8 @@ fn near(engine: Engine, program: &str) {
             let y = y.parse::<i64>().map_or(y.to_owned(), |y| (y + top).to_string());
             Some((name(tag), line.to_owned(), x.parse::<i64>().unwrap() + left, y, parts.next().map(str::to_owned)))
         });
-        places.collect::<Vec<_>>()
+        // XeTeX 的书签放在页角的空盒子里，不影响找位置
+        places.filter(|(.., size)| size.as_deref() != Some("0,0,0")).collect::<Vec<_>>()
     };
     let made = dir.path().join("out/my paper.synctex.gz");
     let ours = sync(&made);
@@ -281,4 +318,149 @@ fn near_pdflatex() {
 #[test]
 fn near_xelatex() {
     near(Engine::XeLatex, "xelatex");
+}
+
+/// 几种引用文献的宏包：加引用、改文献、出错。
+#[test]
+fn citations() {
+    if !has("latexmk") || !has("pdflatex") {
+        return;
+    }
+    let bibtex = |style: &str| format!("\\bibliographystyle{{{style}}}\\bibliography{{refs}}");
+    let cases = [
+        ("\\usepackage{natbib}", bibtex("plainnat")),
+        ("\\usepackage[numbers]{natbib}\\usepackage{hyperref}", bibtex("unsrtnat")),
+        ("\\usepackage{hyperref}", bibtex("alpha")),
+        ("\\usepackage{cite}", bibtex("plain")),
+        ("\\usepackage[backend=bibtex]{biblatex}\\addbibresource{refs.bib}", "\\printbibliography".to_owned()),
+        ("\\usepackage[style=authoryear]{biblatex}\\addbibresource{refs.bib}", "\\printbibliography".to_owned()),
+    ];
+    std::thread::scope(|scope| {
+        for (packages, list) in cases {
+            let biblatex = packages.contains("biblatex");
+            let found = |name| Command::new("kpsewhich").arg(name).output().is_ok_and(|o| o.status.success());
+            if biblatex && !(found("biblatex.sty") && (packages.contains("backend") || has("biber"))) {
+                continue;
+            }
+            scope.spawn(move || {
+                let dir = tempfile::tempdir().unwrap();
+                let main = dir.path().join("my paper.tex");
+                let book = |key: &str, name: &str| {
+                    format!("@book{{{key}, author={{{name}}}, title={{Title {key}}}, year=1984, publisher={{A}}}}\n")
+                };
+                let refs = book("abel", "Ann Abel and Bob Bird and Cy Cole") + &book("zorn", "Max Zorn");
+                std::fs::write(dir.path().join("refs.bib"), &refs).unwrap();
+                let save = |words: &str| {
+                    let text = format!(
+                        "\\documentclass{{article}}{packages}\n\\begin{{document}}\n\\section{{One}}\n\
+                        First \\cite{{zorn}}.\n{words}\n{list}\n\\end{{document}}\n"
+                    );
+                    std::fs::write(&main, text).unwrap();
+                };
+                save("");
+                let mut session = session(&main, Engine::PdfLatex);
+                assert_eq!(build(&mut session, Mode::Quick), [true]);
+                let mut run = |why: &str, passes: usize| {
+                    let results = build(&mut session, Mode::Quick);
+                    assert!(!used_latexmk(&main), "{packages}：{why}");
+                    assert_eq!(results.len(), if biblatex { results.len() } else { passes }, "{packages}：{why}");
+                };
+                save("Again \\cite{zorn}.");
+                run("再引用一次", 1);
+                save("Again \\cite{zorn}. New \\cite{abel}.");
+                run("新的引用", 2);
+                std::fs::write(dir.path().join("refs.bib"), refs.replace("Ann Abel", "Zoe Young")).unwrap();
+                run("改了文献", 1);
+                same_as_latexmk(&main, Engine::PdfLatex);
+                save("");
+                run("删掉引用", 2);
+                same_as_latexmk(&main, Engine::PdfLatex);
+            });
+        }
+    });
+}
+
+/// 没有存盘就排：看到的是编辑器里的，存盘以后不用再来，结果和从头编译的一样。
+fn unsaved(engine: Engine, program: &str) {
+    if !has("latexmk") || !has(program) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("my paper.tex");
+    std::fs::create_dir(dir.path().join("ch")).unwrap();
+    let (one, two) = (dir.path().join("ch/one.tex"), dir.path().join("two.tex"));
+    let mut text = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n".to_owned();
+    for i in 0..1000 {
+        text += &format!("\\section{{S {i}}}\\label{{s{i}}}\nSome words $x^{{{i}}}$, see \\ref{{s{i}}}.\n\n");
+    }
+    // Windows 上的换行
+    let crlf = |text: &str| text.replace('\n', "\r\n");
+    std::fs::write(&main, crlf(&(text + "\\input{two}\n\n\\include{ch/one}\n\nThe end.\n\\end{document}\n"))).unwrap();
+    std::fs::write(&two, "Short.\n").unwrap();
+    let lines: String = (0..20).map(|i| format!("Line {i}.\n\n")).collect();
+    let chapter = |last: &str| format!("{lines}{last}\n");
+    std::fs::write(&one, crlf(&chapter("First."))).unwrap();
+    let mut session = session(&main, engine);
+    build(&mut session, Mode::Quick);
+    std::fs::write(&one, crlf(&chapter("Second."))).unwrap();
+    build(&mut session, Mode::Quick);
+    session.settle();
+    assert!(session.is_near(), "{program}");
+    let mut live = |files: &[(&Path, String)]| {
+        let files = files.iter().map(|(path, text)| (path.to_path_buf(), text.clone())).collect();
+        let output = session.build_unsaved(files, &Cancel::default()).unwrap();
+        session.settle();
+        output
+    };
+    let shows = |words: &str| String::from_utf8_lossy(&pages(&main)).contains(words);
+    let poppler = shows("Second.");
+    let see = |words: &str| assert!(!poppler || shows(words), "{program}：{words}");
+
+    let output = live(&[(&one, chapter("Third."))]).unwrap();
+    assert!(output.last, "{program}");
+    see("Third.");
+    // 写到一半：没有结果，以前的还在，改好了马上又能用
+    assert!(live(&[(&one, chapter("Broken $x"))]).is_none(), "{program}");
+    see("Third.");
+    // 两个文件都没有存；前面那个在停的地方以前
+    let output = live(&[(&one, chapter("Fourth.")), (&two, "Longer.\n".to_owned())]).unwrap();
+    assert!(output.last, "{program}");
+    see("Fourth.");
+    see("Longer.");
+    assert!(live(&[(&one, chapter("Fifth.")), (&two, "Longer.\n".to_owned())]).is_some());
+    see("Longer.");
+    // 不存了，回到磁盘上的
+    assert!(live(&[(&one, chapter("Sixth."))]).unwrap().last, "{program}");
+    see("Short.");
+    let output = live(&[(&one, chapter("\\section{New}\n\n\\badly Words.\n"))]);
+    assert!(output.is_none());
+    let output = live(&[(&one, chapter("\\section{New}\nOverfull \\ref{no}."))]).unwrap();
+    let missing = output.problems.iter().find(|problem| problem.message.contains("no")).unwrap();
+    assert_eq!((missing.file.as_deref(), missing.line), (Some(one.as_path()), Some(42)), "{program}");
+    assert_eq!(std::fs::read_to_string(&one).unwrap(), crlf(&chapter("Second.")), "不动用户的文件");
+
+    // 存盘
+    let last = chapter("\\section{New}\nLast.");
+    assert!(live(&[(&one, last.clone())]).unwrap().last, "{program}");
+    let made = || std::fs::metadata(dir.path().join("out/my paper.pdf")).unwrap().modified().unwrap();
+    let before = made();
+    std::fs::write(&one, crlf(&last)).unwrap();
+    assert_eq!(build(&mut session, Mode::Quick), [true]);
+    assert_eq!(made(), before, "{program}：已经排好了");
+    same_as_latexmk(&main, engine);
+}
+
+#[test]
+fn unsaved_lualatex() {
+    unsaved(Engine::LuaLatex, "lualatex");
+}
+
+#[test]
+fn unsaved_pdflatex() {
+    unsaved(Engine::PdfLatex, "pdflatex");
+}
+
+#[test]
+fn unsaved_xelatex() {
+    unsaved(Engine::XeLatex, "xelatex");
 }

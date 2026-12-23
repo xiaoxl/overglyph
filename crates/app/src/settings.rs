@@ -85,6 +85,7 @@ pub fn help(key: Key) -> String {
         Key::AutoBuild => Msg::SettingAutoBuild,
         Key::LatexEngine => Msg::SettingLatexEngine,
         Key::LatexStandby => Msg::SettingLatexStandby,
+        Key::LatexLive => Msg::SettingLatexLive,
         Key::PictureFolder => Msg::SettingPictureFolder,
         Key::R => Msg::SettingR,
         Key::Python => Msg::SettingPython,

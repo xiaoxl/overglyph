@@ -23,7 +23,6 @@ public delegate bool Each(System.IntPtr h, System.IntPtr l);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, StringBuilder s, int n);
 [DllImport("user32.dll")] public static extern bool MoveWindow(System.IntPtr h, int x, int y, int w, int t, bool r);
-[DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr a, System.IntPtr b);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out R r);
 public struct R { public int Left, Top, Right, Bottom; }'
 function Drag($x, $y, $tx, $ty, $name) {
@@ -47,51 +46,48 @@ function Wins {
 }
 function Said($what) { "---- $what"; Wins | ForEach-Object { "  $($_.Name)  $($_.X),$($_.Y) $($_.W)x$($_.H)" } }
 function Cost($what) { $p = Get-Process -Id $app.Id; $t = $p.TotalProcessorTime; Start-Sleep 4; $p = Get-Process -Id $app.Id; "费用 ${what}：私有内存 {0:N0} MB，工作集 {1:N0} MB，空闲处理器 {2:N1}%，句柄 {3}" -f ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB), (($p.TotalProcessorTime - $t).TotalSeconds / 4 * 100), $p.HandleCount }
-function Pixel($x, $y) {
-  $image = New-Object System.Drawing.Bitmap 1, 1
-  [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($x, $y, 0, 0, $image.Size)
-  $image.GetPixel(0, 0)
-}
-
-function Launch($arguments) {
-  $script:app = if ($arguments) { Start-Process app/Overglyph.exe -ArgumentList $arguments -PassThru } else { Start-Process app/Overglyph.exe -PassThru }
+function Launch {
+  $script:app = Start-Process app/Overglyph.exe -ArgumentList $dir, "$dir\main.tex" -PassThru
   foreach ($i in 1..40) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { Start-Sleep 1; Keys "{ENTER}" 1500; break }; Start-Sleep -Milliseconds 200 }
-  Start-Sleep 6
+  Start-Sleep 4
+  $w = Wins | Select-Object -First 1; [void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 700, $true); Start-Sleep 1
 }
-function Quit { $main = Wins | Where-Object { $_.Name -notmatch 'pdf' } | Select-Object -First 1; [void][U.W]::PostMessage($main.Handle, 16, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 4; "程序还在: $(-not $app.HasExited)"; if (-not $app.HasExited) { Stop-Process -Id $app.Id } }
-
+function Stats($name) {
+  foreach ($kind in "key", "stall") {
+    $v = @(Get-Content $env:OVERGLYPH_PACE | Where-Object { $_ -like "$kind *" } | ForEach-Object { [double]$_.Split(" ")[1] } | Sort-Object)
+    if ($v.Count) { "==== $name ${kind}：{0} 次，中位 {1:N0}，95% {2:N0}，最长 {3:N0} 毫秒" -f $v.Count, $v[[int][math]::Floor($v.Count / 2)], $v[[int][math]::Floor($v.Count * .95)], $v[-1] } else { "==== $name ${kind}：没有" }
+  }
+}
 "==== plain"
 $dir = "C:\work\one"; New-Item -ItemType Directory -Force $dir | Out-Null
 $utf = New-Object Text.UTF8Encoding $false
-[IO.File]::WriteAllText("$dir\main.tex", "\documentclass{article}`n\begin{document}`n\section{One}`nText.`n\end{document}`n", $utf)
-[IO.File]::WriteAllText("$dir\a.py", "import matplotlib.pyplot as plt`nplt.plot([1, 3, 2])`nplt.show()`n", $utf)
-python -m pip install -q matplotlib
-python -c "import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as p; p.plot([1,2]); p.savefig(r'$dir\main.pdf')"
-$data = "$env:LOCALAPPDATA\overglyph\data"; New-Item -ItemType Directory -Force $data | Out-Null
-$pdf = @{ pdf = "$dir\main.pdf" }
-$out = @{ place = @{ bounds = @(420, 90, 500, 560); scale = 100 }; panels = @($pdf); shown = $pdf }
-$state = @{ lang = "zh"; trusted = @($dir); folder = $dir; files = @(); projects = @(@{ path = $dir; files = @("$dir\a.py", "$dir\main.tex"); outs = @($out) }) }
-[IO.File]::WriteAllText("$data\state.json", ($state | ConvertTo-Json -Depth 9), $utf)
-"==== 窗口"
-Launch; Said "从记住的位置打开"; Shot "1restored"
-$w = Wins | Where-Object { $_.Name -match 'pdf' } | Select-Object -First 1
-if ($w) { [void][U.W]::MoveWindow($w.Handle, 300, 130, 620, 500, $true) }; Start-Sleep 1; Said "移动以后"; Quit
-"记住的: $((Get-Content "$data\state.json" -Raw | ConvertFrom-Json).projects[0].outs | ConvertTo-Json -Depth 9 -Compress)"
-Launch; Said "再打开"; Shot "2again"; Quit
-"==== 复制"
-$state.projects[0].outs = @(); $state.projects[0].files = @("$dir\main.tex", "$dir\a.py")
-[IO.File]::WriteAllText("$data\state.json", ($state | ConvertTo-Json -Depth 9), $utf)
-Launch
-$w = Wins | Select-Object -First 1; [void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 720, $true); Start-Sleep 1
-Click 420 130; Keys "^+{ENTER}" 15000; Shot "3plot"
-[System.Windows.Forms.Clipboard]::Clear()
-foreach ($x in 780, 795, 810, 825, 840, 855, 870, 885, 900) {
-  Click $x 82; Start-Sleep -Milliseconds 400
-  $formats = [System.Windows.Forms.Clipboard]::GetDataObject().GetFormats()
-  if ($formats) { "剪贴板 点在 ${x}: $($formats -join ', ')"; break }
+$text = "\documentclass{article}`n\usepackage{amsmath,amsthm,hyperref}`n\newtheorem{thm}{Theorem}[section]`n\begin{document}`n\tableofcontents`n"
+foreach ($i in 0..39) {
+  $text += "\section{Part $i}\label{s$i}`n"
+  foreach ($j in 0..5) { $text += ("Some plain words about nothing in particular, see \ref{s$i}. " * 6) + "`n`n\begin{thm}\label{t$i-$j} A claim. \end{thm}`n\begin{equation}\label{e$i-$j}\int_0^$j f(x)\,dx = \sum_{k=1}^n \frac{a_k}{k^2}\end{equation}`n`n" }
 }
-"剪贴板 普通图片: $([System.Windows.Forms.Clipboard]::ContainsImage())"
-$png = [System.Windows.Forms.Clipboard]::GetDataObject().GetData("PNG")
-if ($png) { $image = [System.Drawing.Image]::FromStream($png); "剪贴板 PNG: $($image.Width)x$($image.Height)" }
-Shot "4copied"; Quit
-exit 0
+$data = "$env:LOCALAPPDATA\overglyph\data"; $config = "$env:APPDATA\overglyph"
+New-Item -ItemType Directory -Force $data, $config | Out-Null
+# 只剩 uv 的 Python
+$env:PATH = ($env:PATH.Split(";") | Where-Object { $_ -notmatch "Python|WindowsApps" }) -join ";"
+$words = " quick words here now"
+foreach ($mode in "live", "off") {
+  [IO.File]::WriteAllText("$dir\main.tex", $text + "\end{document}`n", $utf); Remove-Item -Recurse -Force "$dir\out" -ErrorAction Ignore
+  [IO.File]::WriteAllText("$config\settings.toml", $(if ($mode -eq "off") { "latex_live = false`n" } else { "" }), $utf)
+  [IO.File]::WriteAllText("$data\state.json", (@{ lang = "zh"; trusted = @($dir) } | ConvertTo-Json -Depth 9), $utf)
+  $env:OVERGLYPH_PACE = "$env:RUNNER_TEMP\pace-$mode"
+  Launch
+  Keys "^%b" 25000
+  Click 400 300; Keys "^{END}" 400; Keys "{UP 3}" 300; Keys "{END}" 500
+  Start-Sleep 1; [IO.File]::WriteAllText($env:OVERGLYPH_PACE, "")
+  foreach ($n in 1..12) { foreach ($c in $words.ToCharArray()) { Keys "$c" 60 }; Start-Sleep -Milliseconds $(if ($n % 3) { 500 } else { 1200 }) }
+  Start-Sleep 3; Stats $mode; Shot $mode
+  if ($mode -eq "live") {
+    Click 32 16; Keys "{UP 3}" 300; Keys "{ENTER}" 6000; Shot tools; Keys "{ESC}" 800
+    foreach ($k in @("shell", 2), @("python", 3), @("r", 4)) { Click 164 16; Keys "{UP $($k[1])}" 300; Keys "{ENTER}" 2500; Shot $k[0] }
+    Get-Content "$data\state.json" | Select-String '"path"|"version"'
+  }
+  Stop-Process -Id $app.Id; Start-Sleep 2
+}
+"==== 留下的引擎"
+Get-Process lualatex, luahbtex -ErrorAction Ignore | Select-Object -ExpandProperty Name

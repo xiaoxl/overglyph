@@ -2,10 +2,10 @@
 //! 它自己盯着磁盘上的文件，我们只管启动、找到网址和结束。
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use host::process::{self, Cancel};
+use host::tools;
 
 use crate::{Failure, Tool, Vars, io_failure, plain, programs};
 
@@ -181,7 +181,7 @@ impl Runner {
         let mut result = Err(process::Failure::NotFound);
         let mut said: Vec<String> = vec![];
         for program in programs(tool) {
-            let mut command = Command::new(program);
+            let mut command = tools::command(program);
             // 以 - 开头的文件名不能当成选项
             command.arg("preview").arg(Path::new(".").join(inside)).arg("--no-browser");
             command.current_dir(&self.folder).envs(&self.vars).env("NO_COLOR", "1");

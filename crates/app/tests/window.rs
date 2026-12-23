@@ -2329,3 +2329,86 @@ async fn follows_the_projects_environment(cx: &mut TestAppContext) {
     choose(cx, "python = \"conda:没有这个\"\n");
     until(cx, "找不到时不用别的", &|cx| used(cx).is_none());
 }
+
+/// 没有保存，PDF 也跟着编辑器走；存盘以后不用再排。
+#[gpui_kit::test]
+async fn builds_unsaved_text_after_a_pause(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let main = app.file("p/main.tex", "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}\n");
+    app.open(cx, &[main.parent().unwrap(), &main]);
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    cx.run_until_parked();
+    settle(cx);
+    let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
+    let old = read(&main);
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    let replace = |from: &str, to: &str, cx: &mut TestAppContext| {
+        let at = app.text(cx).find(from).unwrap();
+        editor.update(cx, |e, cx| e.set_selected_range(at..at + from.len(), cx));
+        app.type_text(cx, to);
+    };
+    let state = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        settle(cx);
+        let errors = app.workspace.read_with(cx, |w, cx| w.problems().read(cx).count(overglyph_tex::log::Level::Error));
+        (errors, pdf.read_with(cx, |pdf, _| pdf.page_count()))
+    };
+    assert_eq!(state(cx), (0, 1));
+    replace("One.", "One.\\newpage Two.", cx);
+    assert_eq!(state(cx), (0, 2));
+    assert!(app.dirty(cx) && read(&main) == old, "没有动文件");
+    // 写到一半：不报错，接着显示上一份
+    replace("Two.", "\\oops", cx);
+    assert_eq!(state(cx), (0, 2));
+    replace("\\oops", "Two.\\newpage Three.", cx);
+    assert_eq!(state(cx), (0, 3));
+    // 页数不变，一遍就全对，存盘时不用再排
+    replace("Three.", "Three!", cx);
+    assert_eq!(state(cx), (0, 3));
+    let made = || std::fs::metadata(main.with_file_name("out").join("main.pdf")).unwrap().modified().unwrap();
+    let before = made();
+    app.act(cx, Save);
+    cx.run_until_parked();
+    assert_eq!(state(cx), (0, 3));
+    assert_eq!((app.dirty(cx), made()), (false, before));
+
+    // 关掉就等保存
+    app.act(cx, ToggleLatexLive);
+    replace("Three!", "Three.\\newpage Four.", cx);
+    assert_eq!(state(cx), (0, 3));
+}
+
+/// 工具的位置记下来，指定了就用指定的。
+#[gpui_kit::test]
+async fn remembers_where_tools_are(cx: &mut TestAppContext) {
+    use host::tools::{self, Tool};
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    let view = cx
+        .update_window(app.window, |_, window, cx| app.workspace.update(cx, |w, cx| w.check_tools(window, cx).1))
+        .unwrap();
+    settle(cx);
+    assert!(!view.read_with(cx, |view, _| view.checking()));
+    let known = tools::known();
+    let spot = &known.0[&Tool::Latexmk];
+    assert!(spot.path.is_file() && !spot.version.is_empty() && !spot.chosen, "{spot:?}");
+    // 画得出来
+    cx.update_window(app.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+    let mut mine = spot.clone();
+    mine.chosen = true;
+    cx.update_window(app.window, |_, window, cx| {
+        view.update(cx, |view, cx| view.chosen(Tool::Latexmk, mine.clone(), window, cx));
+    })
+    .unwrap();
+    view.update(cx, |view, cx| view.check(cx));
+    settle(cx);
+    assert_eq!(tools::known().0[&Tool::Latexmk], mine, "指定的不换掉");
+}

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::env;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -79,7 +79,19 @@ pub(crate) fn versions(folder: &Path, prefix: &str) -> Vec<PathBuf> {
 
 impl Places {
     pub(crate) fn new() -> Places {
-        let path = env::var_os("PATH").unwrap_or_default();
+        Places::of(host::tools::path().or_else(|| env::var_os("PATH")).unwrap_or_default())
+    }
+
+    /// 不看以前记下的，找工具时用。激活了的环境只跟现在有关，也不看。
+    pub(crate) fn plain() -> Places {
+        let mut places = Places::of(env::var_os("PATH").unwrap_or_default());
+        for active in ["VIRTUAL_ENV", "CONDA_PREFIX"].into_iter().filter_map(env::var_os) {
+            places.folders.retain(|folder| !folder.starts_with(&active));
+        }
+        places
+    }
+
+    fn of(path: OsString) -> Places {
         let mut folders: Vec<_> = env::split_paths(&path).filter(|folder| folder.is_absolute()).collect();
         // 从图标启动的程序，`PATH` 常常比命令行里的少
         folders.extend(home().into_iter().flat_map(|home| [home.join(".cargo/bin"), home.join(".local/bin")]));

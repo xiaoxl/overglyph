@@ -38,18 +38,18 @@ fn compiles_reports_and_locates() {
     std::fs::write(dir.join("main.pdf"), "旧的").unwrap();
     std::fs::write(&one, "Chapter \\oops\n\nSecond \\ref{no}.\n").unwrap();
 
-    let out = run(&job(&main, Some(Engine::LuaLatex)), &Cancel::default()).unwrap();
+    let out = run(&job(&main, Some(Engine::LuaLatex)), false, &Cancel::default()).unwrap();
     assert!(!out.ok);
     let first = &out.problems[0];
     assert_eq!((first.level, first.file.as_deref(), first.line), (Level::Error, Some(&*one), Some(1)));
     assert!(first.message.contains("\\oops"), "{first:?}");
 
     // latexmk 发现文件没变就不再运行，错误仍然要显示
-    let again = run(&job(&main, Some(Engine::LuaLatex)), &Cancel::default()).unwrap();
+    let again = run(&job(&main, Some(Engine::LuaLatex)), false, &Cancel::default()).unwrap();
     assert_eq!((again.ok, &again.problems), (false, &out.problems));
 
     std::fs::write(&one, "Chapter\n\nSecond \\ref{no}.\n").unwrap();
-    let out = run(&job(&main, Some(Engine::LuaLatex)), &Cancel::default()).unwrap();
+    let out = run(&job(&main, Some(Engine::LuaLatex)), false, &Cancel::default()).unwrap();
     assert!(out.ok, "{:?}", out.problems);
     assert!(
         out.problems.iter().any(|p| p.level == Level::Warning && p.line == Some(3) && p.file.as_deref() == Some(&one))
@@ -79,12 +79,12 @@ fn cancelling_stops_everything() {
     std::fs::write(&main, "\\documentclass{article}\\begin{document}\\loop\\iftrue\\repeat\\end{document}").unwrap();
     let cancel = Cancel::default();
     std::thread::scope(|s| {
-        let running = s.spawn(|| run(&job(&main, Some(Engine::LuaLatex)), &cancel));
+        let running = s.spawn(|| run(&job(&main, Some(Engine::LuaLatex)), false, &cancel));
         std::thread::sleep(Duration::from_secs(2));
         let t = Instant::now();
         cancel.cancel();
         assert!(matches!(running.join().unwrap(), Err(Failure::Cancelled)));
         assert!(t.elapsed() < Duration::from_secs(5));
     });
-    assert!(matches!(run(&job(&main, None), &cancel), Err(Failure::Cancelled)), "取消过的不再启动");
+    assert!(matches!(run(&job(&main, None), false, &cancel), Err(Failure::Cancelled)), "取消过的不再启动");
 }

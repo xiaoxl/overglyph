@@ -6,10 +6,10 @@ pub mod preview;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use host::process::{self, Cancel};
+use host::tools;
 use overglyph_tex::log::{Level, Problem};
 use overglyph_tex::synctex::SyncTex;
 
@@ -160,7 +160,7 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
     let started = SystemTime::now();
     let mut result = Err(process::Failure::NotFound);
     for program in programs(tool) {
-        let mut command = Command::new(program);
+        let mut command = tools::command(program);
         command.arg("render").current_dir(folder).envs(vars).env("NO_COLOR", "1");
         if let Some(name) = input.file_name().filter(|_| !input.is_dir()) {
             // 以 - 开头的文件名不能当成选项
@@ -359,7 +359,7 @@ pandoc reported 3.1
     }
 
     fn has(program: &str) -> bool {
-        let found = Command::new(program).arg("--version").output().is_ok();
+        let found = std::process::Command::new(program).arg("--version").output().is_ok();
         if !found {
             eprintln!("没有 {program}，跳过");
         }

@@ -79,7 +79,21 @@ impl Workspace {
                 None => true,
             };
             if trusted {
-                let _ = Self::look_again(&this, cx).await;
+                // 找过的先用着，打开以后再找一遍，变了终端自己会说
+                let known = this.read_with(cx, |this, cx| this.known(kind, cx)).ok().flatten();
+                let known = match known {
+                    // 刚建好的 `.venv` 要马上用上
+                    Some((environment, path)) => {
+                        let right = move || path.is_file() && (kind == Kind::Shell || environment.still_right());
+                        cx.background_spawn(async move { right() }).await
+                    }
+                    None => false,
+                };
+                if !known {
+                    let _ = Self::look_again(&this, cx).await;
+                } else {
+                    let _ = this.update_in(cx, |this, window, cx| this.find_programs(window, cx));
+                }
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 let at = this.opening.iter().position(|(other, _)| writing && *other == kind);
@@ -108,6 +122,13 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// 在这个文件夹里已经找到过的：环境，和要启动的程序。
+    fn known(&self, kind: Kind, cx: &App) -> Option<(overglyph_terminal::environment::Environment, PathBuf)> {
+        let environment = &self.found.environment;
+        let program = self.found.programs.iter().find(|program| program.kind == kind)?;
+        (environment.folder == self.console_folder(cx)).then(|| (environment.clone(), program.path.clone()))
     }
 
     pub(super) fn add_console(

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::component::Rope;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Position, RopeExt as _};
 use gpui_kit::component::menu::{AppMenuBar, DropdownMenu as _, PopupMenuItem};
@@ -16,9 +17,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use host::process::Cancel;
 use i18n::{Lang, Msg, fill, t};
-use overglyph_core::file::{self, Change, LoadError, Loaded};
+use overglyph_core::file::{self, Change, Encoding, LoadError, Loaded};
 use overglyph_core::project::{self, Engine, Kind, Project, Section};
-use overglyph_core::settings::{Interface, Key, Look};
+use overglyph_core::settings::{Interface, Key, Look, Settings};
 use overglyph_core::{comment, complete, folder, outline};
 use overglyph_tex::log::Level;
 use overglyph_tex::quicktex::Evidence;
@@ -60,6 +61,7 @@ mod numbers;
 mod out;
 mod pictures;
 mod settings;
+pub mod tools;
 
 /// 编译到了哪一步。
 #[derive(Clone, Copy, PartialEq)]
@@ -144,6 +146,11 @@ pub struct Workspace {
     build_task: Task<()>,
     /// 正在编译时又存了，编译完再来一次。
     build_again: bool,
+    /// 正在排没存盘的 LaTeX，排完还要不要再来一次。
+    writing: bool,
+    write_again: bool,
+    /// 等打字停下来。
+    pause: Task<()>,
     /// 上次编译的 LaTeX 文档，里面有等着下一次的引擎。
     latex: Option<overglyph_tex::quicktex::Session>,
     /// 刚按下右花括号，等它写进去。
@@ -286,6 +293,9 @@ impl Workspace {
             cancel: Cancel::default(),
             build_task: Task::ready(()),
             build_again: false,
+            writing: false,
+            write_again: false,
+            pause: Task::ready(()),
             latex: None,
             closing_brace: false,
             trust_explained: false,
@@ -635,9 +645,11 @@ impl Workspace {
                 }
             }
             TabEvent::Changed => {
+                crate::pace::typed(window, cx);
                 if this.active.as_ref() == Some(tab) {
                     this.update_outline(OUTLINE_DELAY, cx);
                     this.update_markdown(window, cx);
+                    this.build_after_pause(window, cx);
                 }
                 cx.notify();
             }
@@ -1073,6 +1085,15 @@ impl Workspace {
 
     fn toggle_latex_speed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.change_settings(&[Key::LatexStandby], |s| s.latex_standby = !s.latex_standby, window, cx);
+    }
+
+    fn toggle_latex_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on = {
+            let settings = cx.global::<Session>().settings();
+            settings.latex_live && settings.latex_standby
+        };
+        let change = |s: &mut Settings| (s.latex_live, s.latex_standby) = (!on, s.latex_standby || !on);
+        self.change_settings(&[Key::LatexLive, Key::LatexStandby], change, window, cx);
     }
 
     /// 标签被拖到另一组以后，让它成为当前标签，可以接着编辑。

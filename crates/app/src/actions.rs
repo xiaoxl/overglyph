@@ -47,6 +47,8 @@ actions!(
         ToggleAutoBuild,
         /// 开关 LaTeX 加速。
         ToggleLatexSpeed,
+        /// 边写边编译 LaTeX，不等保存。
+        ToggleLatexLive,
         /// 在 PDF 里找到光标所在的行。
         ShowInPdf,
         /// 开关自动保存。
@@ -93,6 +95,10 @@ actions!(
         ToggleDark,
         /// 打开设置文件。
         OpenSettings,
+        /// 看看各种工具在哪里，重新找，或者指定。
+        CheckTools,
+        /// 菜单里的版本号，点不了。
+        Version,
         /// 正文的字大一点。
         FontLarger,
         /// 正文的字小一点。
@@ -179,6 +185,7 @@ pub fn set_menus(cx: &mut App) {
     let settings = session.settings();
     let (wrap, auto_build, sync) = (settings.wrap, settings.auto_build, settings.sync);
     let (auto_save, latex_speed) = (settings.auto_save, settings.latex_standby);
+    let latex_live = settings.latex_live;
     let recent: Vec<_> = session.projects().iter().take(RECENT).map(|p| p.path.clone()).collect();
     let menus = || {
         let item = |msg, action: &dyn Action| {
@@ -189,6 +196,14 @@ pub fn set_menus(cx: &mut App) {
             item
         };
         let sep = MenuItem::separator;
+        // 只给人看的，点不了
+        let version = || {
+            let mut item = MenuItem::action(concat!("Overglyph ", env!("CARGO_PKG_VERSION")), Version);
+            if let MenuItem::Action { disabled, .. } = &mut item {
+                *disabled = true;
+            }
+            item
+        };
         vec![
             Menu::new(t(Msg::MenuFile)).items([
                 item(Msg::CommandNewFile, &NewFile),
@@ -207,9 +222,12 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandSaveAs, &SaveAs),
                 item(Msg::CommandAutoSave, &ToggleAutoSave).checked(auto_save),
                 item(Msg::CommandSettings, &OpenSettings),
+                item(Msg::CommandCheckTools, &CheckTools),
                 sep(),
                 item(Msg::CommandCloseTab, &CloseTab),
                 item(Msg::CommandQuit, &Quit),
+                sep(),
+                version(),
             ]),
             Menu::new(t(Msg::MenuEdit)).items([
                 item(Msg::CommandUndo, &Undo),
@@ -232,6 +250,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandBuildPdf, &BuildPdf),
                 item(Msg::CommandAutoBuild, &ToggleAutoBuild).checked(auto_build),
                 item(Msg::CommandLatexSpeed, &ToggleLatexSpeed).checked(latex_speed),
+                item(Msg::CommandLatexLive, &ToggleLatexLive).checked(latex_speed && latex_live),
                 sep(),
                 item(Msg::CommandShowInPdf, &ShowInPdf),
                 item(Msg::CommandToggleSync, &ToggleSync).checked(sync),

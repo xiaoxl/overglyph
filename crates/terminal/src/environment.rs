@@ -143,7 +143,7 @@ fn conda_name(prefix: &Path) -> Option<String> {
     own.then(|| "base".to_owned())
 }
 
-fn folders_in(folder: &Path) -> Vec<PathBuf> {
+pub(crate) fn folders_in(folder: &Path) -> Vec<PathBuf> {
     let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let mut found: Vec<_> = entries.map(|entry| entry.path()).collect();
     found.sort();
@@ -242,6 +242,18 @@ fn program_at(path: &Path) -> Option<PathBuf> {
     program_in(path.parent()?, name)
 }
 
+/// uv 下载的 Python，新的在前。它们不在 `PATH` 里。
+fn uv() -> Vec<PathBuf> {
+    let var = |name| env::var_os(name).map(PathBuf::from).filter(|path: &PathBuf| path.is_absolute());
+    let data = if cfg!(windows) {
+        var("APPDATA")
+    } else {
+        var("XDG_DATA_HOME").or_else(|| home().map(|home| home.join(".local/share")))
+    };
+    let folder = var("UV_PYTHON_INSTALL_DIR").or_else(|| data.map(|data| data.join("uv/python")));
+    folder.map(|folder| versions(&folder, "cpython-")).unwrap_or_default()
+}
+
 /// 没有指定，项目里也没有环境时用的 Python。第二个是它本来就在 `PATH` 里。
 fn usual_python(places: &Places, wanted: &str) -> Option<(PathBuf, bool)> {
     if !wanted.is_empty() {
@@ -251,14 +263,27 @@ fn usual_python(places: &Places, wanted: &str) -> Option<(PathBuf, bool)> {
     if let Some(path) = active.into_iter().find_map(|prefix| python_in(&prefix)) {
         return Some((path, false));
     }
+    let first = in_path(places);
+    let path = host::tools::place(host::tools::Tool::Python).filter(|path| path.is_file()).or_else(|| usual(places))?;
+    let plain = first.as_ref() == Some(&path);
+    Some((path, plain))
+}
+
+/// `PATH` 里的 Python。
+fn in_path(places: &Places) -> Option<PathBuf> {
     let names = if cfg!(windows) { ["python", "py"] } else { ["python3", "python"] };
-    if let Some(path) = names.into_iter().find_map(|name| places.find(name)) {
-        return Some((path, true));
+    names.into_iter().find_map(|name| places.find(name))
+}
+
+/// 电脑上的 Python：先是 `PATH` 里的，然后是常见的安装位置。
+pub(crate) fn usual(places: &Places) -> Option<PathBuf> {
+    if let Some(path) = in_path(places) {
+        return Some(path);
     }
     let own =
         env::var_os("LOCALAPPDATA").map(|folder| versions(&PathBuf::from(folder).join("Programs/Python"), "Python"));
-    let installed = conda(places).into_iter().chain(own.into_iter().flatten());
-    installed.into_iter().find_map(|prefix| python_in(&prefix)).map(|path| (path, false))
+    let installed = conda(places).into_iter().chain(own.into_iter().flatten()).chain(uv());
+    installed.into_iter().find_map(|prefix| python_in(&prefix))
 }
 
 impl Environment {
@@ -308,10 +333,15 @@ impl Environment {
                 None => found.missing.push(chosen.r.clone()),
             }
         }
-        let asked = found.r.is_some();
-        if !asked && places.find("R").is_none() {
-            // arf、radian 和 q2 都到 `PATH` 里找 R，Windows 上的 R 默认不在里面
-            found.r = installed_r().first().map(|home| home.join("bin"));
+        let mut asked = found.r.is_some();
+        if !asked {
+            let first = places.find("R");
+            let known =
+                host::tools::place(host::tools::Tool::R).filter(|path| path.is_file() && first.as_ref() != Some(path));
+            // arf、radian 和 q2 都到 `PATH` 里找 R，Windows 上的 R 默认不在里面。先找到的是另一个时，要放到它前面
+            asked = known.is_some() && first.is_some();
+            let bin = known.and_then(|path| path.parent().map(Path::to_owned));
+            found.r = bin.or_else(|| installed_r().first().filter(|_| first.is_none()).map(|home| home.join("bin")));
         }
         found.set_vars(plain, asked);
         found
@@ -349,13 +379,23 @@ impl Environment {
                 front.insert(0, bin.clone());
             }
         }
-        if !front.is_empty() || !back.is_empty() {
-            let old = env::var_os("PATH").unwrap_or_default();
+        let tools = host::tools::path();
+        if !front.is_empty() || !back.is_empty() || tools.is_some() {
+            let old = tools.or_else(|| env::var_os("PATH")).unwrap_or_default();
             let all = front.into_iter().chain(env::split_paths(&old)).chain(back);
             if let Ok(path) = env::join_paths(all) {
                 self.vars.insert("PATH".into(), path.to_string_lossy().into_owned());
             }
         }
+    }
+
+    /// 项目里的 Python 环境还是这一个：没有刚建好的，也没有删掉。
+    pub fn still_right(&self) -> bool {
+        let Some(folder) = &self.folder else { return true };
+        let now = inside(folder).next();
+        let own = self.python.as_ref().map(|python| &python.path);
+        // 用户给项目指定了别的时，项目里有没有都一样
+        now.is_none_or(|path| own == Some(&path)) && own.is_none_or(|path| path.is_file())
     }
 
     /// 给项目指定的 R 控制台。
