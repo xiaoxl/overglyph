@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::component::Placement;
-use gpui_kit::component::dock::{DockPlacement, PaneRef, PanelId};
+use gpui_kit::component::dock::{DockPlacement, InsertTarget, PaneRef, PanelId};
 use gpui_kit::{
     Action, AnyWindowHandle, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths,
     Focusable as _, Image, ImageFormat, TestAppContext, Window, px, size,
@@ -1557,4 +1557,79 @@ async fn live_preview_follows_and_syncs(cx: &mut TestAppContext) {
     // 已经信任过，不用再问
     app.act(cx, ToggleLive);
     assert!(live(cx).is_some());
+}
+
+#[gpui_kit::test]
+async fn previews_stay_apart_and_follow(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    let text = |n: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{n}\n\\end{{document}}\n");
+    let papers = ["a", "b"].map(|n| {
+        std::fs::create_dir(app.dir.path().join(n)).unwrap();
+        app.file(&format!("{n}/{n}.tex"), &text(n))
+    });
+    app.open(cx, &[app.dir.path(), &papers[0], &papers[1]]);
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    wait_for_build(&app, cx).await;
+    app.open(cx, &[&papers[0]]);
+    app.act(cx, Build);
+    wait_for_build(&app, cx).await;
+    assert_eq!(app.groups(cx), [2, 2]);
+
+    // 每一组里显示的面板
+    let shown = |cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| {
+            let mut found = vec![];
+            w.dock().read(cx).layout(DockPlacement::Center).unwrap().root().walk(&mut |node| {
+                if let PaneRef::Tabs { panels, active_ix } = node.kind() {
+                    found.push(panels[active_ix]);
+                }
+            });
+            found
+        })
+    };
+    let pdf = |cx: &mut TestAppContext, name: &str| {
+        app.workspace.read_with(cx, |w, cx| {
+            let found = w.pdfs().iter().find(|p| p.read(cx).path().ends_with(format!("{name}/out/{name}.pdf")));
+            found.map(|p| PanelId::from(p.entity_id()))
+        })
+    };
+    let (a, b) = (pdf(cx, "a").unwrap(), pdf(cx, "b").unwrap());
+    assert_eq!(shown(cx)[1], a);
+    app.open(cx, &[&papers[1]]);
+    assert_eq!(shown(cx)[1], b, "换文件，预览跟着换");
+    app.open(cx, &[&papers[0]]);
+    assert_eq!(shown(cx)[1], a);
+
+    // 拖到另一区的，回到自己那一区
+    let drag = |cx: &mut TestAppContext, panel: PanelId, onto: PanelId| {
+        app.update(cx, |w, window, cx| {
+            w.dock().clone().update(cx, |dock, cx| {
+                let node = dock.layout(DockPlacement::Center).unwrap().find_panel_node(onto).unwrap();
+                dock.move_panel(panel, InsertTarget::Tabs { node, ix: None, activate: true }, window, cx);
+            });
+        });
+    };
+    let source = PanelId::from(app.active(cx).entity_id());
+    drag(cx, a, source);
+    assert_eq!(app.groups(cx), [2, 2]);
+    drag(cx, source, b);
+    assert_eq!(app.groups(cx), [2, 2]);
+    assert_eq!(pdf(cx, "a"), Some(a));
+
+    // 关掉的预览，换回那个文件时用编译好的重新打开
+    app.open(cx, &[&papers[1]]);
+    app.update(cx, |w, window, cx| {
+        let view = w.pdfs().iter().find(|p| PanelId::from(p.entity_id()) == a).unwrap().clone();
+        w.dock().clone().update(cx, |dock, cx| dock.remove_panel(view, window, cx));
+    });
+    app.open(cx, &[&papers[0]]);
+    cx.executor().timer(Duration::from_millis(500)).await;
+    cx.run_until_parked();
+    let again = pdf(cx, "a").expect("不用重新编译");
+    assert_eq!(shown(cx)[1], again);
+    assert_eq!(app.groups(cx), [2, 2]);
 }

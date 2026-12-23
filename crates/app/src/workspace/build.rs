@@ -328,7 +328,12 @@ impl Workspace {
                     .map(|main| main.with_extension("pdf"))
                     .filter(|old| *old != path);
                 let old = self.pdfs.iter().position(|pdf| old.as_deref() == Some(pdf.read(cx).path()));
-                self.show_pdf(path, !output.ok, output.sync, window, cx);
+                self.show_pdf(path.clone(), !output.ok, output.sync, window, cx);
+                if asked && let Some(pdf) = self.pdfs.iter().find(|pdf| pdf.read(cx).path() == path) {
+                    // 可能正盖在网页或别的预览下面
+                    let id = PanelId::from(pdf.entity_id());
+                    self.dock.update(cx, |dock, cx| dock.select_panel(id, window, cx));
+                }
                 if let Some(old) = old {
                     let old = self.pdfs.remove(old);
                     self.dock.update(cx, |dock, cx| dock.remove_panel(old, window, cx));

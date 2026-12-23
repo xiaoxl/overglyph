@@ -54,6 +54,9 @@ mod git;
 mod live;
 mod pictures;
 mod settings;
+mod zones;
+
+use zones::Zone;
 
 /// 编译到了哪一步。
 #[derive(Clone, Copy, PartialEq)]
@@ -112,6 +115,10 @@ pub struct Workspace {
     rendered: Option<PathBuf>,
     /// 哪些 `.qmd` 做成了 PDF，和 PDF 在哪里。PDF 开着时，保存后更新它。
     rendered_pdfs: HashMap<PathBuf, PathBuf>,
+    /// 中间每一组标签是哪一区的。
+    zones: HashMap<NodeId, Zone>,
+    /// 每个文件上次看的是哪一种预览。
+    watched: HashMap<EntityId, PanelId>,
     /// 上次让预览对齐到哪个标签的哪一行；`None` 表示接下来的滚动是预览引起的。
     scrolled: Option<(EntityId, Option<usize>)>,
     /// 上次在预览里标出了哪个标签的哪一段。
@@ -217,7 +224,9 @@ impl Workspace {
             }),
             cx.subscribe_in(&dock, window, |this, _, event, window, cx| {
                 if matches!(event, DockEvent::LayoutChanged) {
+                    this.separate(window, cx);
                     this.follow_moved_tab(window, cx);
+                    this.remember_preview(cx);
                 }
             }),
             cx.observe_keystrokes(|this, event, window, cx| {
@@ -276,6 +285,8 @@ impl Workspace {
             live: None,
             rendered: None,
             rendered_pdfs: HashMap::new(),
+            zones: HashMap::new(),
+            watched: HashMap::new(),
             scrolled: None,
             selected_source: None,
             build: BuildState::Idle,
@@ -715,15 +726,12 @@ impl Workspace {
         let old = old.filter(|old| old != tab);
         let target = match old.as_ref().and_then(|old| self.group_of(old, cx)) {
             Some((node, _, at)) => Some(InsertTarget::Tabs { node, ix: Some(at + 1), activate: true }),
-            // PDF 旁边已经有一栏了，不再多分一栏
-            None => match self.aside_group(writing, cx) {
-                Some((node, n)) => Some(InsertTarget::Tabs { node, ix: Some(n), activate: true }),
-                None => self.node_of(tab, cx).map(|node| InsertTarget::Split {
-                    node,
-                    placement: Placement::Right,
-                    size: None,
-                }),
-            },
+            None => self.node_of(tab, cx).map(|node| {
+                // 右边已经有预览，再分一栏就太窄了
+                let below = self.group_in(Zone::Preview, cx).is_some();
+                let placement = if below { Placement::Bottom } else { Placement::Right };
+                InsertTarget::Split { node, placement, size: None }
+            }),
         };
         let moved = old.as_ref().is_none_or(|old| self.node_of(old, cx) != self.node_of(tab, cx));
         if let Some(target) = target.filter(|_| moved) {
@@ -1076,13 +1084,12 @@ impl Workspace {
             self.active = Some(tab);
             self.update_outline(Duration::ZERO, cx);
             self.update_markdown(window, cx);
-            if self.live.is_some() {
-                // 分区正在换标签，等它换完
-                cx.defer_in(window, |this, window, cx| {
-                    this.follow_live(window, cx);
-                    this.mark_live(cx);
-                });
-            }
+            // 分区正在换标签，等它换完
+            cx.defer_in(window, |this, window, cx| {
+                this.follow_live(window, cx);
+                this.mark_live(cx);
+                this.follow_preview(window, cx);
+            });
             cx.notify();
         }
     }

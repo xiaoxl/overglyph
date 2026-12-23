@@ -155,6 +155,11 @@ impl Workspace {
         self.live.as_ref().map(|live| live.ready.as_ref().map_or("", |(_, url)| url))
     }
 
+    /// 正在网页里看的文件。
+    pub(super) fn live_file(&self) -> Option<&Path> {
+        self.live.as_ref().filter(|live| live.ready.is_some()).map(|live| &*live.file)
+    }
+
     /// 实时预览会自己更新这个文件，保存后不用再渲染。
     pub(super) fn live_covers(&self, path: &Path) -> bool {
         let Some(live) = &self.live else { return false };

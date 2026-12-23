@@ -1,25 +1,12 @@
-//! 放在正文旁边的面板：PDF 和 Markdown 预览。
+//! 预览区里的面板：网页和 Markdown 预览。
 
 use overglyph_core::language::Language;
 
+use super::zones::Zone;
 use super::*;
 
 impl Workspace {
-    fn aside(&self) -> impl Iterator<Item = PanelId> {
-        let pdfs = self.pdfs.iter().map(|pdf| PanelId::from(pdf.entity_id()));
-        let markdown = self.markdown.iter().map(|view| PanelId::from(view.entity_id()));
-        let diff = self.diff.iter().map(|diff| PanelId::from(diff.entity_id()));
-        pdfs.chain(markdown).chain(diff).chain(self.web.iter().map(|web| PanelId::from(web.entity_id())))
-    }
-
-    /// 不和 `writing` 在一起的面板在哪一组，那一组有几个标签。
-    pub(super) fn aside_group(&self, writing: &Entity<Tab>, cx: &App) -> Option<(NodeId, usize)> {
-        let here = self.node_of(writing, cx);
-        let groups = self.aside().filter_map(|id| self.group_of_panel(id, cx));
-        groups.map(|(node, panels, _)| (node, panels.len())).find(|(node, _)| Some(*node) != here)
-    }
-
-    /// 把新面板放在正在写的文件旁边，不抢焦点。
+    /// 把新面板放进预览区，不抢焦点。
     pub(super) fn place_aside(
         &mut self,
         id: PanelId,
@@ -28,19 +15,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let writing = self.active.clone();
-        let beside = writing.as_ref().and_then(|writing| {
-            let side = self.side(cx).filter(|side| side != writing).and_then(|side| self.group_of(&side, cx));
-            side.map(|(node, panels, _)| (node, panels.len())).or_else(|| self.aside_group(writing, cx))
-        });
-        let group = writing.as_ref().and_then(|tab| self.node_of(tab, cx));
+        let target = match (self.group_in(Zone::Preview, cx), self.group_in(Zone::Edit, cx)) {
+            (Some((node, n)), _) => Some(InsertTarget::Tabs { node, ix: Some(n), activate: true }),
+            (None, Some((node, _))) => Some(InsertTarget::Split { node, placement: Placement::Right, size: None }),
+            (None, None) => None,
+        };
         self.dock.update(cx, |dock, cx| {
             dock.add_panel_view(panel, DockPlacement::Center, None, window, cx);
-            let target = match (beside, group) {
-                (Some((node, n)), _) => InsertTarget::Tabs { node, ix: Some(n), activate: true },
-                (None, Some(node)) => InsertTarget::Split { node, placement: Placement::Right, size: None },
-                (None, None) => return,
-            };
-            dock.move_panel(id, target, window, cx);
+            if let Some(target) = target {
+                dock.move_panel(id, target, window, cx);
+            }
         });
         if let Some(writing) = writing {
             self.show(&writing, window, cx);
