@@ -252,6 +252,7 @@ RaTeX 0.1.16，云端 Linux，26 个常见公式：
   - 算不了的：页码、新加的文献（要等 BibTeX）、`hyperref` 的书签和图表的位置，这些照旧由 `latexmk` 补
   - 导言区或它读的文件、`.bib` 变了，有 `latexmkrc`，或者排的时候出错，都回到 `latexmk`。用户自己点编译时也总是用 `latexmk`
   - 等着时占一百多 MB，十分钟没有编译就结束；设置里的 `latex_standby` 可以关掉
+  - 接口、怎么给别的程序用、以后怎么拆，见 [QUICKTEX.md](QUICKTEX.md)
   - 除了启动程序用的 `crates/host`，不依赖别的部分，以后可以单独拿出去。`examples/watch.rs` 不用编辑器也能试
 - 日志解析成诊断列表，点击跳到对应行；始终可以查看完整日志
 
