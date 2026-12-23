@@ -78,20 +78,41 @@ function Open-Web {
 
 "==== 时间"
 cargo build --release --quiet -p quicktex --example watch
-New-Item -ItemType Directory -Force C:/work | Out-Null
-Copy-Item -Recurse demo C:/work/demo -Force
-Set-Location C:/work/demo
-function Mk { $t = Measure-Command { latexmk -lualatex -synctex=1 -interaction=nonstopmode -file-line-error -outdir=out latex.tex *> mk.txt }; "费用 latexmk $($t.TotalSeconds) 秒，返回 $LASTEXITCODE" }
-$src = [IO.File]::ReadAllText("C:/work/demo/latex.tex")
-function Edit($k) { [IO.File]::WriteAllText("C:/work/demo/latex.tex", $src.Replace("\end{document}", "Edited $k.`n\end{document}")) }
+New-Item -ItemType Directory -Force C:/work/long | Out-Null
+Set-Location C:/work/long
+@'
+import sys,random
+def make(d,secs):
+    random.seed(1); w="the model of a random field and its limit under weak noise gives a stable bound for every small step in time where we use local norms".split()
+    def para(n=70): return " ".join(random.choice(w) for _ in range(n)).capitalize()+"."
+    o=[r"\documentclass{article}",r"\usepackage{amsmath,amsthm,amssymb,graphicx,hyperref,cleveref,tikz,booktabs}",r"\newtheorem{thm}{Theorem}[section]",r"\begin{document}",r"\tableofcontents",""]
+    for i in range(secs):
+        o+=[rf"\section{{Part {i}}}\label{{s{i}}}","",para()]
+        for j in range(4):
+            o+=["",para(),r"\begin{equation}",rf"\label{{e{i}-{j}}} \int_0^{{{j}}} f_{{{i}}}(x)\,dx = \sum_{{k=1}}^n \frac{{a_k}}{{k^{j+1}}}",r"\end{equation}",rf"By \cref{{e{i}-{j}}} and \cref{{s{i}}}, "+para(40),""]
+        o+=[r"\begin{thm}",rf"\label{{t{i}}}",para(30),r"\end{thm}","",para(),""]
+    o+=[r"\end{document}",""]
+    open(d+"/main.tex","w").write("\n".join(o))
+make(sys.argv[1],int(sys.argv[2]))
+
+'@ | Set-Content -Encoding utf8 mk.py
+python mk.py . 25
+$file = "C:/work/long/main.tex"
+$src = [IO.File]::ReadAllText($file)
+function Edit($k, $at) { $i = $src.IndexOf("By \cref{e$at-1}"); [IO.File]::WriteAllText($file, $src.Insert($i, "Edited $k. ")) }
+function Mk { $t = Measure-Command { latexmk -lualatex -synctex=1 -interaction=nonstopmode -file-line-error -outdir=out main.tex *> mk.txt }; "费用 latexmk $($t.TotalSeconds) 秒，返回 $LASTEXITCODE" }
 Mk; if ($LASTEXITCODE) { Select-String -Path mk.txt -Pattern "not found|^!|:\d+: " | Select-Object -First 8 | ForEach-Object { "Problem $($_.Line)" } }
-Edit "a"; Mk; Edit "b"; Mk
+Edit "a" 24; Mk; Edit "b" 24; Mk; Edit "c" 24; Mk
 $exe = (Get-ChildItem $env:GITHUB_WORKSPACE/target/release/examples/watch.exe).FullName
-$p = Start-Process $exe -ArgumentList "lualatex", "latex.tex" -PassThru -NoNewWindow -RedirectStandardOutput w.txt
-foreach ($k in 1..4) { Start-Sleep 6; Edit "c$k" }
-Start-Sleep 6
-Get-Process lualatex, luahbtex, luatex -ErrorAction SilentlyContinue | ForEach-Object { "费用 $($_.Name) 私有内存 $([int]($_.PrivateMemorySize64/1MB)) MB" }
-Stop-Process -Id $p.Id; Start-Sleep 2
-"留下的引擎：$((Get-Process lualatex, luahbtex, luatex -ErrorAction SilentlyContinue | Measure-Object).Count)"
-Get-Content w.txt | ForEach-Object { "费用 $_" }
+function Tex { Get-Process lualatex, luahbtex, luatex -ErrorAction SilentlyContinue }
+foreach ($at in 24, 12, 1) {
+  "费用 ==== 改第 $at 节"
+  $p = Start-Process $exe -ArgumentList "lualatex", "main.tex" -PassThru -NoNewWindow -RedirectStandardOutput w.txt
+  Start-Sleep 12
+  foreach ($k in 1..5) { Edit "x$k" $at; Start-Sleep 6 }
+  Get-Content w.txt | ForEach-Object { "费用 $_" }
+  "费用 引擎私有内存 $((Tex | ForEach-Object { [int]($_.PrivateMemorySize64/1MB) }) -join ', ') MB，处理器时间 $((Tex | ForEach-Object { [math]::Round($_.CPU, 2) }) -join ', ') 秒"
+  Stop-Process -Id $p.Id; Start-Sleep 2
+  "留下的引擎：$((Tex | Measure-Object).Count)"
+}
 exit 0
