@@ -317,7 +317,7 @@ impl Workspace {
         }
         let session = work.await;
         // 编译时可能关掉了加速
-        let _ = this.update(cx, |this, cx| this.latex = Some(session).filter(|_| Self::speeds_latex(cx)));
+        let _ = this.update(cx, |this, cx| this.latex = Self::speeds_latex(cx).then_some(session));
     }
 
     /// 能不能编译这个文件；没有信任过的，用户主动编译时才问。
