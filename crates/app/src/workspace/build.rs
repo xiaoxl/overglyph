@@ -313,7 +313,7 @@ impl Workspace {
             *fresh = false;
         }
         let settings = cx.global::<Session>().settings();
-        if self.latex.is_none() && self.work == Work::Idle || !settings.latex_live {
+        if !settings.latex_live {
             return;
         }
         self.pause = cx.spawn_in(window, async move |this, cx| {
@@ -338,13 +338,8 @@ impl Workspace {
             return;
         }
         self.write_again = false;
-        let shown = |pdfs: &[Entity<PdfView>], main: &Path, cx: &App| {
-            let made =
-                main.with_file_name(quicktex::OUT).join(main.with_extension("pdf").file_name().unwrap_or_default());
-            pdfs.iter().any(|pdf| pdf.read(cx).path() == made)
-        };
-        let ready = self.latex.as_ref().is_some_and(|session| shown(&self.pdfs, &session.job().main, cx));
-        if !ready || !is_tex_source(&path) || !Self::speeds_latex(cx) {
+        // 看着 PDF 才值得排
+        if self.pdfs.is_empty() || !is_tex_source(&path) || !Self::speeds_latex(cx) {
             return;
         }
         let cancel = Cancel::default();
@@ -352,18 +347,31 @@ impl Workspace {
         let search = self.root(cx).filter(|_| self.kind() == Kind::Latex).map(Path::to_owned);
         let (entry, last) = (self.entry.clone(), self.main.clone());
         self.start_work(Work::Live { fresh: false }, window, cx, async move |this, cx| {
-            let Ok(Some(session)) = this.update(cx, |this, _| this.latex.take()) else { return };
+            let main = cx.background_spawn(async move {
+                target::main_file(entry.as_deref(), Some(&path), search.as_deref(), last.as_deref())
+            });
+            let Some(main) = main.await else { return };
+            let taken = this.update(cx, |this, cx| {
+                let made = main.with_file_name(quicktex::OUT).join(main.with_extension("pdf").file_name()?);
+                let shown = this.pdfs.iter().any(|pdf| pdf.read(cx).path() == made);
+                let ready = shown && !cancel.cancelled() && cx.global::<Session>().trusts(&main);
+                let usual = cx.global::<Session>().settings().latex_engine;
+                ready.then(|| (this.latex.take(), this.engine, usual))
+            });
+            let Ok(Some((session, chosen, usual))) = taken else { return };
             // 等引擎准备好再看文字，这期间写的也就一起排了
-            let (session, right) = cx
+            let session = cx
                 .background_spawn({
                     let cancel = cancel.clone();
                     async move {
+                        // 刚打开的项目，接着用上次的结果
+                        let session = session.filter(|session| session.job().main == main).unwrap_or_else(|| {
+                            quicktex::Session::resume(overglyph_tex::job(&main, target::engine(&main, chosen, usual)))
+                        });
                         while !session.is_ready() && !cancel.cancelled() {
                             std::thread::sleep(Duration::from_millis(20));
                         }
-                        let main = target::main_file(entry.as_deref(), Some(&path), search.as_deref(), last.as_deref());
-                        let right = main.as_ref() == Some(&session.job().main) && !cancel.cancelled();
-                        (session, right)
+                        session
                     }
                 })
                 .await;
@@ -374,7 +382,7 @@ impl Workspace {
                 }
                 this.unsaved_latex(cx)
             });
-            let texts = texts.ok().filter(|_| right && !cancel.cancelled());
+            let texts = texts.ok().filter(|_| !cancel.cancelled());
             let started = Instant::now();
             let (session, result, evidence) = cx
                 .background_spawn({
@@ -403,6 +411,7 @@ impl Workspace {
                         this.build = if output.ok { BuildState::Done } else { BuildState::Failed };
                         this.spent = Some(Spent { time: started.elapsed(), saved: false, old: false, why: None });
                         this.problems.update(cx, |list, cx| list.set(output.problems, output.log, cx));
+                        this.mark_faults(&this.tabs, cx);
                         if let Some(pdf) = output.pdf {
                             this.show_pdf(pdf, false, None, window, cx);
                         }
@@ -410,6 +419,7 @@ impl Workspace {
                     Some(Unsaved::Held(held)) => this.held = held,
                     Some(Unsaved::Same | Unsaved::Unable) | None => {}
                 }
+                this.show_held(cx);
                 cx.notify();
             });
         });
@@ -439,7 +449,9 @@ impl Workspace {
             let cancel = cancel.clone();
             async move {
                 let session = session.filter(|session| *session.job() == job);
-                let mut session = session.unwrap_or_else(|| quicktex::Session::new(job));
+                // 用户点的反正要完整地编译
+                let start = if keep && !asked { quicktex::Session::resume } else { quicktex::Session::new };
+                let mut session = session.unwrap_or_else(|| start(job));
                 let mut ok = false;
                 let mut each = |output: quicktex::Output| {
                     ok = output.ok;
@@ -564,6 +576,8 @@ impl Workspace {
         self.spent = Some(Spent { time, saved: true, old: output.old, why: output.why });
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
+        self.mark_faults(&self.tabs, cx);
+        self.show_held(cx);
         // 用户要编译时，出错就打开问题面板，改好了再收起来。自动编译常常是写到一半，只在状态栏里说
         let open = self.dock.read(cx).is_shown(self.problems.entity_id(), cx);
         if failed && asked && !open {
@@ -608,6 +622,35 @@ impl Workspace {
         }
         self.refresh_files(cx);
         self.remember(window, cx);
+    }
+
+    /// 把编译的错误标在这些标签的正文里。
+    pub(super) fn mark_faults(&self, tabs: &[Entity<Tab>], cx: &mut Context<Self>) {
+        let mut found: HashMap<PathBuf, Vec<(usize, String)>> = HashMap::new();
+        for problem in self.problems.read(cx).items().iter().filter(|problem| problem.level == Level::Error) {
+            if let (Some(file), Some(line)) = (&problem.file, problem.line) {
+                found.entry(file.clone()).or_default().push((line, problem.message.clone()));
+            }
+        }
+        let found = found.into_iter().filter_map(|(file, found)| Some((self.find(&file, cx)?, found)));
+        let all: Vec<_> = found.collect();
+        for tab in tabs {
+            let found = all.iter().filter(|(other, _)| other == tab).flat_map(|(_, found)| found.clone()).collect();
+            tab.update(cx, |tab, cx| tab.set_faults(found, cx));
+        }
+    }
+
+    /// 没有写完的地方，光标离开了才标。
+    pub(super) fn show_held(&self, cx: &mut Context<Self>) {
+        let held = self.held.as_ref().filter(|held| !self.is_writing_at(held, cx));
+        for tab in &self.tabs {
+            let here = held.filter(|held| tab.read(cx).path.as_ref() == Some(&held.file));
+            let here = here.map(|held| {
+                let error = held.open.is_none().then(|| held.message.clone());
+                (held.line, error.unwrap_or_else(|| held_label(held)))
+            });
+            tab.update(cx, |tab, cx| tab.set_half(here, cx));
+        }
     }
 
     pub(super) fn cancel_build(&mut self, cx: &mut Context<Self>) {

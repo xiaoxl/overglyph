@@ -24,7 +24,7 @@ jobs:
         with:
           name: Overglyph-windows-x64
           path: app
-          run-id: 51435683584
+          run-id: 51443436499
           github-token: ${{ github.token }}
       - name: 安装 TeX
         if: env.TOOLS == 'true'
@@ -48,7 +48,13 @@ jobs:
           & "$bin/latexmk.exe" --version
           & "$bin/tlmgr.bat" option repository https://mirror.ctan.org/systems/texlive/tlnet | Select-Object -Last 1
           & "$bin/tlmgr.bat" update --self 2>&1 | Select-Object -Last 3
-          & "$bin/tlmgr.bat" install natbib cite biblatex biber logreq biblatex-trad xstring csquotes cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 8
+          # 镜像偶尔没有响应，换一个再试
+          foreach ($n in 1..5) {
+            & "$bin/tlmgr.bat" install natbib cite biblatex biber logreq biblatex-trad xstring csquotes cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 8
+            if ((& "$bin/kpsewhich.exe" cite.sty cleveref.sty) -and (Test-Path "$bin/makeindex.exe")) { break }
+            if ($n -eq 5) { throw "宏包没有装上" }
+            Start-Sleep 10
+          }
       - name: uv 的 Python
         shell: pwsh
         run: |
@@ -59,7 +65,7 @@ jobs:
         run: |
           "==== 引擎"
           cargo test -p quicktex --test real -- --test-threads 2
-          cargo test -p overglyph --test window -- waiting builds_quietly saving_takes closes_brackets numbers_show
+          cargo test -p overglyph --test window -- waiting builds_quietly saving_takes writing_continues the_pdf_follows side_sections
       - name: 操作
         shell: pwsh
         run: .github/try/windows.ps1

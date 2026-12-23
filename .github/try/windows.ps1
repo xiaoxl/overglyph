@@ -87,9 +87,21 @@ foreach ($mode in "live", "off") {
     Keys " \oops " 300; Keys "^s" 9000; Shot error1
     Keys " more " 300; Keys "^s" 6000; Shot error2
     Keys " `$x{DELETE}" 300; Keys "{UP 5}" 2500; Shot held
-    Click 32 16; Keys "{UP 3}" 300; Keys "{ENTER}" 6000; Shot tools; Keys "{ESC}" 800
-    foreach ($k in @("shell", 2), @("python", 3), @("r", 4)) { Click 164 16; Keys "{UP $($k[1])}" 300; Keys "{ENTER}" 2500; Shot $k[0] }
-    Get-Content "$data\state.json" | Select-String '"path"|"version"'
+    # 改好，关掉，再打开直接写，不按保存
+    Stop-Process -Id $app.Id; Start-Sleep 2
+    [IO.File]::WriteAllText("$dir\main.tex", $text + "The end \oops here.`n`nLast words.`n\end{document}`n", $utf)
+    [IO.File]::WriteAllText($env:OVERGLYPH_PACE, "")
+    Launch; Shot opened
+    Keys "^%b" 20000; Stop-Process -Id $app.Id; Start-Sleep 2
+    "记录："; Get-ChildItem "$dir\out" | Select-Object -ExpandProperty Name
+    Launch
+    Click 400 300; Keys "^{END}" 400; Keys "{UP 2}" 300; Keys "{END}" 500
+    Keys " reopened" 200
+    foreach ($n in 1..20) { if (-not (Test-Path "$dir\out\main.fdb_latexmk")) { "==== 重开以后 $($n * 0.5) 秒更新"; break }; Start-Sleep -Milliseconds 500 }
+    Start-Sleep 4; Shot reopened
+    # 鼠标扫过正文，找到有说明的地方
+    foreach ($y in 440, 461, 482, 503, 524, 545, 566, 587) { [void][U.M]::SetCursorPos(372, $y); Start-Sleep -Milliseconds 300; Shot "hover$y" }
+    Click 118 16; Start-Sleep 1; Shot menu; Keys "{ESC}" 500
   }
   Stop-Process -Id $app.Id; Start-Sleep 2
 }

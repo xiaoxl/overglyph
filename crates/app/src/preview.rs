@@ -40,6 +40,16 @@ pub enum PdfEvent {
     Closed,
 }
 
+/// 正在写源码的哪里。
+pub struct Writing {
+    /// 哪个文件。
+    pub path: PathBuf,
+    /// 第几行，从 1 开始。
+    pub line: usize,
+    /// 在这一行的什么地方，0 是开头，1 是末尾。一段常常写成一行，排出来有很多行。
+    pub part: f32,
+}
+
 /// 显示一份 PDF。
 pub struct PdfView {
     path: PathBuf,
@@ -79,6 +89,10 @@ pub struct PdfView {
     on_link: bool,
     /// 点链接之前的位置。
     back: Option<Point<Pixels>>,
+    /// 上次在正文里打字时停在哪里。以后没有动过，新的内容来了才跟着光标走。
+    typed_at: Option<Point<Pixels>>,
+    /// 下次画的时候，看不到这一处就滚过去。
+    goal: Option<Spot>,
     _pages: Option<Task<()>>,
     _opening: Option<Task<()>>,
 }
@@ -237,10 +251,12 @@ impl PdfView {
             chosen: None,
             on_link: false,
             back: None,
+            typed_at: None,
+            goal: None,
             _pages: None,
             _opening: None,
         };
-        view.reload(false, sync, cx);
+        view.reload(false, sync, None, cx);
         view
     }
 
@@ -264,8 +280,13 @@ impl PdfView {
         self.pages.len()
     }
 
-    /// 重新读文件，留在原来的位置。新的内容画好以前，先显示旧的。
-    pub fn reload(&mut self, outdated: bool, sync: Option<SyncTex>, cx: &mut Context<Self>) {
+    /// 刚在正文里打了字。
+    pub fn typed(&mut self) {
+        self.typed_at = Some(self.scroll.offset());
+    }
+
+    /// 重新读文件，留在原来的位置；打字以后没有翻过的话，让 `writing` 那里看得见。新的内容画好以前，先显示旧的。
+    pub fn reload(&mut self, outdated: bool, sync: Option<SyncTex>, writing: Option<Writing>, cx: &mut Context<Self>) {
         let (send, bitmaps) = async_channel::unbounded();
         let path = self.path.clone();
         let work = cx.background_spawn(async move {
@@ -290,6 +311,14 @@ impl PdfView {
                         this.document = Some(document);
                         this.sync = sync.map(Arc::new);
                         this.error = None;
+                        let still = this.typed_at == Some(this.scroll.offset()) && this.find.is_none();
+                        let place = writing.filter(|_| still).zip(this.sync.as_ref());
+                        this.goal = place.and_then(|(writing, sync)| {
+                            let spots = sync.lines(&writing.path, writing.line..=writing.line);
+                            let at = (spots.len() as f32 * writing.part) as usize;
+                            let spot = spots.get(at.min(spots.len().saturating_sub(1))).copied();
+                            spot.or_else(|| sync.nearest(&writing.path, writing.line))
+                        });
                         this.marks.clear();
                         this.texts.clear();
                         this.selected = None;
@@ -721,6 +750,11 @@ impl PdfView {
             self.scroll.set_offset(point(px(-left), px(-top)));
         }
         self.layout = Some(layout.clone());
+        if let Some(goal) = self.goal.take() {
+            self.reveal(goal.page, goal.y, goal.h);
+            top = -f32::from(self.scroll.offset().y);
+            self.typed();
+        }
 
         let seen = layout.visible(top..top + f32::from(bounds.size.height));
         // 前后各多准备一页；看得到的先画

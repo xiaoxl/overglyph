@@ -67,13 +67,6 @@ fn same_as_latexmk(main: &Path, engine: Engine) {
     }
     quicktex::latexmk::run(&Job { main: main.to_owned(), engine: Some(engine) }, false, &Cancel::default()).unwrap();
     assert_eq!(files(), ours.0);
-    if pages(main) != ours.1 {
-        let d = std::path::Path::new("/tmp/claude-0/s/263541142203/scratchpad/dif");
-        std::fs::create_dir_all(d).unwrap();
-        let n = format!("{engine:?}");
-        std::fs::write(d.join(n.clone() + "1"), &ours.1).unwrap();
-        std::fs::write(d.join(n + "2"), pages(main)).unwrap();
-    }
     assert!(pages(main) == ours.1, "排出来的不一样");
 }
 
@@ -535,6 +528,60 @@ fn with_errors(engine: Engine, program: &str) {
     let (ok, _, errors, missing) = run();
     assert_eq!((ok, errors, missing), (true, 0, false), "{program}");
     same_as_latexmk(&main, engine);
+}
+
+/// 关掉再打开，接着上次的结果用，不用先完整地编译。
+#[test]
+fn resumes_the_last_result() {
+    if !has("latexmk") || !has("pdflatex") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("my paper.tex");
+    let bib = |title: &str| {
+        let entry = format!("@book{{a, author={{A. One}}, title={{{title}}}, publisher={{P}}, year=2001}}\n");
+        std::fs::write(dir.path().join("refs.bib"), entry).unwrap();
+    };
+    let text = |more: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\section{{One}}\\label{{s}}\n\\ref{{s}} \\cite{{a}} {more}\n\
+            \\bibliographystyle{{plain}}\\bibliography{{refs}}\n\\end{{document}}\n"
+        )
+    };
+    let write = |more: &str| std::fs::write(&main, text(more)).unwrap();
+    let job = |engine| Job { main: main.clone(), engine: Some(engine) };
+    let resume = || Session::resume(job(Engine::PdfLatex));
+    let live = |session: &mut Session, more: &str| {
+        let unsaved = [(main.clone(), text(more))].into();
+        session.build_unsaved(unsaved, &Cancel::default()).unwrap()
+    };
+    bib("Old");
+    write("");
+    assert!(matches!(live(&mut resume(), "x"), Unsaved::Unable), "还没有结果");
+    assert_eq!(build(&mut resume(), Mode::Quick), [true]);
+    assert!(used_latexmk(&main));
+
+    // 没存盘的马上能排
+    let mut second = resume();
+    assert!(matches!(live(&mut second, "Newword"), Unsaved::Made(_)));
+    assert!(!used_latexmk(&main) && String::from_utf8_lossy(&pages(&main)).contains("Newword"));
+    drop(second);
+    // 关着的时候改了正文和参考文献，存盘也不用 latexmk
+    write("\\section{Two}\\label{t} \\ref{t}");
+    bib("Changed");
+    assert_eq!(build(&mut resume(), Mode::Quick).last(), Some(&true));
+    assert!(!used_latexmk(&main));
+    same_as_latexmk(&main, Engine::PdfLatex);
+
+    // 换了引擎、上次没有编译完，都不能接着用
+    assert_eq!(build(&mut resume(), Mode::Quick), [true]);
+    assert!(matches!(live(&mut Session::resume(job(Engine::LuaLatex)), "x"), Unsaved::Unable));
+    let stopped = Cancel::default();
+    stopped.cancel();
+    let mut last = resume();
+    write("Later.");
+    assert!(last.build(Mode::Quick, true, &stopped, &mut |_| {}).is_err());
+    assert!(matches!(live(&mut resume(), "x"), Unsaved::Unable));
 }
 
 #[test]

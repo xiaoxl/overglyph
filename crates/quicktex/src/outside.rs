@@ -142,6 +142,49 @@ impl Others {
         any.then_some(found)
     }
 
+    fn record(job: &Job) -> Option<PathBuf> {
+        Some(job.main.with_file_name(OUT).join(format!("overglyph-{}.last", job.main.file_stem()?.to_str()?)))
+    }
+
+    /// 输出文件夹里的结果是完整的，记下来，下次打开还能接着用。写法跟 `latexmk` 的一样。
+    pub fn remember(&self, job: &Job) {
+        let (Some(path), Some(engine), Some(stem)) = (Self::record(job), job.engine, job.main.file_stem()) else {
+            return;
+        };
+        let mut text = format!("[\"{}\"]\n", engine.program());
+        for tool in Tool::ALL.into_iter().map(Some).chain([None]) {
+            let sources = self.sources.iter().filter(|source| source.tool == tool);
+            match tool {
+                Some(tool) if !self.has(tool) => continue,
+                Some(tool) => {
+                    let end = if tool == Tool::Makeindex { ".idx" } else { "" };
+                    text += &format!("[\"{} {OUT}/{}{end}\"]\n", tool.program(), stem.to_string_lossy());
+                }
+                None => text += "[\"?\"]\n",
+            }
+            for Source { name, time, size, .. } in sources {
+                text += &format!("  \"{name}\" {time} {size}\n");
+            }
+        }
+        // 写不了就算了，下次完整地编译
+        let _ = fs::write(path, text);
+    }
+
+    /// 结果不完整了。
+    pub fn forget(job: &Job) {
+        if let Some(path) = Self::record(job) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    /// 以前记下的；没有、不完整，或者是别的引擎的，就是 `None`。
+    pub fn recall(job: &Job) -> Option<Self> {
+        let text = fs::read_to_string(Self::record(job)?).ok()?;
+        let engine = job.engine?.program();
+        let whole = text.starts_with(&format!("[\"{engine}\"]\n")) && text.contains("\n[\"?\"]\n");
+        Self::read(&text, engine, job.main.file_stem()?.to_str()?).filter(|_| whole)
+    }
+
     /// 用过的程序。
     pub fn tools(&self) -> impl Iterator<Item = Tool> {
         self.tools.iter().copied()

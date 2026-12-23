@@ -5,6 +5,7 @@ pub mod complete;
 pub mod console;
 pub mod dock;
 pub mod editor;
+mod fault;
 pub mod find;
 pub mod git;
 pub mod markdown;

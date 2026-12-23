@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use host::process::Cancel;
 
-use crate::log::{Level, Problem};
+use crate::log::{self, Level, Problem};
 use crate::naming::Evidence;
 use crate::numbers::{self, Known};
 use crate::open::{self, Open};
@@ -129,6 +129,8 @@ pub struct Held {
     pub line: usize,
     /// 没有封口的是什么；`None`：封了口，但是有错误。
     pub open: Option<String>,
+    /// 错误的说明，没有封口时是空的。
+    pub message: String,
 }
 
 /// 没存盘的排得怎么样。
@@ -269,6 +271,38 @@ impl Session {
         }
     }
 
+    /// 接着输出文件夹里上次留下的结果，不用先完整地编译一次。会在后台准备引擎。
+    /// 上次没有完成，或者不是我们编译的，就和 [`new`](Self::new) 一样。
+    pub fn resume(job: Job) -> Self {
+        let mut session = Self::new(job);
+        if session.recall().is_none() {
+            return Self::new(session.job);
+        }
+        session
+    }
+
+    fn recall(&mut self) -> Option<()> {
+        let others = Others::recall(&self.job).filter(|_| latexmk::is_plain(&self.job))?;
+        let made = self.job.main.with_file_name(OUT).join(self.job.main.file_name()?);
+        let log = std::fs::read(made.with_extension("log")).ok().filter(|_| made.with_extension("pdf").is_file())?;
+        let seen = self.see(HashMap::new()).ok()?;
+        self.know(&log::parse(&String::from_utf8_lossy(&log), &self.job.main));
+        self.failed = !self.known.is_empty();
+        self.others = self.outside.is_empty().then_some(others);
+        self.others.as_ref()?;
+        self.wait(&seen);
+        Some(())
+    }
+
+    /// 输出文件夹里的结果完整就记下来，不完整就去掉以前的记录。
+    fn remember(&self) {
+        let whole = self.full.is_none() && self.owed.is_empty() && self.outside.is_empty();
+        match self.others.as_ref().filter(|_| whole && latexmk::is_plain(&self.job)) {
+            Some(others) => others.remember(&self.job),
+            None => Others::forget(&self.job),
+        }
+    }
+
     /// 编译的是什么。
     pub fn job(&self) -> &Job {
         &self.job
@@ -325,6 +359,8 @@ impl Session {
             self.live = live;
             return Ok(());
         }
+        // 中途停下的话，留下的就不完整
+        Others::forget(&self.job);
         let mut last = None;
         let each = &mut |output: Output| {
             last = Some(output.clone());
@@ -355,6 +391,7 @@ impl Session {
         self.scan = seen.scan.clone();
         // 再没有改的话，不用排没存盘的
         self.live = Some(Live { output: last, ..self.look_at(&seen) });
+        self.remember();
         self.wait_if(keep, &seen);
         Ok(())
     }
@@ -461,6 +498,7 @@ impl Session {
             Some(tools) => self.owe(tools),
             None => self.full = Some(Why::Tools),
         }
+        self.remember();
         let output = self.with_outside(made.output);
         live.output = Some(output.clone());
         live.whole = output.last && self.full.is_none() && self.owed.is_empty();
@@ -476,7 +514,7 @@ impl Session {
         self.texts.iter().find_map(|(name, text)| {
             let before = self.opens.get(name).map_or(&[][..], |opens| opens);
             let open = open::newer(&open::find(text), before)?;
-            Some(Held { file: dir.join(name), line: open.line, open: Some(open.what) })
+            Some(Held { file: dir.join(name), line: open.line, open: Some(open.what), message: String::new() })
         })
     }
 
@@ -487,7 +525,10 @@ impl Session {
             let old = known.iter().position(|old| same(old, problem));
             old.map(|at| known.swap_remove(at)).is_none()
         });
-        problems.find_map(|problem| Some(Held { file: problem.file.clone()?, line: problem.line?, open: None }))
+        problems.find_map(|problem| {
+            let message = problem.message.clone();
+            Some(Held { file: problem.file.clone()?, line: problem.line?, open: None, message })
+        })
     }
 
     /// 参考文献的错误还没有改，引擎不知道，也要说。

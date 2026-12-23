@@ -96,9 +96,9 @@ toggle_sidebar = "侧栏"
 toggle_wrap = "自动换行"
 build = "编译"
 cancel_build = "停止编译"
-auto_build = "保存时自动编译"
-latex_speed = "LaTeX 加速"
-latex_live = "边写边编译 LaTeX"
+build_while_typing = "边写边编译"
+build_on_save = "只在保存时编译"
+build_by_hand = "手动编译"
 show_in_pdf = "在 PDF 中定位"
 toggle_sync = "选中时标出对应的行"
 toggle_markdown = "Markdown 预览"
@@ -117,9 +117,6 @@ plain = "纯文本"
 
 [welcome]
 hint = "打开文件或文件夹开始"
-
-[outline]
-empty = "没有标题"
 
 [files]
 set_main = "设为 LaTeX 主文件"
@@ -347,7 +344,7 @@ auto_save_delay = "停下几秒后保存，0.5 到 60"
 auto_build = "保存后自动编译。LaTeX 只在按 Ctrl+S 时编译，自动保存不编译，平时由 latex_live 更新 PDF"
 latex_engine = "LaTeX 引擎：lualatex、xelatex、pdflatex。项目里选过的，或者文件里用 % !TEX program 写明的优先"
 latex_standby = "LaTeX 加速：让引擎提前读好宏包、排好前面的等着，保存后更快看到结果。编辑时多占一百到四百 MB 内存，十分钟不编译就释放。关掉就和平常一样，每次都用 latexmk"
-latex_live = "边写边编译：停下约 0.3 秒，不等保存就把编辑器里的样子排出来；公式没有封口或有新的错误时，接着显示上一份。要打开 latex_standby，而且先编译过一次"
+latex_live = "边写边编译：停下约 0.3 秒，不等保存就把编辑器里的样子排出来；公式没有封口或有新的错误时，接着显示上一份。要打开 latex_standby 和 auto_build，而且 out 文件夹里有上次的结果"
 preview = "打开 Markdown 时自动显示预览"
 sync = "选中时标出正文和 PDF 里对应的行"
 

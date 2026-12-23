@@ -594,6 +594,17 @@ async fn side_sections_stay_folded(cx: &mut TestAppContext) {
     };
     app.open(cx, &[&p.a]);
     assert_eq!(folded(cx), (vec![], false));
+    // 没有标题就只剩一行，不算用户收起来的
+    use overglyph::dock::Panel as _;
+    let slim = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        app.workspace.read_with(cx, |w, cx| w.outline().read(cx).folded())
+    };
+    assert_eq!(slim(cx), Some(true));
+    let file = app.file("one.tex", "\\section{One}\n");
+    app.open(cx, &[&p.a, &file]);
+    assert_eq!(slim(cx), Some(false));
     app.update(cx, |w, _, cx| {
         w.files().clone().update(cx, |files, cx| {
             files.fold(Section::References, true, cx);
@@ -1039,6 +1050,38 @@ async fn saves_after_a_pause(cx: &mut TestAppContext) {
     assert!(!cx.has_pending_prompt() && app.dirty(cx));
 }
 
+/// 打开以前编译过的项目，直接写，PDF 就更新，不用先编译一次。
+#[gpui_kit::test]
+async fn writing_continues_from_the_last_result(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let main = app.file("p/main.tex", "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}\n");
+    // 跟上次关掉以前一样
+    let job = overglyph_tex::job(&main, overglyph_tex::target::engine(&main, None, Default::default()));
+    let mut before = overglyph_tex::quicktex::Session::new(job);
+    before.build(overglyph_tex::quicktex::Mode::Quick, false, &Default::default(), &mut |_| {}).unwrap();
+    app.open(cx, &[main.parent().unwrap(), &main]);
+    cx.update(|cx| cx.global_mut::<Session>().trust(main.parent().unwrap())).unwrap();
+    cx.run_until_parked();
+    settle(cx);
+    let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
+    assert_eq!(pdf.read_with(cx, |pdf, _| pdf.page_count()), 1);
+    let record = main.with_file_name("out").join("main.fdb_latexmk");
+    assert!(record.is_file());
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    let at = app.text(cx).find("One.").unwrap();
+    editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
+    app.type_text(cx, "Zero.\\newpage ");
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+    settle(cx);
+    assert!(app.dirty(cx) && !record.is_file());
+    assert_eq!(pdf.read_with(cx, |pdf, _| pdf.page_count()), 2);
+}
+
 #[gpui_kit::test]
 async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     if !has_tex() {
@@ -1089,8 +1132,11 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     assert_eq!(state(cx), (0, 2));
     put_cursor(cx, 3);
     assert_eq!(notes(cx).1, None);
+    let faults = |cx: &mut TestAppContext| app.active(cx).read_with(cx, |tab, cx| tab.shown_faults(cx));
+    assert_eq!(faults(cx), []);
     put_cursor(cx, 12);
-    assert_eq!(notes(cx).1, Some(fill(t(Msg::StatusOpen), &[("line", &1), ("what", &"$")])));
+    let open = fill(t(Msg::StatusOpen), &[("line", &1), ("what", &"$")]);
+    assert_eq!((notes(cx).1, faults(cx)), (Some(open.clone()), vec![(0, open)]));
     // 封了口，没存盘就更新
     put_cursor(cx, 6);
     app.type_text(cx, "$");
@@ -1105,8 +1151,80 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     app.act(cx, Save);
     assert_eq!(state(cx), (1, 4));
     assert!(!notes(cx).0.contains(t(Msg::StatusBuildFailed)), "PDF 是新的：{}", notes(cx).0);
+    // 错误标在正文里，跟着走；那一行改了就不标了
+    let oops = |line: usize| vec![(line, "Undefined control sequence. \\oops".to_owned())];
+    assert_eq!(faults(cx), oops(2));
+    // 停在上面就说是什么错
+    put_cursor(cx, 0);
+    let row = editor.read_with(cx, |e, _| e.row_bounds(2).unwrap());
+    let to = point(row.origin.x + px(70.), row.center().y);
+    VisualTestContext::from_window(app.window, cx).simulate_mouse_move(to, None, Modifiers::none());
+    assert!(editor.read_with(cx, |e, _| e.diagnostic_popover().is_some()));
+    put_cursor(cx, 0);
+    app.type_text(cx, "Zero.\n\n");
+    assert_eq!(faults(cx), oops(4));
+    let at = app.text(cx).find("\\oops").unwrap();
+    put_cursor(cx, at);
+    app.type_text(cx, "Fixing ");
+    assert_eq!(faults(cx), []);
     write(cx, "One.\n\n\\oops\n\n\\end{document}\n");
     assert_eq!(state(cx), (1, 1));
+}
+
+/// 新的 PDF 来了，跟着正在写的地方走；自己翻过就不动，再打字才又跟着。
+#[gpui_kit::test]
+async fn the_pdf_follows_the_writing(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let pages: String = (0..9).map(|i| format!("Page {i}.\n\\newpage\n")).collect();
+    let main = app.file(
+        "p/main.tex",
+        &format!("\\documentclass{{article}}\n\\begin{{document}}\n{pages}End.\n\\end{{document}}\n"),
+    );
+    app.open(cx, &[main.parent().unwrap(), &main]);
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    cx.run_until_parked();
+    settle(cx);
+    let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
+    let place = |cx: &mut TestAppContext| pdf.read_with(cx, |pdf, _| pdf.place());
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    let write = |cx: &mut TestAppContext, before: &str| {
+        let at = app.text(cx).find(before).unwrap();
+        editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
+        app.type_text(cx, "More words. ");
+    };
+    let wait = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        settle(cx);
+        settle(cx);
+    };
+    assert_eq!(place(cx), 0.);
+    write(cx, "Page 6");
+    wait(cx);
+    let six = place(cx);
+    assert!(six > 1000., "{six}");
+    write(cx, "Page 6");
+    wait(cx);
+    assert_eq!(place(cx), six, "看得见就不动");
+    // 打完字，结果来以前翻回第一页
+    write(cx, "Page 8");
+    let first = pdf.read_with(cx, |pdf, _| pdf.sync().unwrap().nearest(&main, 3)).unwrap();
+    pdf.update(cx, |pdf, cx| pdf.mark(vec![first], true, cx));
+    let top = place(cx);
+    assert!(top < six);
+    wait(cx);
+    assert_eq!(place(cx), top, "自己翻过");
+    app.act(cx, Save);
+    wait(cx);
+    assert_eq!(place(cx), top, "保存不算打字");
+    write(cx, "Page 8");
+    wait(cx);
+    assert!(place(cx) > six);
 }
 
 /// 边写边编译正在排时按了保存：不会丢，最后是存下来的样子。
@@ -1284,10 +1402,10 @@ async fn saving_uses_the_waiting_engine(cx: &mut TestAppContext) {
     assert!(!record.exists());
     assert!(std::fs::read_to_string(out.join("main.aux")).unwrap().contains("\\newlabel{hm}{{2}{2}"));
 
-    // 关掉加速，就结束等着的引擎，只用 latexmk
+    // 不自动编译了，就结束等着的引擎，只用 latexmk
     let waiting = || std::fs::read_dir(out.join("standby")).unwrap().count();
     assert!(waiting() > 0);
-    app.act(cx, ToggleLatexSpeed);
+    app.act(cx, BuildByHand);
     cx.run_until_parked();
     for _ in 0..200 {
         if waiting() == 0 {
@@ -1296,9 +1414,14 @@ async fn saving_uses_the_waiting_engine(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(waiting(), 0);
+    let before = time();
     assert_eq!(replace("Hm", "Well", cx), 0);
-    assert!(record.exists() && waiting() == 0);
-    app.act(cx, ToggleLatexSpeed);
+    assert!(time() == before, "保存也不编译");
+    app.act(cx, Build);
+    cx.run_until_parked();
+    settle(cx);
+    assert!(record.exists() && time() > before && waiting() == 0);
+    app.act(cx, BuildWhileTyping);
     cx.run_until_parked();
     assert_eq!(replace("Well", "Now", cx), 0);
     assert_eq!(replace("Now", "Then", cx), 0);
@@ -2483,7 +2606,7 @@ async fn builds_unsaved_text_after_a_pause(cx: &mut TestAppContext) {
     assert_eq!((app.dirty(cx), made()), (false, before));
 
     // 关掉就等保存
-    app.act(cx, ToggleLatexLive);
+    app.act(cx, BuildOnSave);
     replace("Three!", "Three.\\newpage Four.", cx);
     assert_eq!(state(cx), (0, 3));
 }
