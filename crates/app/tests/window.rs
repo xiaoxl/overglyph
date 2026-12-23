@@ -49,14 +49,14 @@ impl App0 {
         state.set("preview", false.into()).unwrap();
         // 只在测它的时候打开，免得别的测试等着等着就存了
         state.set("auto_save", false.into()).unwrap();
-        state.set("lang", "zh".into()).unwrap();
+        state.set("lang", "en".into()).unwrap();
         cx.update(|cx| {
             gpui_kit::init(cx);
             let mut session = Session::new(Some(state), Some(recovery));
             session.use_settings(dir.path().join("settings.toml"));
             overglyph::init(session, cx);
         });
-        overglyph::set_language(Lang::Zh);
+        overglyph::set_language(Lang::En);
         let (window, workspace) = new_window(cx);
         App0 { dir, window, workspace }
     }
@@ -1260,10 +1260,11 @@ async fn follows_the_settings_file(cx: &mut TestAppContext) {
     app.open(cx, &[&folder]);
     app.act(cx, OpenSettings);
     let text = app.text(cx);
-    assert!(text.contains("# 自动换行\nwrap = true") && text.contains("auto_save = false"), "{text}");
+    assert!(text.contains("# Wrap long lines\nwrap = true") && text.contains("auto_save = false"), "{text}");
     let locked = app.active(cx).read_with(cx, |tab, _| tab.locked());
     assert!(!locked, "设置文件在项目以外，也能直接改");
 
+    // 界面语言是所有测试共用的，要写明，不然会跟随系统，影响同时在跑的别的测试
     let write = |app: &App0, cx: &mut TestAppContext, text: &str| {
         let editor = app.active(cx).read_with(cx, |tab, _| tab.editor.clone());
         app.update(cx, |_, window, cx| editor.update(cx, |e, cx| e.set_value(text.to_owned(), window, cx)));
@@ -1278,12 +1279,16 @@ async fn follows_the_settings_file(cx: &mut TestAppContext) {
     write(
         &app,
         cx,
-        "# 我的\neditor_font = \"Fira Code\"\neditor_font_size = 20\ntheme = \"dark\"\ntab_width = 4\nauto_save = false\n",
+        "# 我的\neditor_font = \"Fira Code\"\neditor_font_size = 20\ntheme = \"dark\"\ntab_width = 4\nauto_save = false\nlanguage = \"en\"\n",
     );
     assert_eq!(font(cx), ("Fira Code".to_owned(), px(20.), true));
 
     // 写错一项，别的照样生效，这一项保持原样
-    write(&app, cx, "editor_font_size = \"大\"\ntheme = \"light\"\ntab_width = 4\nauto_save = false\n");
+    write(
+        &app,
+        cx,
+        "editor_font_size = \"大\"\ntheme = \"light\"\ntab_width = 4\nauto_save = false\nlanguage = \"en\"\n",
+    );
     let (name, size, dark) = font(cx);
     assert_eq!((name == "Fira Code", size, dark), (false, px(20.), false));
 
