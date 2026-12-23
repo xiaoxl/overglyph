@@ -1050,6 +1050,42 @@ async fn saves_after_a_pause(cx: &mut TestAppContext) {
     assert!(!cx.has_pending_prompt() && app.dirty(cx));
 }
 
+/// 几个主文件时，编译读了正在写的那个；从来没有编译过，也不用先按保存。
+#[gpui_kit::test]
+async fn writing_builds_the_right_document(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let main =
+        |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n\\input{{{body}}}\n\\end{{document}}\n");
+    app.file("p/main.tex", &main("body.tex"));
+    app.file("p/main_v2.tex", &main("body_v2.tex"));
+    app.file("p/body.tex", "Old.\n");
+    let body = app.file("p/body_v2.tex", "New.\n");
+    let folder = body.parent().unwrap().to_owned();
+    app.open(cx, &[&folder, &body]);
+    let write = |cx: &mut TestAppContext| {
+        app.type_text(cx, "Typed.\n\n\\newpage ");
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        settle(cx);
+        cx.run_until_parked();
+        settle(cx);
+        app.workspace.read_with(cx, |w, _| w.live_note())
+    };
+    // 没有信任，说一声
+    let off = fill(t(Msg::StatusLiveOff), &[("why", &t(Msg::StatusLiveUntrusted))]);
+    assert_eq!(write(cx), Some(off));
+    assert!(!folder.join("out").exists());
+    cx.update(|cx| cx.global_mut::<Session>().trust(&folder)).unwrap();
+    assert_eq!(write(cx), None);
+    assert!(folder.join("out/main_v2.pdf").is_file() && !folder.join("out/main.pdf").exists());
+    let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
+    assert_eq!(pdf.read_with(cx, |pdf, _| pdf.page_count()), 3, "没存盘的也排了");
+}
+
 /// 打开以前编译过的项目，直接写，PDF 就更新，不用先编译一次。
 #[gpui_kit::test]
 async fn writing_continues_from_the_last_result(cx: &mut TestAppContext) {

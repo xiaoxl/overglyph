@@ -43,6 +43,8 @@ actions!(
         Build,
         /// 停止编译。
         CancelBuild,
+        /// 复制最近编译的记录。
+        CopyBuildReport,
         /// 边写边编译，保存时也编译。
         BuildWhileTyping,
         /// 只在保存时编译。
@@ -260,6 +262,8 @@ pub fn set_menus(cx: &mut App) {
                 sep(),
                 item(Msg::CommandShowInPdf, &ShowInPdf),
                 item(Msg::CommandToggleSync, &ToggleSync).checked(sync),
+                sep(),
+                item(Msg::CommandCopyBuildReport, &CopyBuildReport),
             ]),
             Menu::new(t(Msg::MenuTerminal)).items([
                 item(Msg::CommandRunCode, &RunCode),

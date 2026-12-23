@@ -33,6 +33,11 @@ not_here = "不能放在这里"
 here = "放在这里"
 
 [status]
+live_off = "没有边写边编译：{why}"
+live_untrusted = "还没有信任这个文件夹"
+live_closed = "{name} 没有打开"
+live_first = "先按一次 Ctrl+S 编译成功"
+live_engine = "引擎用不了"
 up_to_date = "已是最新"
 updated = "PDF 已更新"
 spent = "{what} · {time} 秒"
@@ -56,6 +61,7 @@ build_failed = "编译出错"
 recovery_off = "崩溃恢复不可用"
 
 [command]
+copy_build_report = "复制编译记录"
 auto_close = "自动补上右边的括号和 $"
 check_tools = "检查工具…"
 show_terminal = "显示终端"
@@ -219,6 +225,7 @@ delete_detail = "可以从系统的回收站里找回。"
 delete_ok = "移到回收站"
 
 [notice]
+report_copied = "编译记录已经复制，可以粘贴给别人看。里面有文件的位置和 TeX 的报错，没有正文"
 live_only_quarto = "先打开一个 .qmd 文件，再打开实时预览"
 tex_in_the_way = "旁边有一个手写的 {name}，Quarto 渲染 PDF 时会覆盖并删掉它，所以没有做。请先把其中一个改名"
 live_ended = "实时预览停了：{error}"

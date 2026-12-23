@@ -22,6 +22,7 @@ use flate2::write::GzEncoder;
 use host::process::{self, Cancel, Failure, Held};
 use host::tools;
 
+use crate::notes::{note, seconds};
 use crate::numbers::{Changes, Guess, State};
 use crate::outside::{self, Others, Tool};
 use crate::scan::Scan;
@@ -46,6 +47,9 @@ const BOOKMARKS: &str = "overglyph-bookmarks";
 
 /// 后面的文字放在自己文件夹里的这里，唤醒之前才写：可能还没有存盘。
 const TAILS: &str = "overglyph-tail";
+
+/// 别的程序占着文件时最多等这么久。
+const PATIENCE: Duration = Duration::from_secs(3);
 
 /// 引擎说出这个，就是准备好了。
 const MARK: &str = "OVERGLYPH-STANDBY-READY";
@@ -172,7 +176,7 @@ struct Folder(PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = patient(|| fs::remove_dir_all(&self.0));
     }
 }
 
@@ -211,7 +215,7 @@ pub(crate) fn carried(dir: &Path) -> io::Result<HashMap<PathBuf, Vec<u8>>> {
                     next.push(path);
                 }
             } else if !is_product(&entry.file_name().to_string_lossy()) {
-                found.insert(path, fs::read(entry.path())?);
+                found.insert(path, patient(|| fs::read(entry.path()))?);
             }
         }
     }
@@ -223,12 +227,37 @@ fn is_note(name: &Path) -> bool {
     name.to_string_lossy().ends_with(".run.xml")
 }
 
+/// Windows 上，杀毒软件和网盘会在别的程序刚写完文件时打开它看，这时换不了也删不掉。等一会儿就好，不值得从头再排一遍。
+pub(crate) fn patient<R>(mut act: impl FnMut() -> io::Result<R>) -> io::Result<R> {
+    let begun = Instant::now();
+    loop {
+        let result = act();
+        // 32 和 33：别的程序正在用
+        let busy = |e: &io::Error| {
+            cfg!(windows) && (e.kind() == io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(32 | 33)))
+        };
+        match &result {
+            Err(e) if busy(e) && begun.elapsed() < PATIENCE => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) if busy(e) => {
+                note(format!("another program keeps a file in use: {e}"));
+                return result;
+            }
+            _ => {
+                if begun.elapsed() > Duration::from_millis(15) {
+                    note(format!("waited {} for a file another program was using", seconds(begun.elapsed())));
+                }
+                return result;
+            }
+        }
+    }
+}
+
 fn put(dir: &Path, name: &Path, bytes: &[u8]) -> io::Result<()> {
     let path = dir.join(name);
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
-    fs::write(path, bytes)
+    patient(|| fs::write(&path, bytes))
 }
 
 fn copy(dir: &Path, name: &Path, text: &str) -> io::Result<()> {
@@ -362,8 +391,14 @@ impl Standby {
         let (started, since) = (SystemTime::now(), Instant::now());
         let held = process::hold(command, MARK, cancel)?;
         let (job, preamble) = (job.clone(), preamble.to_vec());
-        let Some(held) = held else { return Ok(None) };
-        let record = fs::read(own.0.join(format!("{stem}.fls"))).map_err(Failure::Io)?;
+        let held = match held {
+            Ok(held) => held,
+            Err(said) => {
+                note(format!("{} stopped before it was ready:\n{said}", engine.program()));
+                return Ok(None);
+            }
+        };
+        let record = patient(|| fs::read(own.0.join(format!("{stem}.fls")))).map_err(Failure::Io)?;
         let record = String::from_utf8_lossy(&record);
         let (used, mut opened) = (used(&record, "INPUT ", &folder), used(&record, "OUTPUT ", &folder));
         opened.retain(|name| !used.contains(name));
@@ -403,6 +438,7 @@ impl Standby {
             && self.since.elapsed() < OLD
             && preamble(&now.texts.bytes(Path::new(job.main.file_name()?))?) == Some(&self.preamble);
         if !same {
+            note("the waiting engine does not fit: the preamble or the job changed");
             return None;
         }
         let read = |name: &Path| now.texts.text(name);
@@ -508,10 +544,12 @@ impl Standby {
         let begun = SystemTime::now();
         let ok = held.go(cancel)?.0;
         let made = |end: &str| own.join(format!("{stem}.{end}"));
-        let inputs = fs::read(made("fls")).map_err(Failure::Io)?;
+        let inputs = patient(|| fs::read(made("fls"))).map_err(Failure::Io)?;
         let record = String::from_utf8_lossy(&inputs);
         let whole = made("pdf").is_file();
-        if ok && !whole || stale(&record, dir, &reached, &seen, started) {
+        let old = stale(&record, dir, &reached, &seen, started);
+        if ok && !whole || old {
+            note(format!("the pass is not reliable: finished {ok}, PDF {whole}, stale {old}"));
             return Ok(Finished::Doubtful);
         }
         let read = direct(&record, dir, &slashes(own.strip_prefix(dir).unwrap_or(own)));
@@ -531,12 +569,12 @@ impl Standby {
             names.extend(places(name).map(|place| (format!("{folder}/{}", slashes(&place)), slashes(name))));
         }
         let copies: HashSet<_> = copies.into_iter().chain(&copied).flat_map(|name| places(name)).collect();
-        let text = fs::read(made("log")).map_err(Failure::Io)?;
+        let text = patient(|| fs::read(made("log"))).map_err(Failure::Io)?;
         let mut text = String::from_utf8_lossy(&text).into_owned();
         for (from, to) in &names {
             text = text.replace(from, to);
         }
-        fs::write(made("log"), &text).map_err(Failure::Io)?;
+        patient(|| fs::write(made("log"), &text)).map_err(Failure::Io)?;
         let mut problems = log::parse(&text, &job.main);
         if !ok {
             let stopped = ["Emergency stop", "Fatal error occurred"].iter().any(|sign| text.contains(sign));
@@ -547,9 +585,9 @@ impl Standby {
             problems = log::parse(&text, &job.main);
         }
         let mut sync = vec![];
-        let file = fs::File::open(made("synctex.gz")).map_err(Failure::Io)?;
+        let file = patient(|| fs::File::open(made("synctex.gz"))).map_err(Failure::Io)?;
         GzDecoder::new(file).read_to_end(&mut sync).map_err(Failure::Io)?;
-        let file = fs::File::create(made("synctex.gz")).map_err(Failure::Io)?;
+        let file = patient(|| fs::File::create(made("synctex.gz"))).map_err(Failure::Io)?;
         let mut to = GzEncoder::new(file, Compression::fast());
         to.write_all(&unify(&sync, &names)).and_then(|()| to.finish().map(drop)).map_err(Failure::Io)?;
 
@@ -557,7 +595,7 @@ impl Standby {
         after.retain(|name, _| !copies.contains(name));
         let changed: Vec<_> = after.iter().filter(|(name, bytes)| now.files.get(*name) != Some(bytes)).collect();
         // latexmk 不知道有这一遍，会以为以前的结果还是新的；没有记录它才会从头检查
-        match fs::remove_file(out.join(format!("{stem}.fdb_latexmk"))) {
+        match patient(|| fs::remove_file(out.join(format!("{stem}.fdb_latexmk")))) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(Failure::Io(e)),
             _ => {}
         }
@@ -565,7 +603,7 @@ impl Standby {
             put(&out, name, bytes).map_err(Failure::Io)?;
         }
         for end in ["synctex.gz", "log", "pdf"] {
-            fs::rename(made(end), out.join(format!("{stem}.{end}"))).map_err(Failure::Io)?;
+            patient(|| fs::rename(made(end), out.join(format!("{stem}.{end}")))).map_err(Failure::Io)?;
         }
         let place = |end: &str| Some(out.join(format!("{stem}.{end}")));
         // .aux 看的是意思：多引用一次同一篇文献，或者编号跟我们算的一样，都不用再编译

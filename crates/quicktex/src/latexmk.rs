@@ -98,19 +98,50 @@ pub fn settings(main: &Path) -> String {
 
 /// `latexmk` 没有自己的设置。有的话我们不知道它要做什么，只能由它编译。
 pub(crate) fn is_plain(job: &Job) -> bool {
+    job.engine.is_some() && setting_files(&job.main).is_empty()
+}
+
+/// 会用到的 `latexmk` 设置：主文件旁边的和用户自己的。
+pub fn setting_files(main: &Path) -> Vec<PathBuf> {
     let home = ["HOME", "USERPROFILE"].iter().filter_map(std::env::var_os).map(PathBuf::from);
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    let mut places = home
+    let places = home
         .flat_map(|home| [home.join(".latexmkrc"), home.join(".config/latexmk/latexmkrc")])
         .chain(config.map(|config| config.join("latexmk/latexmkrc")));
-    job.engine.is_some() && settings(&job.main).trim().is_empty() && !places.any(|place| place.is_file())
+    let own = [".latexmkrc", "latexmkrc"].map(|name| main.with_file_name(name));
+    let full = |place: &PathBuf| std::fs::read(place).is_ok_and(|text| !text.trim_ascii().is_empty());
+    own.into_iter().chain(places).filter(full).collect()
+}
+
+/// `main` 读的源码，包括它自己；按 `\input` 和 `\include` 一层层找。
+pub fn sources(main: &Path) -> HashSet<PathBuf> {
+    let mut seen = HashSet::new();
+    walk(main, |_, _| Ok(()), &mut seen).ok();
+    seen
 }
 
 /// `\include{ch/one}` 要写 `out/ch/one.aux`，TeX 和 `latexmk` 都不会建 `out/ch`，所以先建好。
 fn make_folders(main: &Path, out: &Path) -> io::Result<()> {
     std::fs::create_dir_all(out)?;
+    let make = |command: &str, path: &Path| match path.parent() {
+        Some(folder)
+            if command == "include"
+                && folder.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) =>
+        {
+            std::fs::create_dir_all(out.join(folder))
+        }
+        _ => Ok(()),
+    };
+    walk(main, make, &mut HashSet::new())
+}
+
+/// 从主文件开始，每个 `\input` 和 `\include` 都告诉 `each`；读过的放进 `seen`。
+fn walk(
+    main: &Path,
+    mut each: impl FnMut(&str, &Path) -> io::Result<()>,
+    seen: &mut HashSet<PathBuf>,
+) -> io::Result<()> {
     let dir = main.parent().unwrap_or(Path::new(""));
-    let mut seen = HashSet::new();
     let mut next = vec![main.to_owned()];
     while let Some(file) = next.pop() {
         if !seen.insert(file.clone()) {
@@ -120,13 +151,8 @@ fn make_folders(main: &Path, out: &Path) -> io::Result<()> {
         let Ok(text) = std::fs::read(&file) else { continue };
         for (command, name) in inputs(&String::from_utf8_lossy(&text)) {
             let path = Path::new(&name);
-            if command == "include"
-                && let Some(folder) = path.parent()
-                && folder.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
-            {
-                std::fs::create_dir_all(out.join(folder))?;
-            }
-            let path = dir.join(path);
+            each(command, path)?;
+            let path = crate::tidy(dir, &name);
             next.push(if path.extension().is_some_and(|x| x == "tex") {
                 path
             } else {

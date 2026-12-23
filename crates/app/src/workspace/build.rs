@@ -5,6 +5,7 @@ use std::time::{Instant, SystemTime};
 use overglyph_core::language::Language;
 use overglyph_quarto as quarto;
 use overglyph_tex::log::Problem;
+use overglyph_tex::quicktex::notes::note;
 use overglyph_tex::quicktex::{self, Mode, Unsaved, Why};
 use overglyph_tex::synctex::SyncTex;
 
@@ -74,6 +75,38 @@ fn render(input: &Path, to: Option<&str>, vars: &quarto::Vars, cancel: &Cancel) 
     })?;
     let quarto::Output { ok, result, problems, sync, no_jupyter, .. } = output;
     Ok(Built { ok, result, log: None, problems, sync, no_jupyter, old: !ok, why: None })
+}
+
+/// 为什么没有边写边编译。
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Blocked {
+    /// 没有信任这个文件夹。
+    Untrusted,
+    /// 这份 PDF 没有打开。
+    Closed(String),
+    /// 有 `latexmkrc`。
+    Settings,
+    /// 还没有编译成过。
+    First,
+    /// 引擎准备不好，或者排的结果不可靠。
+    Engine,
+}
+
+impl Blocked {
+    pub(super) fn label(&self) -> String {
+        let why = match self {
+            Blocked::Untrusted => t(Msg::StatusLiveUntrusted).to_owned(),
+            Blocked::Closed(name) => fill(t(Msg::StatusLiveClosed), &[("name", name)]),
+            Blocked::Settings => t(Msg::StatusWhySettings).to_owned(),
+            Blocked::First => t(Msg::StatusLiveFirst).to_owned(),
+            Blocked::Engine => t(Msg::StatusLiveEngine).to_owned(),
+        };
+        fill(t(Msg::StatusLiveOff), &[("why", &why)])
+    }
+}
+
+fn same_file(one: &Path, other: &Path) -> bool {
+    one == other || matches!((one.canonicalize(), other.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// 停下这么久，就排没存盘的。
@@ -307,6 +340,35 @@ impl Workspace {
         }
     }
 
+    /// 复制最近编译的记录，说明为什么快、为什么慢。
+    pub(super) fn copy_build_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = cx.global::<Session>().settings();
+        let main = self.main.clone();
+        let mut lines = vec![
+            format!("Overglyph {} · {} {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH),
+            format!(
+                "auto_build {} · latex_live {} · latex_standby {} · auto_save {} · sync {}",
+                settings.auto_build, settings.latex_live, settings.latex_standby, settings.auto_save, settings.sync
+            ),
+            format!("kind {:?} · engine {:?} (default {:?})", self.kind(), self.engine, settings.latex_engine),
+            format!("folder {:?}", self.root(cx)),
+            format!("main {main:?} · chosen {:?}", self.entry),
+            format!("writing {:?}", self.active.as_ref().and_then(|tab| tab.read(cx).path.clone())),
+            format!("PDF {:?}", self.pdfs.iter().map(|pdf| pdf.read(cx).path().to_owned()).collect::<Vec<_>>()),
+            format!("blocked {:?} · held {:?}", self.blocked, self.held.as_ref().map(|held| held.line)),
+        ];
+        if let Some(main) = &main {
+            lines.push(format!("trusted {}", cx.global::<Session>().trusts(main)));
+            lines.push(format!("latexmkrc {:?}", quicktex::latexmk::setting_files(main)));
+        }
+        let latexmk = host::tools::known().0.get(&host::tools::Tool::Latexmk).cloned();
+        lines.push(format!("latexmk {:?}", latexmk.map(|spot| (spot.path, spot.version))));
+        lines.push(String::new());
+        lines.extend(quicktex::notes::all());
+        cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        self.notify_user(NotificationType::Info, t(Msg::NoticeReportCopied).to_owned(), window, cx);
+    }
+
     /// 停下来一会儿，就把没存盘的 LaTeX 也排出来。每次按键都会来。
     pub(super) fn build_after_pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Work::Live { fresh } = &mut self.work {
@@ -338,8 +400,7 @@ impl Workspace {
             return;
         }
         self.write_again = false;
-        // 看着 PDF 才值得排
-        if self.pdfs.is_empty() || !is_tex_source(&path) || !Self::speeds_latex(cx) {
+        if !is_tex_source(&path) || !Self::speeds_latex(cx) {
             return;
         }
         let cancel = Cancel::default();
@@ -350,13 +411,23 @@ impl Workspace {
             let main = cx.background_spawn(async move {
                 target::main_file(entry.as_deref(), Some(&path), search.as_deref(), last.as_deref())
             });
-            let Some(main) = main.await else { return };
+            let Some(main) = main.await else { return note("while typing: no main file") };
             let taken = this.update(cx, |this, cx| {
                 let made = main.with_file_name(quicktex::OUT).join(main.with_extension("pdf").file_name()?);
-                let shown = this.pdfs.iter().any(|pdf| pdf.read(cx).path() == made);
-                let ready = shown && !cancel.cancelled() && cx.global::<Session>().trusts(&main);
+                // 看着 PDF 才值得排；还没有 PDF 就做一份
+                let shown = this.pdfs.iter().any(|pdf| same_file(pdf.read(cx).path(), &made)) || !made.is_file();
+                let trusted = cx.global::<Session>().trusts(&main);
+                this.blocked = match (trusted, shown) {
+                    (false, _) => Some(Blocked::Untrusted),
+                    (_, false) => Some(Blocked::Closed(display_name(&made))),
+                    _ => None,
+                };
+                if let Some(blocked) = &this.blocked {
+                    note(format!("while typing: {blocked:?}, {}", main.display()));
+                    cx.notify();
+                }
                 let usual = cx.global::<Session>().settings().latex_engine;
-                ready.then(|| (this.latex.take(), this.engine, usual))
+                (trusted && shown && !cancel.cancelled()).then(|| (this.latex.take(), this.engine, usual))
             });
             let Ok(Some((session, chosen, usual))) = taken else { return };
             // 等引擎准备好再看文字，这期间写的也就一起排了
@@ -375,6 +446,23 @@ impl Workspace {
                     }
                 })
                 .await;
+            if session.is_new() || !session.is_plain() {
+                let _ = this.update(cx, |this, cx| {
+                    if !session.is_plain() {
+                        note("while typing: a latexmkrc is in use");
+                        this.blocked = Some(Blocked::Settings);
+                    } else if this.begun.insert(session.job().main.clone()) {
+                        // 没有上次的结果，先完整地编译一次；只替用户做一次，做不成就等用户自己来
+                        note("while typing: no earlier result, building first");
+                        this.build_again = true;
+                    } else {
+                        this.blocked = Some(Blocked::First);
+                    }
+                    this.latex = Self::speeds_latex(cx).then_some(session);
+                    cx.notify();
+                });
+                return;
+            }
             let texts = this.update(cx, |this, cx| {
                 this.write_again = false;
                 if let Work::Live { fresh } = &mut this.work {
@@ -406,6 +494,7 @@ impl Workspace {
                     return;
                 }
                 this.held = None;
+                this.blocked = matches!(result, Some(Unsaved::Unable)).then_some(Blocked::Engine);
                 match result {
                     Some(Unsaved::Made(output)) => {
                         this.build = if output.ok { BuildState::Done } else { BuildState::Failed };
@@ -559,7 +648,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         cx.notify();
-        (self.held, self.spent) = (None, None);
+        (self.held, self.spent, self.blocked) = (None, None, None);
         let output = match result {
             Ok(output) => output,
             Err(Stopped::Cancelled) => return self.build = BuildState::Idle,

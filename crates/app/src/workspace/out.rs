@@ -315,6 +315,7 @@ pub(super) fn commands(element: Div, workspace: WeakEntity<Workspace>, main: Any
         .on(|this, _: &CancelBuild, _, cx| this.cancel_build(cx))
         .on(|this, _: &BuildWhileTyping, window, cx| this.build_when(true, true, window, cx))
         .on(|this, _: &BuildOnSave, window, cx| this.build_when(true, false, window, cx))
+        .on(|this, _: &CopyBuildReport, window, cx| this.copy_build_report(window, cx))
         .on(|this, _: &BuildByHand, window, cx| this.build_when(false, false, window, cx))
         .on(|this, _: &ToggleAutoClose, window, cx| this.toggle_auto_close(window, cx))
         .on(|this, _: &ToggleAutoSave, window, cx| this.toggle_auto_save(window, cx))

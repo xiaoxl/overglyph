@@ -178,6 +178,10 @@ pub struct Workspace {
     spent: Option<Spent>,
     /// 写到一半、所以没有更新 PDF 的地方。
     held: Option<overglyph_tex::quicktex::Held>,
+    /// 为什么没有边写边编译。
+    blocked: Option<build::Blocked>,
+    /// 替用户先编译过一次的主文件。
+    begun: HashSet<PathBuf>,
     /// 等打字停下来。
     pause: Task<()>,
     /// 上次编译的 LaTeX 文档，里面有等着下一次的引擎。
@@ -330,6 +334,8 @@ impl Workspace {
             turn: 0,
             spent: None,
             held: None,
+            blocked: None,
+            begun: HashSet::new(),
             pause: Task::ready(()),
             latex: None,
             closing_brace: false,
@@ -479,7 +485,7 @@ impl Workspace {
         self.cancel.cancel();
         (self.build_again, self.write_again) = (false, false);
         self.build = BuildState::Idle;
-        (self.spent, self.held) = (None, None);
+        (self.spent, self.held, self.blocked) = (None, None, None);
         self.trust_explained = false;
         self.evidence = None;
         self.library.borrow_mut().numbers = std::sync::Arc::default();
@@ -1744,6 +1750,14 @@ impl Workspace {
 
     /// 编译到哪一步，有几个问题。正在编译时点一下停止，之后点一下看问题。
     fn build_status(&self, bar: StatusBar, cx: &mut Context<Self>) -> StatusBar {
+        let bar = match &self.blocked {
+            Some(blocked) if self.build != BuildState::Running => {
+                let label = Button::new("live-off").ghost().xsmall().label(blocked.label());
+                let label = label.text_color(cx.theme().warning).tooltip(t(Msg::CommandCopyBuildReport));
+                bar.left(label.on_click(|_, window, cx| window.dispatch_action(Box::new(CopyBuildReport), cx)))
+            }
+            _ => bar,
+        };
         let button = |label: String| Button::new("build-status").ghost().xsmall().label(label);
         let label = match self.build {
             BuildState::Idle => return bar,
@@ -1774,6 +1788,11 @@ impl Workspace {
         let problems = self.problems.read(cx);
         let counts = [(Level::Error, "✕"), (Level::Warning, "⚠")].map(|(level, sign)| (problems.count(level), sign));
         counts.iter().filter(|(n, _)| *n > 0).fold(label, |l, (n, sign)| format!("{l}  {sign} {n}"))
+    }
+
+    /// 没有边写边编译时，状态栏里怎么说。给测试用。
+    pub fn live_note(&self) -> Option<String> {
+        self.blocked.as_ref().map(build::Blocked::label)
     }
 
     /// 状态栏里关于编译的话：结果，和没写完的提示。给测试用。

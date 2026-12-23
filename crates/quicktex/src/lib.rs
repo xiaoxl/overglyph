@@ -8,6 +8,7 @@ mod bookmarks;
 pub mod latexmk;
 pub mod log;
 mod naming;
+pub mod notes;
 mod numbers;
 mod open;
 mod outside;
