@@ -1,6 +1,6 @@
 //! 拆出来的窗口。它们和主窗口是同一个项目：在哪个窗口按下命令，都由主窗口来做。
 
-use overglyph_core::project::{Out, OutPanel};
+use overglyph_core::project::{Out, OutPanel, Place};
 use overglyph_terminal::program::Kind;
 
 use super::*;
@@ -189,6 +189,8 @@ impl Workspace {
                 Some(id) => {
                     if let Some((_, out)) = found.iter_mut().find(|(out, _)| *out == id) {
                         out.panels.extend(waiting.left.iter().cloned());
+                        let same = |old: &Place| out.place.is_none_or(|now| now.near(*old));
+                        out.place = waiting.saved.place.filter(same).or(out.place);
                     }
                 }
             }

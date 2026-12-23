@@ -156,6 +156,15 @@ pub enum OutPanel {
     Web,
 }
 
+impl Place {
+    /// 几乎没有动过。恢复窗口时系统算边框会差一两个像素，每次都记下来，窗口就越来越大。
+    pub fn near(self, other: Place) -> bool {
+        let slack = (self.scale / 25).max(4);
+        let same = |(a, b): (i32, i32)| a.abs_diff(b) <= slack;
+        Place { bounds: other.bounds, ..self } == other && self.bounds.into_iter().zip(other.bounds).all(same)
+    }
+}
+
 /// 窗口在屏幕上的位置和大小。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
@@ -213,6 +222,15 @@ mod tests {
             std::fs::write(path, text).unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn small_moves_do_not_count() {
+        let place = |bounds| Place { bounds, scale: 100, logical: false, maximized: false };
+        let old = place([307, 130, 606, 493]);
+        assert!(old.near(place([306, 130, 608, 494])));
+        assert!(!old.near(place([307, 140, 606, 493])));
+        assert!(!old.near(Place { maximized: true, ..old }));
     }
 
     #[test]
