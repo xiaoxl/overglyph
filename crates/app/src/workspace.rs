@@ -20,7 +20,6 @@ use overglyph_core::file::{self, Change, LoadError, Loaded};
 use overglyph_core::project::{self, Engine, Kind, Project, Section};
 use overglyph_core::settings::{Interface, Key, Look};
 use overglyph_core::{comment, complete, folder, outline};
-use overglyph_tex::build::Standby;
 use overglyph_tex::log::Level;
 use overglyph_tex::synctex::SyncTex;
 use overglyph_tex::target;
@@ -143,10 +142,8 @@ pub struct Workspace {
     build_task: Task<()>,
     /// 正在编译时又存了，编译完再来一次。
     build_again: bool,
-    /// 读好了宏包、等着下一次编译的 LaTeX。
-    standby: Option<Task<Option<Standby>>>,
-    /// 久了不用就结束它。
-    standby_rest: Task<()>,
+    /// 上次编译的 LaTeX 文档，里面有等着下一次的引擎。
+    latex: Option<overglyph_tex::quicktex::Session>,
     /// 刚按下右花括号，等它写进去。
     closing_brace: bool,
     /// 说过没有信任所以不自动编译了。
@@ -282,8 +279,7 @@ impl Workspace {
             cancel: Cancel::default(),
             build_task: Task::ready(()),
             build_again: false,
-            standby: None,
-            standby_rest: Task::ready(()),
+            latex: None,
             closing_brace: false,
             trust_explained: false,
             opened_problems: false,

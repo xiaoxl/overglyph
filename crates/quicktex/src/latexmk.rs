@@ -6,27 +6,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use host::process::{self, Cancel};
-use overglyph_core::project::Engine;
-pub use quicktex::{Recipe, Standby};
 
 use crate::log::{self, Level, Problem};
-use crate::target;
-
-/// 编译产生的文件都放在主文件旁边的这个文件夹里。
-pub const OUT: &str = "out";
-
-/// 编译的结果。
-#[derive(Debug)]
-pub struct Output {
-    /// `latexmk` 认为成功了。
-    pub ok: bool,
-    /// 生成的 PDF；出错时可能是旧的，或者没有。
-    pub pdf: Option<PathBuf>,
-    /// 日志文件。
-    pub log: Option<PathBuf>,
-    /// 错误和警告。
-    pub problems: Vec<Problem>,
-}
+use crate::{Engine, Job, OUT, Output};
 
 /// 没能编译。
 #[derive(Debug)]
@@ -41,20 +23,20 @@ pub enum Failure {
     Io(io::Error),
 }
 
-/// 编译 `main`，直到完成。`engine` 是 `None` 时由 `.latexmkrc` 决定。
-pub fn run(main: &Path, engine: Option<Engine>, cancel: &Cancel) -> Result<Output, Failure> {
+/// 完整地编译，直到完成。
+pub fn run(job: &Job, cancel: &Cancel) -> Result<Output, Failure> {
+    let main = job.main.as_path();
     let (Some(dir), Some(name)) = (main.parent(), main.file_name()) else {
         return Err(Failure::Io(io::ErrorKind::InvalidInput.into()));
     };
     let mut command = Command::new("latexmk");
-    command.args(engine.map(|engine| match engine {
+    command.args(job.engine.map(|engine| match engine {
         Engine::LuaLatex => "-lualatex",
         Engine::XeLatex => "-xelatex",
         Engine::PdfLatex => "-pdf",
     }));
     // 项目自己规定了放在哪里，就照它的
-    let own =
-        target::latexmkrc(main).lines().any(|l| ["$out_dir", "$aux_dir"].iter().any(|v| l.trim_start().starts_with(v)));
+    let own = settings(main).lines().any(|l| ["$out_dir", "$aux_dir"].iter().any(|v| l.trim_start().starts_with(v)));
     if !own {
         make_folders(main, &dir.join(OUT)).map_err(Failure::Io)?;
         command.arg(format!("-outdir={OUT}"));
@@ -99,43 +81,24 @@ pub fn run(main: &Path, engine: Option<Engine>, cancel: &Cancel) -> Result<Outpu
         let message = reason(&console);
         problems.insert(0, Problem { level: Level::Error, message, file: None, line: None });
     }
-    Ok(Output { ok, pdf, log, problems })
+    Ok(Output { ok, last: true, pdf, log, problems })
 }
 
-/// 能不能用等着的引擎编译 `main`。`latexmk` 有自己的设置时不能：我们不知道它要做什么。
-pub fn recipe(main: &Path, engine: Option<Engine>) -> Option<Recipe> {
-    let engine = match engine? {
-        Engine::LuaLatex => "lualatex",
-        Engine::XeLatex => "xelatex",
-        Engine::PdfLatex => "pdflatex",
-    };
+/// 主文件旁边的 `latexmk` 设置；没有就是空的。
+pub fn settings(main: &Path) -> String {
+    let read = |name: &&str| std::fs::read(main.with_file_name(name)).ok();
+    let texts = [".latexmkrc", "latexmkrc"].iter().filter_map(read);
+    texts.map(|text| String::from_utf8_lossy(&text).into_owned()).collect::<Vec<_>>().join("\n")
+}
+
+/// `latexmk` 没有自己的设置。有的话我们不知道它要做什么，只能由它编译。
+pub(crate) fn is_plain(job: &Job) -> bool {
     let home = ["HOME", "USERPROFILE"].iter().filter_map(std::env::var_os).map(PathBuf::from);
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
     let mut places = home
         .flat_map(|home| [home.join(".latexmkrc"), home.join(".config/latexmk/latexmkrc")])
         .chain(config.map(|config| config.join("latexmk/latexmkrc")));
-    if !target::latexmkrc(main).trim().is_empty() || places.any(|place| place.is_file()) {
-        return None;
-    }
-    Some(Recipe { engine: engine.to_owned(), main: main.to_owned(), out: OUT.to_owned() })
-}
-
-/// 让等着的引擎排正文。`None`：要用 [`run`] 正常编译；后面的 `bool` 是编号都已经对了，不用再编译。
-pub fn quick(standby: Standby, main: &Path, cancel: &Cancel) -> Result<Option<(Output, bool)>, Failure> {
-    let made = match standby.finish(cancel) {
-        Ok(Some(made)) => made,
-        Err(process::Failure::Cancelled) => return Err(Failure::Cancelled),
-        // 不管什么原因，正常编译时会再遇到，由它来说
-        Ok(None) | Err(_) => return Ok(None),
-    };
-    let text = std::fs::read(&made.log).map_err(Failure::Io)?;
-    let mut problems = log::parse(&String::from_utf8_lossy(&text), main);
-    for problem in &mut problems {
-        if problem.file.as_ref().is_some_and(|file| file.ends_with(quicktex::COPY)) {
-            problem.file = Some(main.to_owned());
-        }
-    }
-    Ok(Some((Output { ok: true, pdf: Some(made.pdf), log: Some(made.log), problems }, made.settled)))
+    job.engine.is_some() && settings(&job.main).trim().is_empty() && !places.any(|place| place.is_file())
 }
 
 /// `\include{ch/one}` 要写 `out/ch/one.aux`，TeX 和 `latexmk` 都不会建 `out/ch`，所以先建好。

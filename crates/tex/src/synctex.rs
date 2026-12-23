@@ -106,6 +106,8 @@ impl SyncTex {
         let mut found = SyncTex::default();
         let mut open: Vec<Open> = vec![];
         let (mut page, mut last_y, mut page_start) = (0, 0., 0);
+        // 经过 XDV 的（latexmk 编译的 XeLaTeX）从版心算起，要加上这个才是页面上的位置
+        let mut offset = [0.; 2];
         // 输出这一页时 TeX 读到了哪里
         let mut shipped = None;
         let mut line = vec![];
@@ -125,6 +127,9 @@ impl SyncTex {
                         found.files.insert(tag, crate::tidy(dir, path));
                     }
                 }
+                b'X' | b'Y' if rest.starts_with(b" Offset:") => {
+                    offset[usize::from(kind == b'Y')] = points(&rest[8..]).unwrap_or(0.);
+                }
                 b'{' => {
                     page = number(rest).unwrap_or(1.).max(1.) as usize - 1;
                     open.clear();
@@ -140,7 +145,8 @@ impl SyncTex {
                 b'[' | b'(' => {
                     let Some(node) = Node::parse(rest, &mut last_y) else { continue };
                     let [w, h, d] = node.size;
-                    let spot = Spot { page, x: node.x.min(node.x + w), y: node.y - h, w: w.abs(), h: h + d };
+                    let (x, y) = (node.x + offset[0], node.y + offset[1]);
+                    let spot = Spot { page, x: x.min(x + w), y: y - h, w: w.abs(), h: h + d };
                     let first_line = found.lines.len();
                     let horizontal = kind == b'(';
                     shipped = shipped.or(Some((node.tag, node.line)));
@@ -419,6 +425,20 @@ x2,6:19734300,1315620
 ]
 }2
 ";
+
+    #[test]
+    fn offsets_move_everything() {
+        let read = |data: &str| SyncTex::read(data.as_bytes(), Path::new("")).unwrap();
+        let moved = DATA.replace("Content:", "X Offset:4736287\nY Offset:4736287\nContent:");
+        let (plain, moved) = (read(DATA), read(&moved));
+        assert!(!plain.lines.is_empty());
+        for (a, b) in plain.lines.iter().zip(&moved.lines) {
+            assert!(
+                (b.spot.x - a.spot.x - 72.).abs() < 0.01 && (b.spot.y - a.spot.y - 72.).abs() < 0.01,
+                "{a:?} {b:?}"
+            );
+        }
+    }
 
     #[test]
     fn maps_both_ways() {

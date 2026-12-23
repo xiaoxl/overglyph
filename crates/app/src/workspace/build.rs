@@ -4,8 +4,8 @@ use std::time::Instant;
 
 use overglyph_core::language::Language;
 use overglyph_quarto as quarto;
-use overglyph_tex::build;
 use overglyph_tex::log::Problem;
+use overglyph_tex::quicktex::{self, Mode};
 use overglyph_tex::synctex::SyncTex;
 
 use super::*;
@@ -39,38 +39,20 @@ enum Stopped {
     Because(String),
 }
 
-fn stopped(failure: build::Failure) -> Stopped {
+fn stopped(failure: quicktex::Failure) -> Stopped {
     match failure {
-        build::Failure::NoLatexmk => Stopped::Because(t(Msg::NoticeNoLatexmk).to_owned()),
-        build::Failure::NoPerl => Stopped::Because(t(Msg::NoticeNoPerl).to_owned()),
-        build::Failure::Cancelled => Stopped::Cancelled,
-        build::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
+        quicktex::Failure::NoLatexmk => Stopped::Because(t(Msg::NoticeNoLatexmk).to_owned()),
+        quicktex::Failure::NoPerl => Stopped::Because(t(Msg::NoticeNoPerl).to_owned()),
+        quicktex::Failure::Cancelled => Stopped::Cancelled,
+        quicktex::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
     }
 }
 
-impl From<build::Output> for Built {
-    fn from(output: build::Output) -> Self {
-        let build::Output { ok, pdf, log, problems } = output;
+impl From<quicktex::Output> for Built {
+    fn from(output: quicktex::Output) -> Self {
+        let quicktex::Output { ok, pdf, log, problems, .. } = output;
         Built { ok, result: pdf, log, problems, sync: None, no_jupyter: false }
     }
-}
-
-fn latex(main: &Path, engine: Option<Engine>, cancel: &Cancel) -> Result<Built, Stopped> {
-    build::run(main, engine, cancel).map(Built::from).map_err(stopped)
-}
-
-/// 让等着的引擎来排。`None`：要正常编译；`bool` 是不用再编译了。
-fn from_standby(
-    standby: Option<Standby>,
-    main: &Path,
-    engine: Option<Engine>,
-    cancel: &Cancel,
-) -> Result<Option<(Built, bool)>, Stopped> {
-    let Some(standby) = standby.filter(|s| build::recipe(main, engine).is_some_and(|recipe| s.fits(&recipe))) else {
-        return Ok(None);
-    };
-    let made = build::quick(standby, main, cancel).map_err(stopped)?;
-    Ok(made.map(|(output, settled)| (output.into(), settled)))
 }
 
 fn render(input: &Path, to: Option<&str>, vars: &quarto::Vars, cancel: &Cancel) -> Result<Built, Stopped> {
@@ -88,9 +70,6 @@ fn render(input: &Path, to: Option<&str>, vars: &quarto::Vars, cancel: &Cancel) 
 
 /// 渲染比这个快，保存时就自动再跑一遍文档里的代码。
 const QUICK: Duration = Duration::from_secs(5);
-
-/// 等着的引擎这么久没用上，就结束它，把内存让出来。
-const REST: Duration = Duration::from_secs(600);
 
 impl Workspace {
     /// 按正在写的文件和项目类型决定做什么。`pdf`：要 PDF，不管文档自己写的是什么格式。
@@ -249,52 +228,16 @@ impl Workspace {
             }
             let engine = target::engine(&main, chosen, usual);
             if matches!(job, Job::Latex) {
-                // 用户点的总是完整地编译一遍，等着的也不能再用：它记的是以前的情况
-                let standby = this.update(cx, |this, _| this.standby.take()).ok().flatten();
-                let quick = cx.background_spawn({
-                    let (main, cancel) = (main.clone(), cancel.clone());
-                    async move {
-                        let standby = match standby {
-                            Some(standby) => standby.await,
-                            None => None,
-                        };
-                        from_standby(standby.filter(|_| !asked), &main, engine, &cancel)
-                    }
-                });
-                match quick.await {
-                    Ok(None) => {}
-                    Ok(Some((built, settled))) => {
-                        let shown = this.update_in(cx, |this, window, cx| {
-                            if cancel.cancelled() {
-                                return;
-                            }
-                            this.built(Ok(built), asked, window, cx);
-                            if settled {
-                                this.latex_done(&main, engine, window, cx);
-                            } else {
-                                // 编号变了，剩下的几遍在后台补
-                                this.build = BuildState::Running;
-                            }
-                        });
-                        if settled || shown.is_err() {
-                            return;
-                        }
-                    }
-                    // 被取消了，已经有新的一次在等着
-                    Err(Stopped::Cancelled) => return,
-                    // 正常编译时会再遇到，由它来说
-                    Err(Stopped::Because(_)) => {}
-                }
+                let latex = overglyph_tex::job(&main, engine);
+                return Self::build_latex(&this, latex, asked, cancel, cx).await;
             }
             let page = matches!(job, Job::Quarto { .. }).then(|| main.clone());
-            let built_latex = matches!(job, Job::Latex).then(|| main.clone());
             let result = cx.background_spawn({
                 let cancel = cancel.clone();
                 async move {
                     match job {
-                        Job::Latex => latex(&main, engine, &cancel),
                         Job::Quarto { to, .. } => render(&main, to.as_deref(), &vars, &cancel),
-                        Job::Page(_) => Err(Stopped::Cancelled),
+                        Job::Latex | Job::Page(_) => Err(Stopped::Cancelled),
                     }
                 }
             });
@@ -311,12 +254,8 @@ impl Workspace {
                         };
                         this.render_time = Some((path, started.elapsed()));
                     }
-                    let ok = result.as_ref().is_ok_and(|built| built.ok);
                     this.built(result, asked, window, cx);
-                    match built_latex.filter(|_| ok) {
-                        Some(main) => this.latex_done(&main, engine, window, cx),
-                        None => this.catch_up(window, cx),
-                    }
+                    this.catch_up(window, cx);
                 }
             });
         });
@@ -330,26 +269,51 @@ impl Workspace {
         }
     }
 
-    /// LaTeX 编译成功了：让引擎读好宏包，等着下一次。
-    fn latex_done(&mut self, main: &Path, engine: Option<Engine>, window: &mut Window, cx: &mut Context<Self>) {
-        let settings = cx.global::<Session>().settings();
-        if settings.latex_standby && settings.auto_build {
-            let main = main.to_owned();
-            self.standby = Some(cx.background_spawn(async move {
-                let recipe = build::recipe(&main, engine)?;
-                // 没能准备好，下次就正常编译
-                Standby::prepare(&recipe, &Cancel::default()).ok().flatten()
-            }));
-            self.standby_rest = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(REST).await;
-                let standby = this.update(cx, |this, _| this.standby.take()).ok().flatten();
-                if let Some(standby) = standby {
-                    // 结束程序要等一下，不能卡住界面
-                    cx.background_spawn(async move { drop(standby.await) }).await;
+    /// 编译 LaTeX。可能先给一个编号还不全对的结果，补完再给一次。
+    async fn build_latex(
+        this: &WeakEntity<Self>,
+        job: quicktex::Job,
+        asked: bool,
+        cancel: Cancel,
+        cx: &mut AsyncWindowContext,
+    ) {
+        let taken = this.update(cx, |this, cx| {
+            let settings = cx.global::<Session>().settings();
+            (this.latex.take(), settings.latex_standby && settings.auto_build)
+        });
+        let Ok((session, keep)) = taken else { return };
+        // 用户点的总是完整地编译一遍
+        let mode = if asked { Mode::Full } else { Mode::Quick };
+        let (sender, results) = async_channel::unbounded();
+        let work = cx.background_spawn({
+            let cancel = cancel.clone();
+            async move {
+                let session = session.filter(|session| *session.job() == job);
+                let mut session = session.unwrap_or_else(|| quicktex::Session::new(job));
+                let mut each = |output| drop(sender.try_send(Ok(output)));
+                if let Err(e) = session.build(mode, keep, &cancel, &mut each) {
+                    let _ = sender.try_send(Err(stopped(e)));
+                }
+                session
+            }
+        });
+        while let Ok(result) = results.recv().await {
+            let _ = this.update_in(cx, |this, window, cx| {
+                // 已经有新的一次在等着，状态由它来改
+                if cancel.cancelled() {
+                    return;
+                }
+                let last = result.as_ref().map_or(true, |output| output.last);
+                this.built(result.map(Built::from), asked, window, cx);
+                if last {
+                    this.catch_up(window, cx);
+                } else {
+                    this.build = BuildState::Running;
                 }
             });
         }
-        self.catch_up(window, cx);
+        let session = work.await;
+        let _ = this.update(cx, |this, _| this.latex = Some(session));
     }
 
     /// 能不能编译这个文件；没有信任过的，用户主动编译时才问。

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::scan::{self, Heading, LEVELS, Label, Number, Scan};
 
@@ -22,7 +23,7 @@ pub(crate) struct State {
 /// 上一遍的情况。
 pub(crate) struct Known {
     state: State,
-    scan: Option<Scan>,
+    scan: Option<Arc<Scan>>,
     contents: Option<String>,
 }
 
@@ -31,6 +32,8 @@ pub(crate) struct Guess {
     pub state: State,
     /// 交给引擎的 TeX 代码，改掉变了的标签。
     pub changes: String,
+    /// 变了的标签，包括新加的和删掉的。
+    pub keys: Vec<String>,
     /// 新的目录；没有变，或者不会算，就是 `None`。
     pub contents: Option<Vec<u8>>,
 }
@@ -78,7 +81,13 @@ impl State {
 
     fn add(&mut self, name: &Path, files: &HashMap<PathBuf, Vec<u8>>, seen: &mut HashSet<PathBuf>) {
         let Some(bytes) = files.get(name).filter(|_| seen.insert(name.to_owned())) else { return };
+        let mut counters = false;
         for line in String::from_utf8_lossy(bytes).lines() {
+            // 每一章结束时的计数，只有 \includeonly 跳过这一章时才用得到，跳过的也不会重写
+            if counters || line.starts_with("\\@setckpt") {
+                counters = line != "}";
+                continue;
+            }
             let call = |command: &str| line.strip_prefix(command).and_then(braced);
             if let Some((key, rest)) = call("\\newlabel")
                 && let Some((value, "")) = braced(rest)
@@ -123,21 +132,21 @@ fn anchor(old: &str, was: &Label, now: &Label) -> Option<String> {
 }
 
 impl Known {
-    /// `files` 是上一遍留下来的，源码也还是那时候的。
-    pub fn new(main: &Path, job: &str, files: &HashMap<PathBuf, Vec<u8>>) -> Self {
+    /// `files` 是上一遍留下来的，`scan` 是那时候的源码。
+    pub fn new(scan: Option<Arc<Scan>>, job: &str, files: &HashMap<PathBuf, Vec<u8>>) -> Self {
         let contents = files.get(Path::new(&format!("{job}.toc")));
         Self {
             state: State::read(job, files),
-            scan: scan::scan(main),
+            scan,
             contents: contents.and_then(|bytes| String::from_utf8(bytes.clone()).ok()),
         }
     }
 
     /// 源码改成现在这样以后。
     pub fn guess(&self, main: &Path) -> Guess {
-        let mut guess = Guess { state: self.state.clone(), changes: String::new(), contents: None };
+        let mut guess = Guess { state: self.state.clone(), changes: String::new(), keys: vec![], contents: None };
         let (Some(old), Some(new)) = (&self.scan, scan::scan(main)) else { return guess };
-        if *old == new {
+        if **old == new {
             return guess;
         }
         self.labels(old, &new, &mut guess.state);
@@ -153,6 +162,13 @@ impl Known {
             }
             let line = format!("\\expandafter\\gdef\\csname r@\\detokenize{{{key}}}\\endcsname{{{value}}}%\n");
             guess.changes += &line;
+            guess.keys.push(key.clone());
+        }
+        for key in self.state.labels.keys().filter(|key| !guess.state.labels.contains_key(*key)) {
+            // 标签删掉了，引用它的地方要显示成问号
+            let name = format!("r@\\detokenize{{{key}}}");
+            guess.changes += &format!("\\global\\expandafter\\let\\csname {name}\\endcsname\\overglyphundefined%\n");
+            guess.keys.push(key.clone());
         }
         if !guess.changes.is_empty() {
             guess.changes = format!("\\begingroup\\makeatletter\n{}\\endgroup\n", guess.changes);
@@ -329,7 +345,7 @@ mod tests {
         let files: HashMap<_, _> =
             files.into_iter().map(|(name, text)| (PathBuf::from(name), text.as_bytes().to_vec())).collect();
         std::fs::write(&main, format!("\\documentclass{{article}}\\begin{{document}}{old}")).unwrap();
-        let known = Known::new(&main, "a", &files);
+        let known = Known::new(crate::scan::scan(&main).map(std::sync::Arc::new), "a", &files);
         std::fs::write(&main, format!("\\documentclass{{article}}\\begin{{document}}{new}")).unwrap();
         let guess = known.guess(&main);
         let labels = guess.state.labels.into_iter().map(|(key, value)| format!("{key}{value}")).collect();
