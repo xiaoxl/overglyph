@@ -11,6 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, t};
 use overglyph_terminal::keys::Mods;
+use overglyph_terminal::plots::{self, Plot, Plots};
 use overglyph_terminal::program::{self, Kind, Program};
 use overglyph_terminal::{Color, CursorShape, Look, Note, Pick, Piece, Screen, Size as Cells, Start, Terminal};
 
@@ -19,6 +20,9 @@ use crate::dock::{Panel, Zone};
 /// 多久没有动静，就当程序在等输入。刚启动时可能停顿久一点。
 const QUIET: Duration = Duration::from_millis(300);
 const FIRST_QUIET: Duration = Duration::from_millis(1500);
+
+/// 有输出以后，过多久去看有没有新的图。
+const LOOK: Duration = Duration::from_millis(50);
 
 /// 边上留的空。
 const PADDING: Pixels = px(6.);
@@ -31,6 +35,8 @@ pub enum ConsoleEvent {
     Done,
     /// 用户在用它。
     Focused,
+    /// 画了新的图，或者改了刚才的。
+    Plotted(Vec<Plot>),
 }
 
 enum State {
@@ -68,6 +74,9 @@ pub struct Console {
     /// 触摸板一次滚不到一行，攒着。
     scrolled: f32,
     settled: bool,
+    /// 程序画的图放在哪里。
+    plots: Option<Plots>,
+    looking: Option<Task<()>>,
     waiting: Task<()>,
     running: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -153,6 +162,8 @@ impl Console {
             selecting: false,
             scrolled: 0.,
             settled: false,
+            plots: None,
+            looking: None,
             waiting: Task::ready(()),
             running: Task::ready(()),
             _subscriptions: subscriptions,
@@ -196,16 +207,20 @@ impl Console {
         let (to, notes) = async_channel::unbounded();
         let start = cx.background_spawn(async move {
             let program = program::prepare(program);
-            let start = Start { program: &program, folder: &folder, size, look };
+            // 图存不了的话，控制台照样能用
+            let mut with_plots = program.clone();
+            let plots = Plots::attach(&mut with_plots).ok().flatten();
+            let start = Start { program: &with_plots, folder: &folder, size, look };
             let started = Terminal::start(start, move |note| {
                 let _ = to.try_send(note);
             });
-            (program, started)
+            (program, plots, started)
         });
         self.running = cx.spawn(async move |this, cx| {
-            let (program, started) = start.await;
+            let (program, plots, started) = start.await;
             let begun = this.update(cx, |this, cx| {
                 this.program = program;
+                this.plots = plots;
                 cx.notify();
                 match started {
                     Ok(mut terminal) => {
@@ -233,6 +248,7 @@ impl Console {
         cx.notify();
         match note {
             Note::Changed => {
+                self.look_for_plots(cx);
                 if let State::Running(terminal) = &mut self.state
                     && terminal.send_waiting(false)
                 {
@@ -241,12 +257,27 @@ impl Console {
             }
             Note::Exited(true) => cx.emit(ConsoleEvent::Done),
             Note::Exited(false) => {
+                self.look_for_plots(cx);
                 self.state = match std::mem::replace(&mut self.state, State::Starting) {
                     State::Running(terminal) => State::Ended(terminal),
                     other => other,
                 };
             }
         }
+    }
+
+    /// 程序写完图才会显示下一个提示符，所以有输出时看一看就够了，不用一直盯着。
+    fn look_for_plots(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.plots.as_ref().map(Plots::folder).filter(|_| self.looking.is_none()) else { return };
+        self.looking = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LOOK).await;
+            // 从这里开始，再有输出就要再看一次
+            let _ = this.update(cx, |this, _| this.looking.take().map(Task::detach));
+            let found = cx.background_spawn(async move { plots::take(&folder) }).await;
+            if !found.is_empty() {
+                let _ = this.update(cx, |_, cx| cx.emit(ConsoleEvent::Plotted(found)));
+            }
+        }));
     }
 
     /// 安静一会儿以后，再试着送排着的代码。

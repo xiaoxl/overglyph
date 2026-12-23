@@ -4,6 +4,7 @@
 
 pub mod environment;
 pub mod keys;
+pub mod plots;
 pub mod program;
 mod screen;
 mod session;

@@ -1967,6 +1967,67 @@ async fn runs_code_in_a_console(cx: &mut TestAppContext) {
     assert!(!open(cx));
 }
 
+/// 控制台画了图就显示在预览区，不抢焦点；再画的接在后面，改过的换掉原来的。
+#[gpui_kit::test]
+async fn shows_plots_beside_the_text(cx: &mut TestAppContext) {
+    use overglyph::console::ConsoleEvent;
+    use overglyph_terminal::plots::Plot;
+
+    let app = App0::new(cx);
+    let root = app.dir.path().join("项目");
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("a.py");
+    std::fs::write(&path, "x = 1\n").unwrap();
+    cx.update(|cx| cx.global_mut::<Session>().trust(&root)).unwrap();
+    app.open(cx, &[&root, &path]);
+    app.act(cx, NewShell);
+    let end = std::time::Instant::now() + Duration::from_secs(40);
+    let until = |cx: &mut TestAppContext, what: &str, done: &dyn Fn(&mut TestAppContext) -> bool| {
+        while !done(cx) {
+            assert!(std::time::Instant::now() < end, "没有等到：{what}");
+            std::thread::sleep(Duration::from_millis(20));
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.update_window(app.window, |_, window, _| window.refresh()).unwrap();
+            cx.run_until_parked();
+        }
+    };
+    until(cx, "终端", &|cx| app.workspace.read_with(cx, |w, _| !w.consoles().is_empty()));
+    let console = app.workspace.read_with(cx, |w, _| w.consoles()[0].clone());
+    app.act(cx, ShowTerminal);
+    let draw = |cx: &mut TestAppContext, plots: &[(u32, u32, u32)]| {
+        let plot = |&(number, width, height): &(u32, u32, u32)| {
+            let mut png = std::io::Cursor::new(vec![]);
+            image::RgbaImage::new(width, height).write_to(&mut png, image::ImageFormat::Png).unwrap();
+            Plot { number, png: png.into_inner() }
+        };
+        let plots = plots.iter().map(plot).collect();
+        console.update(cx, |_, cx| cx.emit(ConsoleEvent::Plotted(plots)));
+        cx.run_until_parked();
+    };
+    let view = |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, _| w.plots().cloned());
+    let position = |cx: &mut TestAppContext| view(cx).unwrap().read_with(cx, |v, _| v.position());
+    let drawn = |cx: &mut TestAppContext| view(cx)?.read_with(cx, |v, _| v.drawn());
+
+    assert!(view(cx).is_none());
+    draw(cx, &[(1, 40, 20)]);
+    assert_eq!(position(cx), (0, 1));
+    until(cx, "小图按原来的大小", &|cx| drawn(cx) == Some((40, 20)));
+    draw(cx, &[(2, 4000, 2000), (3, 60, 30)]);
+    assert_eq!(position(cx), (2, 3));
+    until(cx, "第三张", &|cx| drawn(cx) == Some((60, 30)));
+    draw(cx, &[(2, 4000, 1000)]);
+    assert_eq!(position(cx), (1, 3), "回到更新的那一张");
+    until(cx, "大图缩小，比例不变", &|cx| drawn(cx).is_some_and(|(w, h)| w < 4000 && (w - h * 4).abs() <= 4));
+    let id = view(cx).unwrap().entity_id();
+    assert!(app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_shown(id, cx)));
+    let focused = cx.update_window(app.window, |_, window, cx| view_focus(&app, window, cx)).unwrap();
+    assert!(!focused, "焦点不动");
+}
+
+fn view_focus(app: &App0, window: &Window, cx: &gpui_kit::App) -> bool {
+    app.workspace.read(cx).plots().unwrap().focus_handle(cx).is_focused(window)
+}
+
 /// 本机平时用的 Python。
 fn usual_python() -> Option<PathBuf> {
     use overglyph_terminal::environment::{Chosen, Environment};

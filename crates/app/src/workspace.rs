@@ -32,6 +32,7 @@ use crate::editor::{Source, Tab, TabEvent};
 use crate::find::{Find, FindEvent};
 use crate::git::{DiffView, GitPanel};
 use crate::markdown::{MarkdownEvent, MarkdownView};
+use crate::plots::{PlotsEvent, PlotsView};
 use crate::preview::{PdfEvent, PdfView};
 use crate::problems::{Problems, ProblemsEvent};
 use crate::session::Session;
@@ -115,6 +116,7 @@ pub struct Workspace {
     /// 打开着的 PDF。
     pdfs: Vec<Entity<PdfView>>,
     markdown: Option<Entity<MarkdownView>>,
+    plots: Option<Entity<PlotsView>>,
     web: Option<Entity<WebPanel>>,
     /// Quarto 的实时预览。
     live: Option<live::Live>,
@@ -260,6 +262,7 @@ impl Workspace {
             installing: None,
             pdfs: vec![],
             markdown: None,
+            plots: None,
             web: None,
             live: None,
             rendered: None,

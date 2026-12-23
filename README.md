@@ -13,6 +13,7 @@ A fast, lightweight desktop editor for LaTeX, Markdown and Quarto, written in Ru
 - **Quarto** – live web preview and PDF output, both synced with the source in both directions
 - **Images** – paste a screenshot and it is saved into the project with the right syntax inserted
 - **R and Python consoles** – run the current statement, selection or chunk with Ctrl+Enter in a built-in terminal; no Jupyter needed
+- **Plots** – plots drawn in the consoles (base R, ggplot2, matplotlib) appear beside the text
 - **Project environments** – finds the project's `.venv`, conda environment or `renv` and uses it for both the consoles and Quarto
 - **Git** – commit, push, pull and review changes
 - Tabs, split view, tabs that move into their own windows, project-wide search, autosave and crash recovery

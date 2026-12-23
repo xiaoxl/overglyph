@@ -358,3 +358,12 @@ not_one = "There is no Python environment in this folder"
 no_jupyter = "Python code did not run: Quarto needs Jupyter, which {name} lacks. Install runs {command}"
 no_jupyter_here = "The Python code did not run: Quarto needs Jupyter, which is not installed. Create an environment for the project first, for example with uv venv in the terminal, then render again"
 install = "Install"
+
+[plot]
+title = "Plots"
+back = "Previous plot"
+next = "Next plot"
+copy = "Copy"
+save = "Save As…"
+remove = "Delete"
+not_saved = "The plot was not saved: {error}"

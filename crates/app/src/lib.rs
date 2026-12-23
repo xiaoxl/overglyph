@@ -10,6 +10,7 @@ pub mod git;
 pub mod markdown;
 pub mod math;
 pub mod picture;
+pub mod plots;
 pub mod preview;
 pub mod problems;
 pub mod run;

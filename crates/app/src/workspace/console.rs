@@ -120,6 +120,7 @@ impl Workspace {
         let console = cx.new(|cx| Console::new(program, folder, window, cx));
         self._subscriptions.push(cx.subscribe_in(&console, window, |this, console, event, window, cx| match event {
             ConsoleEvent::Focused => this.used(console),
+            ConsoleEvent::Plotted(plots) => this.show_plots(console.entity_id(), plots.clone(), window, cx),
             ConsoleEvent::Done => {
                 let focused = console.focus_handle(cx).is_focused(window);
                 this.dock.update(cx, |dock, cx| dock.remove(console.entity_id(), cx));

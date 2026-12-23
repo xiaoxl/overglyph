@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use overglyph_terminal::environment::{Chosen, Environment};
 use overglyph_terminal::keys::Mods;
+use overglyph_terminal::plots::{self, Plots};
 use overglyph_terminal::program::{self, Kind, Program, Wanted};
 use overglyph_terminal::{Look, Note, Pick, Size, Start, Terminal};
 
@@ -112,4 +113,85 @@ fn r_keeps_variables_and_takes_whole_blocks() {
     println!("{text}");
     assert!(line(&text, "i is 2"), "{text}");
     assert!(!text.contains("Error"), "{text}");
+}
+
+/// 带上存图的脚本启动，运行几段代码，每段以后收一次图。
+fn draws(kind: Kind, blocks: &[&str]) -> Option<Vec<Vec<u32>>> {
+    let mut program = programs(kind)?;
+    let plots = Plots::attach(&mut program).unwrap().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    // 用户自己的启动文件照样要运行
+    let (name, text) = if kind == Kind::R { (".Rprofile", "mine <- 6") } else { ("mine.py", "mine = 6") };
+    std::fs::write(dir.path().join(name), text).unwrap();
+    if kind == Kind::Python {
+        let own = dir.path().join(name).to_string_lossy().into_owned();
+        program.env.insert("OVERGLYPH_PYTHONSTARTUP".into(), own);
+    }
+    let mut live = start(&program, dir.path());
+    let taken = blocks.iter().enumerate().map(|(i, block)| {
+        live.terminal.run(block);
+        live.terminal.run(&format!("print({i} * 1000 + mine * 7)"));
+        let done = i * 1000 + 42;
+        let text = live.wait("画完", |text| line(text, &done.to_string()) || line(text, &format!("[1] {done}")));
+        assert!(!text.contains("Error"), "{text}");
+        let plots = plots::take(&plots.folder());
+        assert!(plots.iter().all(|plot| plot.png.starts_with(b"\x89PNG") && plot.png.ends_with(b"IEND\xaeB`\x82")));
+        plots.into_iter().map(|plot| plot.number).collect()
+    });
+    Some(taken.collect())
+}
+
+#[test]
+fn r_plots_are_saved() {
+    let blocks = [
+        "par(mar = c(4, 4, 2, 1))",
+        "plot(1:10, main = '中文')",
+        "lines(1:10)",
+        "x <- 1",
+        "for (i in 1:3) plot(i)",
+        "par(mfrow = c(1, 2)); plot(1); plot(2)",
+        "png(tempfile()); plot(3); invisible(dev.off())",
+        "grid::grid.newpage(); grid::grid.rect()",
+        "invisible(dev.off()); plot(4)",
+        "invisible(dev.off())",
+        "grid::grid.newpage(); grid::grid.circle()",
+    ];
+    let Some(taken) = draws(Kind::R, &blocks) else { return };
+    assert!(taken[0].is_empty(), "只改了设置，没有图");
+    assert_eq!(taken[1], [1]);
+    assert_eq!(taken[2], [1], "加了线，还是那一张");
+    assert!(taken[3].is_empty());
+    assert_eq!(taken[4], [2, 3, 4], "循环里的每一张都要");
+    assert_eq!(taken[5].last(), Some(&5), "拼在一起的是一张");
+    assert!(taken[6].is_empty(), "用户自己存成文件的不显示：{taken:?}");
+    assert_eq!(taken[7], [6]);
+    assert_eq!(taken[8], [7]);
+    assert_eq!(taken[10], [8], "第一张就是 grid 画的");
+}
+
+#[test]
+fn python_plots_are_saved() {
+    let Some(python) = programs(Kind::Python) else { return };
+    let mut ask = std::process::Command::new(&python.path);
+    if !ask.args(["-c", "import matplotlib.pyplot"]).output().is_ok_and(|output| output.status.success()) {
+        return println!("没有 matplotlib，跳过");
+    }
+    let blocks = [
+        "import matplotlib.pyplot as plt",
+        "fig, ax = plt.subplots()",
+        "line = ax.plot([1, 2, 3])",
+        "x = 1",
+        "plt.show()",
+        "title = ax.set_title('later')",
+        "a = plt.plot([3, 1])\nb = plt.title('whole')\n",
+        "a = plt.plot([1, 3])\nb = plt.title('again')\n",
+        "a = plt.plot([1]); plt.close()",
+    ];
+    let taken = draws(Kind::Python, &blocks).unwrap();
+    if python.name == "IPython" {
+        let wanted: [&[u32]; 9] = [&[], &[1], &[1], &[], &[], &[1], &[2], &[3], &[]];
+        assert_eq!(taken, wanted);
+    } else {
+        assert_eq!(taken[..6], [vec![], vec![1], vec![1], vec![], vec![], vec![1]]);
+    }
 }
