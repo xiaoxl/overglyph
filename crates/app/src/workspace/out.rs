@@ -1,5 +1,6 @@
 //! 拆出来的窗口。它们和主窗口是同一个项目：在哪个窗口按下命令，都由主窗口来做。
 
+use overglyph_core::project::{Out, OutPanel};
 use overglyph_terminal::program::Kind;
 
 use super::*;
@@ -15,6 +16,27 @@ struct Frame {
     main: AnyWindowHandle,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
+}
+
+/// 上次拆出来的一个窗口，里面的标签出现一个就放回去一个。
+pub(super) struct Waiting {
+    saved: Out,
+    /// 还没有出现的标签。
+    left: Vec<OutPanel>,
+    /// 已经开好的窗口。
+    out: Option<OutId>,
+}
+
+impl Waiting {
+    pub(super) fn new(saved: Out) -> Self {
+        Waiting { left: saved.panels.clone(), saved, out: None }
+    }
+}
+
+/// 一个拆出来的窗口里的面板。
+fn inside_of(dock: &Dock, out: Option<OutId>, cx: &App) -> Vec<PanelId> {
+    let groups = dock.groups(cx).into_iter().filter(|group| group.out.is_some() && group.out == out);
+    groups.flat_map(|group| group.panels).collect()
 }
 
 /// 以后拆出来的窗口都用我们的标题栏和命令；主窗口关了，它们也关掉。
@@ -132,6 +154,103 @@ impl Workspace {
         self.in_window_of(tab, window, cx, |window, cx| {
             editor.update(cx, |e, cx| e.set_cursor_position(Position::new(line as u32, 0), window, cx));
         });
+    }
+
+    fn out_panel(&self, id: PanelId, cx: &App) -> Option<OutPanel> {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.entity_id() == id) {
+            return tab.read(cx).path.clone().map(OutPanel::File);
+        }
+        if let Some(pdf) = self.pdfs.iter().find(|pdf| pdf.entity_id() == id) {
+            return Some(OutPanel::Pdf(pdf.read(cx).path().to_owned()));
+        }
+        if self.markdown.as_ref().is_some_and(|view| view.entity_id() == id) {
+            return Some(OutPanel::Markdown);
+        }
+        self.web.as_ref().is_some_and(|web| web.entity_id() == id).then_some(OutPanel::Web)
+    }
+
+    /// 拆出来的窗口，下次启动时恢复。还没有等到的标签也算，不然只看了一半就会忘掉。
+    pub(super) fn out_windows(&self, cx: &App) -> Vec<Out> {
+        let dock = self.dock.read(cx);
+        let mut found: Vec<(OutId, Out)> = vec![];
+        for group in dock.groups(cx) {
+            let Some(id) = group.out else { continue };
+            if found.last().is_none_or(|(last, _)| *last != id) {
+                found.push((id, Out { place: dock.out_place(id, cx), panels: vec![], shown: None }));
+            }
+            let Some((_, out)) = found.last_mut() else { continue };
+            out.panels.extend(group.panels.iter().filter_map(|id| self.out_panel(*id, cx)));
+            out.shown = out.shown.take().or(group.shown.and_then(|id| self.out_panel(id, cx)));
+        }
+        let mut later = vec![];
+        for waiting in &self.outs {
+            match waiting.out {
+                None => later.push(Out { panels: waiting.left.clone(), ..waiting.saved.clone() }),
+                Some(id) => {
+                    if let Some((_, out)) = found.iter_mut().find(|(out, _)| *out == id) {
+                        out.panels.extend(waiting.left.iter().cloned());
+                    }
+                }
+            }
+        }
+        found.into_iter().map(|(_, out)| out).chain(later).filter(|out| !out.panels.is_empty()).collect()
+    }
+
+    /// 上次打开着的文件都打开了：没有出现的是删掉了，不用再等；各个窗口显示上次显示的那个。
+    pub(super) fn files_restored(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let writing = self.active.clone();
+        for one in &self.outs {
+            let inside = inside_of(self.dock.read(cx), one.out, cx);
+            let shown = |id: &PanelId| self.out_panel(*id, cx).is_some_and(|panel| one.saved.shown == Some(panel));
+            if let Some(id) = inside.into_iter().find(shown) {
+                self.dock.update(cx, |dock, cx| dock.select(id, cx));
+            }
+        }
+        if let Some(tab) =
+            writing.filter(|tab| self.dock.read(cx).group_of(tab.entity_id(), cx).is_some_and(|g| g.out.is_none()))
+        {
+            self.show(&tab, window, cx);
+        }
+        for waiting in &mut self.outs {
+            waiting.left.retain(|panel| !matches!(panel, OutPanel::File(_)));
+        }
+        self.outs.retain(|waiting| !waiting.left.is_empty());
+    }
+
+    /// 刚出现的标签上次在拆出来的窗口里，就放回那里。
+    pub(super) fn restore_outs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.outs.iter().all(|one| one.left.is_empty()) {
+            return;
+        }
+        let mut waiting = std::mem::take(&mut self.outs);
+        let groups = self.dock.read(cx).groups(cx);
+        // 用户把那个窗口关了，剩下的也不用放进去了
+        waiting.retain(|one| one.out.is_none_or(|out| groups.iter().any(|group| group.out == Some(out))));
+        let mut moved = false;
+        for id in groups.iter().filter(|group| group.out.is_none()).flat_map(|group| &group.panels).copied() {
+            let Some(panel) = self.out_panel(id, cx) else { continue };
+            let Some(one) = waiting.iter_mut().find(|one| one.left.contains(&panel)) else { continue };
+            one.left.retain(|left| *left != panel);
+            let last = inside_of(self.dock.read(cx), one.out, cx).last().copied();
+            let place = one.saved.place;
+            let opened = self.dock.update(cx, |dock, cx| match last {
+                Some(last) => {
+                    dock.move_after(id, last, cx);
+                    None
+                }
+                None => dock.take_out_to(id, place, window, cx),
+            });
+            one.out = one.out.or(opened);
+            moved = true;
+        }
+        self.outs = waiting;
+        if moved {
+            // 新窗口会跑到最前面，用户在主窗口里写字
+            cx.spawn_in(window, async move |_, cx| {
+                let _ = cx.update(|window, _| window.activate_window());
+            })
+            .detach();
+        }
     }
 
     /// 用户要看这个标签：把它的窗口放到最前面。

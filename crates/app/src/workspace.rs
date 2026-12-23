@@ -187,6 +187,8 @@ pub struct Workspace {
     /// 正在问要不要保存，不要再问一遍。
     closing: bool,
     outline_task: Option<Task<()>>,
+    /// 上次拆出来、现在还没有全部恢复的窗口。
+    outs: Vec<out::Waiting>,
     /// 哪个主文件，和它编译出来的编号；没有编译过就是 `None`。
     evidence: Option<(PathBuf, Option<Evidence>)>,
     _subscriptions: Vec<Subscription>,
@@ -219,6 +221,7 @@ impl Workspace {
             cx.subscribe_in(&dock, window, |this, _, _: &Changed, window, cx| {
                 this.follow_moved_tab(window, cx);
                 this.remember_preview(cx);
+                this.restore_outs(window, cx);
             }),
             cx.observe_keystrokes(|this, event, window, cx| {
                 let key = &event.keystroke;
@@ -311,6 +314,7 @@ impl Workspace {
             asked_to_close: vec![],
             closing: false,
             outline_task: None,
+            outs: vec![],
             evidence: None,
             _subscriptions: subscriptions,
         };
@@ -410,7 +414,10 @@ impl Workspace {
             };
             opened.await;
             // 不等用户回答，后面的文件先打开
-            let _ = this.update_in(cx, |this, window, cx| this.welcome_folder(window, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.files_restored(window, cx);
+                this.welcome_folder(window, cx);
+            });
             true
         })
     }
@@ -447,6 +454,7 @@ impl Workspace {
         if let Some(diff) = self.diff.take() {
             self.dock.update(cx, |dock, cx| dock.remove(diff.entity_id(), cx));
         }
+        self.outs = project.outs.iter().cloned().map(out::Waiting::new).collect();
         self.detect(cx);
         self.update_library(cx);
         self.refresh_git(cx);
@@ -1131,6 +1139,7 @@ impl Workspace {
                 .folded()
                 .chain(self.outline.read(cx).is_folded().then_some(Section::Outline))
                 .collect(),
+            outs: self.out_windows(cx),
         });
         Memory { files, folder, project }
     }

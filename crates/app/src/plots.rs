@@ -114,7 +114,8 @@ impl PlotsView {
         }
     }
 
-    fn copy(&self, cx: &mut Context<Self>) {
+    /// 把正在看的图放进剪贴板。
+    pub fn copy(&self, cx: &mut Context<Self>) {
         if let Some(item) = self.items.get(self.now) {
             let image = Image::from_bytes(ImageFormat::Png, item.png.to_vec());
             cx.write_to_clipboard(ClipboardItem::new_image(&image));

@@ -2019,6 +2019,65 @@ async fn previews_can_have_their_own_window(cx: &mut TestAppContext) {
     assert_eq!(app.groups(cx), [2, 2]);
 }
 
+/// 拆出来的窗口下次打开项目时还在：同一个窗口里的还在一起，位置不变；PDF 等到显示时才放过去。
+#[gpui_kit::test]
+async fn own_windows_come_back(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let Projects { a, b, .. } = app.projects();
+    for name in ["one.md", "two.md", "three.md"] {
+        std::fs::write(a.join(name), name).unwrap();
+    }
+    let pdf = a.join("main.pdf");
+    std::fs::write(&pdf, "not really").unwrap();
+    app.open(cx, &[&a, &a.join("one.md"), &a.join("two.md"), &a.join("three.md"), &pdf]);
+    let ids = app.workspace.read_with(cx, |w, _| w.tabs().iter().map(|tab| tab.entity_id()).collect::<Vec<_>>());
+    take_out(&app, cx, ids[0]);
+    app.update(cx, |w, _, cx| {
+        w.dock().clone().update(cx, |dock, cx| dock.move_after(ids[1], ids[0], cx));
+    });
+    app.update(cx, |w, _, cx| w.dock().clone().update(cx, |dock, cx| dock.select(ids[0], cx)));
+    let shown_pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].entity_id());
+    take_out(&app, cx, shown_pdf);
+    assert_eq!(app.groups(cx), [1, 2, 1]);
+    let places = |cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| {
+            let dock = w.dock().read(cx);
+            dock.groups(cx).into_iter().filter_map(|group| dock.out_place(group.out?, cx)).collect::<Vec<_>>()
+        })
+    };
+    let before = places(cx);
+    assert_eq!(before.len(), 2);
+
+    // 换到别的项目，它们关掉；换回来又都在
+    app.open(cx, &[&b]);
+    assert_eq!(cx.windows().len(), 1);
+    app.open(cx, &[&a]);
+    assert_eq!(app.names(cx), ["one.md", "two.md", "three.md"]);
+    assert_eq!(app.groups(cx), [1, 2]);
+    // 还没有显示 PDF 就又走了，也不会忘
+    app.open(cx, &[&b]);
+    app.open(cx, &[&a]);
+    app.open(cx, &[&pdf]);
+    assert_eq!(app.groups(cx), [1, 2, 1]);
+    assert_eq!(places(cx), before);
+    let shown = app.workspace.read_with(cx, |w, cx| {
+        let id = w.dock().read(cx).groups(cx)[1].shown;
+        w.tabs().iter().find(|tab| Some(tab.entity_id()) == id).map(|tab| tab.read(cx).name().to_string())
+    });
+    assert_eq!(shown.as_deref(), Some("one.md"));
+
+    // 用户放回主窗口的，下次就在主窗口
+    app.update(cx, |w, _, cx| {
+        w.dock().clone().update(cx, |dock, cx| {
+            let out = dock.groups(cx)[1].out.unwrap();
+            dock.bring_back(out, cx);
+        });
+    });
+    app.open(cx, &[&b]);
+    app.open(cx, &[&a]);
+    assert_eq!(app.groups(cx), [3]);
+}
+
 /// 真的启动 Python：运行正文里的代码，变量留着，光标往下走，焦点不离开正文。
 #[gpui_kit::test]
 async fn runs_code_in_a_console(cx: &mut TestAppContext) {
@@ -2148,6 +2207,13 @@ async fn shows_plots_beside_the_text(cx: &mut TestAppContext) {
     assert!(app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_shown(id, cx)));
     let focused = cx.update_window(app.window, |_, window, cx| view_focus(&app, window, cx)).unwrap();
     assert!(!focused, "焦点不动");
+    // 复制的是原来的图，不是缩小以后的
+    view(cx).unwrap().update(cx, |view, cx| view.copy(cx));
+    let copied = cx.read_from_clipboard().and_then(|item| match item.into_entries().next() {
+        Some(ClipboardEntry::Image(image)) => image::load_from_memory(&image.bytes).ok(),
+        _ => None,
+    });
+    assert_eq!(copied.map(|image| (image.width(), image.height())), Some((4000, 1000)));
 }
 
 fn view_focus(app: &App0, window: &Window, cx: &gpui_kit::App) -> bool {

@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use dockspace::{
     Axis, CloseDecision, ClosePolicy, CloseToken, DockClassId, DockError, DockLayout, DockNode, DockPolicy, DockRoot,
-    DockSide, DockSurface, DropZone, EdgeDockSpec, ItemId, ItemPolicyRule, MAIN_ROOT, MAIN_SURFACE, PaneSizing, RootId,
-    TabKey,
+    DockSide, DockSurface, DragSource, DropZone, EdgeDockSpec, ItemId, ItemPolicyRule, MAIN_ROOT, MAIN_SURFACE,
+    PaneSizing, PhysicalRect, RootId, TabKey, ViewportCoordinateSpace, ViewportPlacement, ViewportWindowState,
 };
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenu;
@@ -22,6 +22,7 @@ use gpui_kit::*;
 use gpui_kit_dockspace::skin::{DockChromeSkin, DockStyle, GpuiKitDockSkin, TabBarRenderContext, TabIndicatorScope};
 use gpui_kit_dockspace::{DockPanelHandle, DockPanelView, DockSurfaceView, DockWorkspace, PopOutWindowCustomizer};
 use i18n::{Msg, t};
+use overglyph_core::project::Place;
 
 pub use dockspace::{NodeId, SurfaceId as OutId};
 
@@ -477,6 +478,41 @@ impl Dock {
         });
     }
 
+    /// 拆成一个新窗口，放在以前的位置；那里没有屏幕了就挪到看得见的地方。
+    pub fn take_out_to(
+        &mut self,
+        id: PanelId,
+        place: Option<Place>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<OutId> {
+        let place = place.and_then(placement);
+        self.workspace.update(cx, |w, cx| {
+            let at = w.dockspace().item_location(item(id))?;
+            let key = TabKey::Item(item(id));
+            if place.is_none() {
+                return check(w.pop_out_tab(at.node, key, window, cx));
+            }
+            let title = w.panel(item(id)).map(|panel| panel.title_text(cx).to_string());
+            let source = DragSource::Tab { tabs: at.node, key };
+            let out = check(w.dockspace_mut().pop_out_with_placement(source, place, title));
+            w.flush_effects(cx);
+            out
+        })
+    }
+
+    /// 拆出来的窗口在屏幕上哪里。
+    pub fn out_place(&self, out: OutId, cx: &App) -> Option<Place> {
+        let place = self.workspace.read(cx).dockspace().surface_viewport_placement(out)?;
+        let (from, rect) = (place.bounds.min(), place.bounds);
+        Some(Place {
+            bounds: [from.x(), from.y(), rect.width(), rect.height()].map(|n| n.round() as i32),
+            scale: (place.scale_factor * 100.).round() as u32,
+            logical: place.coordinate_space == ViewportCoordinateSpace::Logical,
+            maximized: place.state == ViewportWindowState::Maximized,
+        })
+    }
+
     /// 面板在哪个窗口里；窗口还没有开好时是 `None`。
     pub fn window_of(&self, id: PanelId, cx: &App) -> Option<AnyWindowHandle> {
         let w = self.workspace.read(cx);
@@ -723,6 +759,14 @@ impl Dock {
         let at = w.dockspace().item_location(item(id))?;
         w.measured_tab_bounds(at.surface, at.node, TabKey::Item(item(id)))
     }
+}
+
+fn placement(place: Place) -> Option<ViewportPlacement> {
+    let [x, y, width, height] = place.bounds.map(f64::from);
+    let bounds = PhysicalRect::new(x, y, width, height).ok()?;
+    let space = if place.logical { ViewportCoordinateSpace::Logical } else { ViewportCoordinateSpace::Physical };
+    let state = if place.maximized { ViewportWindowState::Maximized } else { ViewportWindowState::Normal };
+    ViewportPlacement::new(bounds, space, f64::from(place.scale) / 100., state).ok()
 }
 
 /// 看看摆放有什么变化。建网页的时候主窗口正忙，这时的通知不能丢，过一会儿再看一次。
