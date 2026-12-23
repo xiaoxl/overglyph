@@ -86,7 +86,7 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
         let message = reason(&console);
         problems.insert(0, Problem { level: Level::Error, message, file: None, line: None });
     }
-    Ok(Output { ok, last: true, pdf, log, problems })
+    Ok(Output { ok, last: true, pdf, log, problems, why: None })
 }
 
 /// 主文件旁边的 `latexmk` 设置；没有就是空的。

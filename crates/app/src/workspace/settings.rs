@@ -74,6 +74,9 @@ impl Workspace {
                 if new.wrap != old.wrap {
                     e.set_soft_wrap(new.wrap, window, cx);
                 }
+                if new.auto_close != old.auto_close {
+                    e.set_auto_close(new.auto_close, window, cx);
+                }
                 if new.line_numbers != old.line_numbers {
                     e.set_line_number(new.line_numbers, window, cx);
                 }

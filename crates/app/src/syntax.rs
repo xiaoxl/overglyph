@@ -1,6 +1,9 @@
 //! 语法高亮：界面库自带的语法之外，加上 LaTeX 和 Quarto，并给 Markdown 的公式上色。
 
 use gpui_kit::component::highlighter::{LanguageConfig, LanguageRegistry};
+use gpui_kit::component::input::language_config::LanguageConfig as Rules;
+use gpui_kit::component::input::{AutoClosingPair, set_language_config};
+use gpui_kit::gpui::App;
 
 const LATEX: &str = r#"
 [(line_comment) (block_comment) (comment_environment)] @comment
@@ -35,6 +38,29 @@ const CHUNKS: [(&str, &str); 10] = [
     ("{js}", "javascript"),
     ("{ojs}", "javascript"),
 ];
+
+/// 写 LaTeX 时自动补上的右边。长的在前面，`\left(` 才不会只当成 `(`。
+const PAIRS: [(&str, &str); 11] = [
+    ("\\left(", "\\right)"),
+    ("\\left[", "\\right]"),
+    ("\\left\\{", "\\right\\}"),
+    ("\\left|", "\\right|"),
+    ("\\[", "\\]"),
+    ("\\(", "\\)"),
+    ("\\{", "\\}"),
+    ("{", "}"),
+    ("[", "]"),
+    ("(", ")"),
+    ("$", "$"),
+];
+
+/// 自动补右边的规则，启动时调用一次。
+pub fn register_pairs(cx: &mut App) {
+    let pairs = PAIRS.map(|(open, close)| AutoClosingPair::new(open, close));
+    // 在 `$|$` 里面也要能补
+    let rules = Rules::default().auto_closing_pairs(pairs).auto_close_before(";:.,=}])>$\\");
+    set_language_config("latex", rules, cx);
+}
 
 /// 登记我们自己的语法，启动时调用一次。
 pub fn register() {

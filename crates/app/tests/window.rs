@@ -1046,6 +1046,7 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     }
     let app = App0::new(cx);
     app.act(cx, ToggleAutoSave);
+    app.act(cx, ToggleAutoClose);
     std::fs::create_dir(app.dir.path().join("p")).unwrap();
     let text = "One.\n\\newpage\nTwo.\n\\end{document}\n";
     app.file("p/main.tex", "\\documentclass{article}\n\\begin{document}\n\\input{body}\n");
@@ -1067,13 +1068,116 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
         (errors, pdf.read_with(cx, |pdf, _| pdf.page_count()))
     };
     assert_eq!(state(cx), (0, 2));
-    // 写到一半：只排得出一页，仍然显示完整的那一份
-    app.type_text(cx, "\\oops\\end{document}");
-    assert_eq!(state(cx), (1, 2));
+    let notes = |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, cx| w.build_notes(cx));
+    assert!(notes(cx).0.contains(" · "), "写着用了多久");
     let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
-    editor.update(cx, |e, cx| e.set_selected_range(0..e.value().len(), cx));
-    app.type_text(cx, "One.\\newpage Two.\\newpage Three.\\end{document}");
+    let write = |cx: &mut TestAppContext, text: &str| {
+        editor.update(cx, |e, cx| e.set_selected_range(0..e.value().len(), cx));
+        app.type_text(cx, text);
+    };
+    let put_cursor = |cx: &mut TestAppContext, at: usize| {
+        editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
+        cx.run_until_parked();
+    };
+    // 有错误：不报告，也不更新；自动保存了也一样
+    write(cx, "One.\n\n\\oops\n\nTwo.\n\\end{document}\n");
+    assert_eq!(state(cx), (0, 2));
+    assert!(read(&body).contains("oops"), "存了盘");
+    assert_eq!(notes(cx).1, Some(fill(t(Msg::StatusHeld), &[("line", &3)])));
+    // 没有封口：光标还在那一段里就不说
+    write(cx, "One $x.\n\nTwo.\n\\newpage Three.\\newpage Four.\n\\end{document}\n");
+    assert_eq!(state(cx), (0, 2));
+    put_cursor(cx, 3);
+    assert_eq!(notes(cx).1, None);
+    put_cursor(cx, 12);
+    assert_eq!(notes(cx).1, Some(fill(t(Msg::StatusOpen), &[("line", &1), ("what", &"$")])));
+    // 封了口，没存盘就更新
+    put_cursor(cx, 6);
+    app.type_text(cx, "$");
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+    settle(cx);
+    assert!(app.dirty(cx));
+    assert_eq!((pdf.read_with(cx, |pdf, _| pdf.page_count()), notes(cx).1), (3, None));
     assert_eq!(state(cx), (0, 3));
+    // 自己保存就编译，并且列出错误；有错误也照样更新
+    write(cx, "One.\\newpage Two.\\newpage Three.\\newpage Four.\n\n\\oops\n\n\\end{document}\n");
+    app.act(cx, Save);
+    assert_eq!(state(cx), (1, 4));
+    assert!(!notes(cx).0.contains(t(Msg::StatusBuildFailed)), "PDF 是新的：{}", notes(cx).0);
+    write(cx, "One.\n\n\\oops\n\n\\end{document}\n");
+    assert_eq!(state(cx), (1, 1));
+}
+
+/// 边写边编译正在排时按了保存：不会丢，最后是存下来的样子。
+#[gpui_kit::test]
+async fn saving_takes_over_from_writing(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let main =
+        app.file("p/main.tex", "\\documentclass{article}\n\\begin{document}\nSee \\ref{a}.\n\n\\end{document}\n");
+    app.open(cx, &[main.parent().unwrap(), &main]);
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    cx.run_until_parked();
+    settle(cx);
+    let aux = || std::fs::read_to_string(main.with_file_name("out").join("main.aux")).unwrap();
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    // 停下来以后、正在排的时候、排完以后
+    for (i, wait) in [0, 301, 301].into_iter().enumerate() {
+        let at = app.text(cx).find("\\end{document}").unwrap();
+        editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
+        app.type_text(cx, &format!("\\section{{S{i}}}\\label{{s{i}}}\n"));
+        cx.executor().advance_clock(Duration::from_millis(wait));
+        if i == 2 {
+            cx.run_until_parked();
+            settle(cx);
+        }
+        app.act(cx, Save);
+        cx.run_until_parked();
+        settle(cx);
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        settle(cx);
+        assert!(!app.dirty(cx));
+        assert!(aux().contains(&format!("newlabel{{s{i}}}")), "{i}：{}", aux());
+    }
+}
+
+#[gpui_kit::test]
+async fn closes_brackets_and_maths(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let path = app.file("a.tex", "");
+    app.open(cx, &[&path]);
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    let write = |cx: &mut TestAppContext, text: &str| {
+        editor.update(cx, |e, cx| e.set_selected_range(0..e.value().len(), cx));
+        app.act(cx, gpui_kit::component::input::Backspace);
+        for c in text.chars() {
+            app.type_text(cx, &c.to_string());
+        }
+        (app.text(cx), editor.read_with(cx, |e, _| e.cursor()))
+    };
+    for (typed, text, cursor) in [
+        ("$", "$$", 1),
+        ("A $x$ b", "A $x$ b", 7),
+        ("\\[", "\\[\\]", 2),
+        ("\\[x\\]", "\\[x\\]", 5),
+        ("\\(x\\)", "\\(x\\)", 5),
+        ("$\\left(", "$\\left(\\right)$", 7),
+        ("$\\left\\{", "$\\left\\{\\right\\}$", 8),
+        ("$\\left[x\\right]$", "$\\left[x\\right]$", 16),
+        ("\\emph{", "\\emph{}", 6),
+        ("a \\$5", "a \\$5", 5),
+        ("don't", "don't", 5),
+    ] {
+        assert_eq!(write(cx, typed), (text.to_owned(), cursor), "{typed}");
+    }
+    app.act(cx, ToggleAutoClose);
+    assert_eq!(write(cx, "$"), ("$".to_owned(), 1));
 }
 
 /// 大纲和补全里的编号：没有编译、没有保存也有；编译以后和真的对照。

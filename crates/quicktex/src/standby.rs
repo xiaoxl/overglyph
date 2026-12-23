@@ -145,6 +145,15 @@ pub(crate) struct Plan {
     files: HashMap<PathBuf, Vec<u8>>,
 }
 
+/// 排得怎么样。
+pub(crate) enum Finished {
+    Made(Made),
+    /// 有这些错误，没有要这一遍。
+    Held(Vec<log::Problem>),
+    /// 结果不可靠。
+    Doubtful,
+}
+
 /// 排好的一遍。
 pub(crate) struct Made {
     /// 它的 [`last`](Output::last) 是真的：排出来的跟读进去的一致，也没有程序要运行。
@@ -449,8 +458,15 @@ impl Standby {
         (!self.deep.as_ref().is_some_and(wrong)).then_some(Plan { expected, changes, opened, files })
     }
 
-    /// 排后面的，`plan` 是 [`fits`](Self::fits) 给的。`None`：出错了，或者结果不可靠，要正常编译。
-    pub fn finish(self, plan: Plan, now: &Now, others: &Others, cancel: &Cancel) -> Result<Option<Made>, Failure> {
+    /// 排后面的，`plan` 是 [`fits`](Self::fits) 给的。`allow`：有错误时，看这些错误能不能接受。
+    pub fn finish(
+        self,
+        plan: Plan,
+        now: &Now,
+        others: &Others,
+        allow: &dyn Fn(&[log::Problem]) -> bool,
+        cancel: &Cancel,
+    ) -> Result<Finished, Failure> {
         let Self { held, job, own, started, mut given, later, copied, deep, .. } = self;
         let own = &own.0;
         let dir = job.main.parent().unwrap_or(Path::new(""));
@@ -466,7 +482,7 @@ impl Standby {
         let seen: Vec<_> = chain.iter().map(|(name, _)| dir.join(name)).collect();
         let mut reached = job.main.clone();
         for (name, lines) in &chain {
-            let Some(bytes) = now.texts.bytes(name) else { return Ok(None) };
+            let Some(bytes) = now.texts.bytes(name) else { return Ok(Finished::Doubtful) };
             // 每行一个 %，行号就和原来的一样
             let start = bytes.split_inclusive(|b| *b == b'\n').take(*lines).map(<[u8]>::len).sum::<usize>();
             let tail = [&b"%\n".repeat(*lines), &bytes[start..]].concat();
@@ -490,19 +506,18 @@ impl Standby {
         }
         given.extend(plan.opened);
         let begun = SystemTime::now();
-        if !held.go(cancel)?.0 {
-            return Ok(None);
-        }
+        let ok = held.go(cancel)?.0;
         let made = |end: &str| own.join(format!("{stem}.{end}"));
         let inputs = fs::read(made("fls")).map_err(Failure::Io)?;
         let record = String::from_utf8_lossy(&inputs);
-        if !made("pdf").is_file() || stale(&record, dir, &reached, &seen, started) {
-            return Ok(None);
+        let whole = made("pdf").is_file();
+        if ok && !whole || stale(&record, dir, &reached, &seen, started) {
+            return Ok(Finished::Doubtful);
         }
         let read = direct(&record, dir, &slashes(own.strip_prefix(dir).unwrap_or(own)));
         if now.texts.unsaved.keys().any(|name| read.contains(&dir.join(name))) {
             // 没有读到我们的副本，排的是存盘的
-            return Ok(None);
+            return Ok(Finished::Doubtful);
         }
 
         // 副本的名字换回原来的
@@ -522,6 +537,15 @@ impl Standby {
             text = text.replace(from, to);
         }
         fs::write(made("log"), &text).map_err(Failure::Io)?;
+        let mut problems = log::parse(&text, &job.main);
+        if !ok {
+            let stopped = ["Emergency stop", "Fatal error occurred"].iter().any(|sign| text.contains(sign));
+            problems.retain(|problem| problem.level == log::Level::Error);
+            if !whole || stopped || problems.is_empty() || !allow(&problems) {
+                return Ok(Finished::Held(problems));
+            }
+            problems = log::parse(&text, &job.main);
+        }
         let mut sync = vec![];
         let file = fs::File::open(made("synctex.gz")).map_err(Failure::Io)?;
         GzDecoder::new(file).read_to_end(&mut sync).map_err(Failure::Io)?;
@@ -571,14 +595,13 @@ impl Standby {
             || before.other_bibtex(&state)
             || tools.iter().any(|tool| !others.has(*tool));
         let settled = !odd && plan.expected.same_text(&state) && moved.iter().all(|name| known(name));
-        let mut problems = log::parse(&text, &job.main);
         if settled {
             // 书签换过了，它拿来比较的还是旧的
             problems.retain(|problem| !problem.message.contains("has changed") || !problem.message.contains(".out"));
         }
         let last = settled && tools.is_empty();
-        let output = Output { ok: true, last, pdf: place("pdf"), log: place("log"), problems };
-        Ok(Some(Made { output, settled, tools: (!odd).then_some(tools), inputs: read, begun }))
+        let output = Output { ok, last, pdf: place("pdf"), log: place("log"), problems, why: None };
+        Ok(Finished::Made(Made { output, settled, tools: (!odd).then_some(tools), inputs: read, begun }))
     }
 }
 

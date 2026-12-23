@@ -1,11 +1,11 @@
 //! 编译和渲染：LaTeX、Quarto，以及直接显示的网页。
 
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use overglyph_core::language::Language;
 use overglyph_quarto as quarto;
 use overglyph_tex::log::Problem;
-use overglyph_tex::quicktex::{self, Mode};
+use overglyph_tex::quicktex::{self, Mode, Unsaved, Why};
 use overglyph_tex::synctex::SyncTex;
 
 use super::*;
@@ -31,6 +31,10 @@ struct Built {
     /// 从 `.qmd` 做成的 PDF 和它的对应关系；LaTeX 的在 PDF 旁边。
     sync: Option<SyncTex>,
     no_jupyter: bool,
+    /// 出错了，显示的还是以前的 PDF。
+    old: bool,
+    /// 为什么完整地编译。
+    why: Option<Why>,
 }
 
 /// 没能开始，或者被取消。
@@ -50,8 +54,12 @@ fn stopped(failure: quicktex::Failure) -> Stopped {
 
 impl From<quicktex::Output> for Built {
     fn from(output: quicktex::Output) -> Self {
-        let quicktex::Output { ok, pdf, log, problems, .. } = output;
-        Built { ok, result: pdf, log, problems, sync: None, no_jupyter: false }
+        let quicktex::Output { ok, pdf, log, problems, why, .. } = output;
+        // 有错误也可能排得完；日志最后写，PDF 比它早很多就是以前的
+        let time = |path: &Option<PathBuf>| std::fs::metadata(path.as_ref()?).ok()?.modified().ok();
+        let early = |(pdf, log): (SystemTime, SystemTime)| pdf + Duration::from_secs(1) < log;
+        let old = !ok && time(&pdf).zip(time(&log)).is_none_or(early);
+        Built { ok, result: pdf, log, problems, sync: None, no_jupyter: false, old, why }
     }
 }
 
@@ -65,7 +73,7 @@ fn render(input: &Path, to: Option<&str>, vars: &quarto::Vars, cancel: &Cancel) 
         quarto::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
     })?;
     let quarto::Output { ok, result, problems, sync, no_jupyter, .. } = output;
-    Ok(Built { ok, result, log: None, problems, sync, no_jupyter })
+    Ok(Built { ok, result, log: None, problems, sync, no_jupyter, old: !ok, why: None })
 }
 
 /// 停下这么久，就排没存盘的。
@@ -138,9 +146,12 @@ impl Workspace {
             }
             return;
         };
-        if !asked && (self.build == BuildState::Running || self.writing) {
-            // 不打断：一直写的话，长的文档就永远编译不完
+        if !asked && self.work != Work::Idle {
+            // 不打断别的编译：一直存的话，长的文档就永远编译不完。没存盘的要给它让位，除非正好在排现在的样子
             self.build_again = true;
+            if self.work == (Work::Live { fresh: false }) {
+                self.cancel.cancel();
+            }
             return;
         }
         self.build_again = false;
@@ -167,10 +178,7 @@ impl Workspace {
         self.cancel.cancel();
         let cancel = Cancel::default();
         self.cancel = cancel.clone();
-        let previous = std::mem::replace(&mut self.build_task, Task::ready(()));
-        self.build_task = cx.spawn_in(window, async move |this, cx| {
-            // 等它完全停下，两个程序不能同时写一个文件夹
-            previous.await;
+        self.start_work(Work::Build, window, cx, async move |this, cx| {
             if cancel.cancelled() {
                 return;
             }
@@ -257,14 +265,39 @@ impl Workspace {
                         };
                         this.render_time = Some((path, started.elapsed()));
                     }
-                    this.built(result, asked, window, cx);
+                    this.built(result, asked, started.elapsed(), window, cx);
+                }
+            });
+        });
+    }
+
+    /// 前面的停下以后做这件事；做完了，看这期间有没有别的要做。
+    fn start_work(
+        &mut self,
+        work: Work,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        run: impl AsyncFnOnce(WeakEntity<Self>, &mut AsyncWindowContext) + 'static,
+    ) {
+        self.work = work;
+        self.turn += 1;
+        let turn = self.turn;
+        let previous = std::mem::replace(&mut self.build_task, Task::ready(()));
+        self.build_task = cx.spawn_in(window, async move |this, cx| {
+            // 等它完全停下，两个程序不能同时写一个文件夹
+            previous.await;
+            run(this.clone(), cx).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // 后面已经排着新的了
+                if this.turn == turn {
+                    this.work = Work::Idle;
                     this.catch_up(window, cx);
                 }
             });
         });
     }
 
-    /// 编译时又保存过，再来一次。
+    /// 忙的时候又保存过，或者又写了，再来一次。
     fn catch_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.build_again) {
             // 等这一步的任务结束，新的才能接着跑
@@ -276,8 +309,11 @@ impl Workspace {
 
     /// 停下来一会儿，就把没存盘的 LaTeX 也排出来。每次按键都会来。
     pub(super) fn build_after_pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Work::Live { fresh } = &mut self.work {
+            *fresh = false;
+        }
         let settings = cx.global::<Session>().settings();
-        if self.latex.is_none() && !self.writing || !settings.latex_live {
+        if self.latex.is_none() && self.work == Work::Idle || !settings.latex_live {
             return;
         }
         self.pause = cx.spawn_in(window, async move |this, cx| {
@@ -297,7 +333,7 @@ impl Workspace {
     /// 用等着的引擎排编辑器里的样子。没有引擎、排不出来，都不出声，等存盘以后正常编译。
     fn build_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.active.as_ref().and_then(|tab| tab.read(cx).path.clone()) else { return };
-        if self.build == BuildState::Running || self.writing {
+        if self.work != Work::Idle {
             self.write_again = true;
             return;
         }
@@ -308,21 +344,15 @@ impl Workspace {
             pdfs.iter().any(|pdf| pdf.read(cx).path() == made)
         };
         let ready = self.latex.as_ref().is_some_and(|session| shown(&self.pdfs, &session.job().main, cx));
-        if !ready || !is_tex_source(&path) || self.unsaved_latex(cx).is_empty() || !Self::speeds_latex(cx) {
+        if !ready || !is_tex_source(&path) || !Self::speeds_latex(cx) {
             return;
         }
-        self.writing = true;
         let cancel = Cancel::default();
         self.cancel = cancel.clone();
         let search = self.root(cx).filter(|_| self.kind() == Kind::Latex).map(Path::to_owned);
         let (entry, last) = (self.entry.clone(), self.main.clone());
-        let previous = std::mem::replace(&mut self.build_task, Task::ready(()));
-        self.build_task = cx.spawn_in(window, async move |this, cx| {
-            previous.await;
-            let Ok(Some(session)) = this.update(cx, |this, _| this.latex.take()) else {
-                let _ = this.update(cx, |this, _| this.writing = false);
-                return;
-            };
+        self.start_work(Work::Live { fresh: false }, window, cx, async move |this, cx| {
+            let Ok(Some(session)) = this.update(cx, |this, _| this.latex.take()) else { return };
             // 等引擎准备好再看文字，这期间写的也就一起排了
             let (session, right) = cx
                 .background_spawn({
@@ -339,23 +369,27 @@ impl Workspace {
                 .await;
             let texts = this.update(cx, |this, cx| {
                 this.write_again = false;
+                if let Work::Live { fresh } = &mut this.work {
+                    *fresh = true;
+                }
                 this.unsaved_latex(cx)
             });
-            let texts = texts.ok().filter(|texts| right && !texts.is_empty());
-            let (session, output, evidence) = cx
+            let texts = texts.ok().filter(|_| right && !cancel.cancelled());
+            let started = Instant::now();
+            let (session, result, evidence) = cx
                 .background_spawn({
                     let cancel = cancel.clone();
                     async move {
                         let mut session = session;
                         let texts = texts.map(|texts| texts.into_iter().map(|(p, t)| (p, t.to_string())).collect());
-                        let output = texts.and_then(|texts| session.build_unsaved(texts, &cancel).ok().flatten());
-                        let evidence = output.as_ref().and_then(|_| session.evidence());
-                        (session, output, evidence)
+                        let result = texts.and_then(|texts| session.build_unsaved(texts, &cancel).ok());
+                        let made = matches!(result, Some(Unsaved::Made(_)));
+                        let evidence = session.evidence().filter(|_| made);
+                        (session, result, evidence)
                     }
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.writing = false;
                 if let Some(evidence) = evidence {
                     this.numbers_built(session.job().main.clone(), evidence, cx);
                 }
@@ -363,13 +397,20 @@ impl Workspace {
                 if cancel.cancelled() {
                     return;
                 }
-                if let Some(quicktex::Output { pdf: Some(pdf), log, problems, .. }) = output {
-                    this.build = BuildState::Done;
-                    this.problems.update(cx, |list, cx| list.set(problems, log, cx));
-                    this.show_pdf(pdf, false, None, window, cx);
-                    cx.notify();
+                this.held = None;
+                match result {
+                    Some(Unsaved::Made(output)) => {
+                        this.build = if output.ok { BuildState::Done } else { BuildState::Failed };
+                        this.spent = Some(Spent { time: started.elapsed(), saved: false, old: false, why: None });
+                        this.problems.update(cx, |list, cx| list.set(output.problems, output.log, cx));
+                        if let Some(pdf) = output.pdf {
+                            this.show_pdf(pdf, false, None, window, cx);
+                        }
+                    }
+                    Some(Unsaved::Held(held)) => this.held = held,
+                    Some(Unsaved::Same | Unsaved::Unable) | None => {}
                 }
-                this.catch_up(window, cx);
+                cx.notify();
             });
         });
     }
@@ -392,6 +433,7 @@ impl Workspace {
         let Ok((session, keep)) = taken else { return };
         // 用户点的总是完整地编译一遍
         let mode = if asked { Mode::Full } else { Mode::Quick };
+        let started = Instant::now();
         let (sender, results) = async_channel::unbounded();
         let work = cx.background_spawn({
             let cancel = cancel.clone();
@@ -418,10 +460,8 @@ impl Workspace {
                     return;
                 }
                 let last = result.as_ref().map_or(true, |output| output.last);
-                this.built(result.map(Built::from), asked, window, cx);
-                if last {
-                    this.catch_up(window, cx);
-                } else {
+                this.built(result.map(Built::from), asked, started.elapsed(), window, cx);
+                if !last {
                     this.build = BuildState::Running;
                 }
             });
@@ -433,6 +473,8 @@ impl Workspace {
                 this.numbers_built(session.job().main.clone(), evidence, cx);
             }
             this.latex = Self::speeds_latex(cx).then_some(session);
+            // 别的文件还没有存，刚才排的是它们存盘的样子
+            this.write_again |= cx.global::<Session>().settings().latex_live && !this.unsaved_latex(cx).is_empty();
         });
     }
 
@@ -496,8 +538,16 @@ impl Workspace {
         }
     }
 
-    fn built(&mut self, result: Result<Built, Stopped>, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn built(
+        &mut self,
+        result: Result<Built, Stopped>,
+        asked: bool,
+        time: Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.notify();
+        (self.held, self.spent) = (None, None);
         let output = match result {
             Ok(output) => output,
             Err(Stopped::Cancelled) => return self.build = BuildState::Idle,
@@ -511,6 +561,7 @@ impl Workspace {
             self.offer_jupyter(window, cx);
         }
         self.build = if output.ok { BuildState::Done } else { BuildState::Failed };
+        self.spent = Some(Spent { time, saved: true, old: output.old, why: output.why });
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
         // 用户要编译时，出错就打开问题面板，改好了再收起来。自动编译常常是写到一半，只在状态栏里说
@@ -531,7 +582,7 @@ impl Workspace {
                     .map(|main| main.with_extension("pdf"))
                     .filter(|old| *old != path);
                 let old = self.pdfs.iter().position(|pdf| old.as_deref() == Some(pdf.read(cx).path()));
-                self.show_pdf(path.clone(), !output.ok, output.sync, window, cx);
+                self.show_pdf(path.clone(), output.old, output.sync, window, cx);
                 if asked && let Some(pdf) = self.pdfs.iter().find(|pdf| pdf.read(cx).path() == path) {
                     // 可能正盖在网页或别的预览下面
                     let id = pdf.entity_id();
@@ -561,6 +612,7 @@ impl Workspace {
 
     pub(super) fn cancel_build(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
+        (self.build_again, self.write_again) = (false, false);
         self.build = BuildState::Idle;
         cx.notify();
     }

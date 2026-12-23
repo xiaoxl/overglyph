@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use host::process::Cancel;
 use quicktex::log::Level;
-use quicktex::{Engine, Job, Mode, Session};
+use quicktex::{Engine, Job, Mode, Session, Unsaved, Why};
 
 fn has(program: &str) -> bool {
     let found = Command::new(program).arg("--version").output().is_ok();
@@ -174,18 +174,20 @@ fn check(engine: Engine, program: &str) {
     assert!(!used_latexmk(main));
     same_as_latexmk(main, engine);
 
-    // 导言区、导言区读的文件、参考文献变了，都要正常编译
-    let normal = |session: &mut Session, why: &str| {
-        assert_eq!(build(session, Mode::Quick), [true], "{why}");
-        assert!(used_latexmk(main), "{why}");
+    // 导言区、导言区读的文件变了，引擎要重新读一遍，结果和从头编译的一样
+    let again = |session: &mut Session, why: &str| {
+        assert_eq!(build(session, Mode::Quick).last(), Some(&true), "{why}");
+        // 它读的文件是排完才看出来变了的，要正常编译
+        assert_eq!(used_latexmk(main), why == "导言区读的文件", "{why}");
+        same_as_latexmk(main, engine);
     };
     write("out/my paper.aux", &(aux(main) + "\\relax\n"));
-    normal(&mut session, ".aux 被别人改过");
+    again(&mut session, ".aux 被别人改过");
     std::fs::write(main, text("x").replace("amsmath", "amssymb")).unwrap();
-    normal(&mut session, "导言区");
+    again(&mut session, "导言区");
     std::thread::sleep(Duration::from_millis(1100));
     write("macros.tex", "\\newcommand{\\word}{second}\n");
-    normal(&mut session, "导言区读的文件");
+    again(&mut session, "导言区读的文件");
 
     // 出错时说清楚在哪里，改好了又能用
     save("\\oops");
@@ -408,45 +410,63 @@ fn unsaved(engine: Engine, program: &str) {
     assert!(session.is_near(), "{program}");
     let mut live = |files: &[(&Path, String)]| {
         let files = files.iter().map(|(path, text)| (path.to_path_buf(), text.clone())).collect();
-        let output = session.build_unsaved(files, &Cancel::default()).unwrap();
+        let result = session.build_unsaved(files, &Cancel::default()).unwrap();
         session.settle();
-        output
+        result
+    };
+    let made = |result: Unsaved| match result {
+        Unsaved::Made(output) => output,
+        other => panic!("{program}：{other:?}"),
+    };
+    let held = |result: Unsaved| match result {
+        Unsaved::Held(Some(held)) => (held.file == one, held.line, held.open),
+        other => panic!("{program}：{other:?}"),
     };
     let shows = |words: &str| String::from_utf8_lossy(&pages(&main)).contains(words);
     let poppler = shows("Second.");
     let see = |words: &str| assert!(!poppler || shows(words), "{program}：{words}");
 
-    let output = live(&[(&one, chapter("Third."))]).unwrap();
+    let output = made(live(&[(&one, chapter("Third."))]));
     assert!(output.last, "{program}");
     see("Third.");
     // 写到一半：没有结果，以前的还在，改好了马上又能用
-    assert!(live(&[(&one, chapter("Broken $x"))]).is_none(), "{program}");
+    let broken = [(&*one, chapter("Broken $x"))];
+    assert_eq!(held(live(&broken)), (true, 41, Some("$".to_owned())), "{program}");
+    assert_eq!(held(live(&broken)), (true, 41, Some("$".to_owned())), "{program}：再问一次还是一样");
+    assert_eq!(held(live(&[(&one, chapter("Broken $x^$."))])), (true, 41, None), "{program}");
     see("Third.");
     // 两个文件都没有存；前面那个在停的地方以前
-    let output = live(&[(&one, chapter("Fourth.")), (&two, "Longer.\n".to_owned())]).unwrap();
+    let output = made(live(&[(&one, chapter("Fourth.")), (&two, "Longer.\n".to_owned())]));
     assert!(output.last, "{program}");
     see("Fourth.");
     see("Longer.");
-    assert!(live(&[(&one, chapter("Fifth.")), (&two, "Longer.\n".to_owned())]).is_some());
+    let fifth = [(&*one, chapter("Fifth.")), (&*two, "Longer.\n".to_owned())];
+    made(live(&fifth));
+    assert!(matches!(live(&fifth), Unsaved::Same), "{program}");
     see("Longer.");
-    // 不存了，回到磁盘上的
-    assert!(live(&[(&one, chapter("Sixth."))]).unwrap().last, "{program}");
+    // 不存了，回到磁盘上的。导言区改了也行
+    let text =
+        std::fs::read_to_string(&main).unwrap().replace("\\begin{document}", "\\def\\new{Newer.}\\begin{document}");
+    let text = text.replace("The end.", "\\new");
+    made(live(&[(&main, text)]));
+    see("Newer.");
+    assert!(made(live(&[(&one, chapter("Sixth."))])).last, "{program}");
     see("Short.");
-    let output = live(&[(&one, chapter("\\section{New}\n\n\\badly Words.\n"))]);
-    assert!(output.is_none());
-    let output = live(&[(&one, chapter("\\section{New}\nOverfull \\ref{no}."))]).unwrap();
+    let result = live(&[(&one, chapter("\\section{New}\n\n\\badly Words.\n"))]);
+    assert_eq!(held(result), (true, 43, None), "{program}");
+    let output = made(live(&[(&one, chapter("\\section{New}\nOverfull \\ref{no}."))]));
     let missing = output.problems.iter().find(|problem| problem.message.contains("no")).unwrap();
     assert_eq!((missing.file.as_deref(), missing.line), (Some(one.as_path()), Some(42)), "{program}");
     assert_eq!(std::fs::read_to_string(&one).unwrap(), crlf(&chapter("Second.")), "不动用户的文件");
 
     // 存盘
     let last = chapter("\\section{New}\nLast.");
-    assert!(live(&[(&one, last.clone())]).unwrap().last, "{program}");
-    let made = || std::fs::metadata(dir.path().join("out/my paper.pdf")).unwrap().modified().unwrap();
-    let before = made();
+    assert!(made(live(&[(&one, last.clone())])).last, "{program}");
+    let time = || std::fs::metadata(dir.path().join("out/my paper.pdf")).unwrap().modified().unwrap();
+    let before = time();
     std::fs::write(&one, crlf(&last)).unwrap();
     assert_eq!(build(&mut session, Mode::Quick), [true]);
-    assert_eq!(made(), before, "{program}：已经排好了");
+    assert_eq!(time(), before, "{program}：已经排好了");
     same_as_latexmk(&main, engine);
 }
 
@@ -463,4 +483,71 @@ fn unsaved_pdflatex() {
 #[test]
 fn unsaved_xelatex() {
     unsaved(Engine::XeLatex, "xelatex");
+}
+
+/// 文档里一直留着错误：编号和参考文献照样做完，以后也用等着的引擎；新的错误、改好了的都看得出来。
+fn with_errors(engine: Engine, program: &str) {
+    if !has("latexmk") || !has(program) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("my paper.tex");
+    std::fs::write(dir.path().join("refs.bib"), "@article{k, author={Knuth}, title={Lines}, year={1981}}\n").unwrap();
+    let write = |words: &str| {
+        let text = format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\nSee \\ref{{late}} and \\cite{{k}}.\n\n\\oops\n\n{words}\n\n\
+             \\section{{Late}}\\label{{late}}\n\\bibliographystyle{{plain}}\\bibliography{{refs}}\n\\end{{document}}\n"
+        );
+        std::fs::write(&main, text).unwrap();
+    };
+    let mut session = session(&main, engine);
+    let mut run = || {
+        let mut all = vec![];
+        session.build(Mode::Quick, true, &Cancel::default(), &mut |output| all.push(output)).unwrap();
+        session.settle();
+        let last = all.pop().unwrap();
+        assert!(last.last && all.iter().all(|output| !output.last), "{program}");
+        let errors = last.problems.iter().filter(|problem| problem.level == Level::Error).count();
+        let missing = last.problems.iter().any(|problem| problem.message.contains("undefined"));
+        (last.ok, last.why, errors, missing)
+    };
+    write("One.");
+    assert_eq!(run(), (false, Some(Why::First), 1, false), "{program}");
+    write("Two $x$.");
+    assert_eq!(run(), (false, None, 1, false), "{program}");
+    // 错误的位置变了，还是同一个
+    write("Three.\n\n\\section{More}");
+    assert_eq!(run(), (false, None, 1, false), "{program}");
+    assert!(aux(&main).contains("\\newlabel{late}{{2}"), "{program}");
+    // 多了一个，确认过一次就又快了
+    write("Four. \\bad");
+    assert_eq!(run(), (false, Some(Why::Error), 2, false), "{program}");
+    write("Five. \\bad");
+    assert_eq!(run(), (false, None, 2, false), "{program}");
+    write("Six.");
+    assert_eq!(run(), (false, None, 1, false), "{program}");
+    // 没有 PDF 的
+    write("$\\left( x$");
+    let (ok, why, ..) = run();
+    assert_eq!((ok, why), (false, Some(Why::Error)), "{program}");
+    std::fs::write(&main, std::fs::read_to_string(&main).unwrap().replace("\\oops", "").replace("\\left(", ""))
+        .unwrap();
+    let (ok, _, errors, missing) = run();
+    assert_eq!((ok, errors, missing), (true, 0, false), "{program}");
+    same_as_latexmk(&main, engine);
+}
+
+#[test]
+fn errors_lualatex() {
+    with_errors(Engine::LuaLatex, "lualatex");
+}
+
+#[test]
+fn errors_pdflatex() {
+    with_errors(Engine::PdfLatex, "pdflatex");
+}
+
+#[test]
+fn errors_xelatex() {
+    with_errors(Engine::XeLatex, "xelatex");
 }
