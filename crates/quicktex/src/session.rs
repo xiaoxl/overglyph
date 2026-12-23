@@ -7,13 +7,17 @@ use std::time::{Duration, Instant};
 
 use host::process::Cancel;
 
-use crate::scan;
-use crate::standby::{self, Seen, Source, Standby};
-use crate::stops::{self, Walk};
-use crate::{Failure, Job, Output, latexmk};
+use crate::numbers::Known;
+use crate::scan::{self, Scan};
+use crate::standby::{self, Now, Seen, Source, Standby};
+use crate::stops::{self, Deep, Walk};
+use crate::{Failure, Job, OUT, Output, latexmk};
 
 /// 等着的引擎这么久没用上，就结束它，把内存让出来。
 const REST: Duration = Duration::from_secs(600);
+
+/// 编号和分页一直定不下来时，最多排几遍，再交给 `latexmk`。
+const PASSES: usize = 3;
 
 /// 停在改动的地方前面至少这么多行。
 const MARGIN: usize = 10;
@@ -116,6 +120,8 @@ pub struct Session {
     texts: HashMap<PathBuf, String>,
     /// 最近改的是第几行。
     edited: Option<usize>,
+    /// 上次编译的源码里的编号。
+    scan: Option<Arc<Scan>>,
     /// 从头排正文要多久。
     took: Option<Duration>,
 }
@@ -124,7 +130,7 @@ impl Session {
     /// 还没有编译，也还没有启动任何程序。
     pub fn new(job: Job) -> Self {
         let texts = HashMap::new();
-        Self { job, start: None, deep: None, others: None, texts, edited: None, took: None }
+        Self { job, start: None, deep: None, others: None, texts, edited: None, scan: None, took: None }
     }
 
     /// 编译的是什么。
@@ -141,7 +147,8 @@ impl Session {
 
     /// 有引擎停在正在写的地方前面，现在就能用。
     pub fn is_near(&self) -> bool {
-        self.deep.as_ref().is_some_and(|(slot, _)| slot.look(false, |standby| standby.fits(&self.job)).is_some())
+        let Some(now) = self.now(self.scan.clone()) else { return false };
+        self.deep.as_ref().is_some_and(|(slot, _)| slot.look(false, |standby| standby.fits(&self.job, &now)).is_some())
     }
 
     /// 编译，直到完成。每有一个结果就调用 `each`，最后一个的 [`last`](Output::last) 是真的。
@@ -162,17 +169,13 @@ impl Session {
             self.edited = walk.edited(&self.texts).or(self.edited.filter(|line| *line < walk.len()));
             self.texts = walk.files.iter().cloned().collect();
         }
-        let quick = if mode == Mode::Quick { self.quick(cancel)? } else { None };
-        let mut done = false;
-        if let Some(output) = quick {
-            done = output.last;
-            each(output);
-        }
+        let done = mode == Mode::Quick && self.quick(&seen, keep, cancel, each)?;
         if !done {
             let output = latexmk::run(&self.job, cancel)?;
             self.others = if output.ok { standby::others(&self.job) } else { None };
             each(output);
         }
+        self.scan = seen.scan.clone();
         if keep && latexmk::is_plain(&self.job) {
             self.wait(walk, &seen);
         } else {
@@ -181,44 +184,78 @@ impl Session {
         Ok(())
     }
 
-    fn quick(&mut self, cancel: &Cancel) -> Result<Option<Output>, Failure> {
+    /// 现在的情况；`scan` 是输出文件夹里的那一遍用的源码。
+    fn now(&self, scan: Option<Arc<Scan>>) -> Option<Now> {
+        let files = standby::carried(&self.job.main.with_file_name(OUT)).ok()?;
+        let stem = self.job.main.file_stem()?.to_str()?;
+        let guess = Known::new(scan, stem, &files).guess(&self.job.main);
+        Some(Now { files, guess })
+    }
+
+    /// 让等着的引擎来排，返回是不是全部完成了。
+    fn quick(
+        &mut self,
+        seen: &Arc<Seen>,
+        keep: bool,
+        cancel: &Cancel,
+        each: &mut dyn FnMut(Output),
+    ) -> Result<bool, Failure> {
         if !latexmk::is_plain(&self.job) {
-            return Ok(None);
+            return Ok(false);
         }
-        // 停在后面的还没准备好就不等了，用停在开头的
-        let deep = self.deep.as_ref().and_then(|(slot, _)| slot.look(false, |standby| standby.fits(&self.job)));
-        let (slot, guess) = if let Some(guess) = deep {
-            (self.deep.take().map(|(slot, _)| slot), guess)
-        } else if let Some(guess) =
-            self.start.as_ref().and_then(|slot| slot.look(true, |standby| standby.fits(&self.job)))
-        {
-            (self.start.take(), guess)
-        } else {
-            return Ok(None);
-        };
-        let Some(standby) = slot.and_then(Slot::take) else { return Ok(None) };
-        let (at_start, begun) = (standby.at_start(), Instant::now());
-        match standby.finish(guess, cancel) {
-            Ok(output) => {
-                if at_start && output.is_some() {
-                    self.took = Some(begun.elapsed());
-                }
-                Ok(output)
+        let mut scan = self.scan.clone();
+        for _ in 0..PASSES {
+            let Some(now) = self.now(scan) else { return Ok(false) };
+            let fits = |standby: &Standby| standby.fits(&self.job, &now);
+            // 停在后面的还没准备好就不等了，用停在开头的
+            let deep = self.deep.as_ref().and_then(|(slot, _)| slot.look(false, fits));
+            let start = || self.start.as_ref().and_then(|slot| slot.look(true, fits));
+            let (slot, plan) = if let Some(plan) = deep {
+                (self.deep.take().map(|(slot, _)| slot), plan)
+            } else if let Some(plan) = start() {
+                (self.start.take(), plan)
+            } else {
+                return Ok(false);
+            };
+            let Some(standby) = slot.and_then(Slot::take) else { return Ok(false) };
+            let (at_start, begun) = (standby.at_start(), Instant::now());
+            if at_start && keep {
+                // 现在就准备下一个，要补一遍时正好用上
+                self.start = self.prepare(seen, None, now.files.clone());
             }
-            Err(host::process::Failure::Cancelled) => Err(Failure::Cancelled),
-            // 不管什么原因，正常编译时会再遇到，由它来说
-            Err(_) => Ok(None),
+            let made = match standby.finish(plan, &now, cancel) {
+                Ok(Some(made)) => made,
+                Err(host::process::Failure::Cancelled) => return Err(Failure::Cancelled),
+                // 不管什么原因，正常编译时会再遇到，由它来说
+                Ok(None) | Err(_) => return Ok(false),
+            };
+            if at_start {
+                self.took = Some(begun.elapsed());
+            }
+            let last = made.output.last;
+            each(made.output);
+            if last || !made.again {
+                return Ok(last);
+            }
+            scan = seen.scan.clone();
         }
+        Ok(false)
+    }
+
+    /// 在后台准备一个引擎。
+    fn prepare(&self, seen: &Arc<Seen>, deep: Option<Deep>, given: HashMap<PathBuf, Vec<u8>>) -> Option<Slot> {
+        let (job, others, seen) = (self.job.clone(), self.others.clone()?, seen.clone());
+        Some(Slot::new(move |cancel| Standby::prepare(&job, &seen, deep, given, others, cancel).ok().flatten()))
     }
 
     /// 准备下一次要用的引擎；还能用的就留着。
     fn wait(&mut self, walk: Option<Walk>, seen: &Arc<Seen>) {
-        let Some(others) = &self.others else { return (self.start, self.deep) = (None, None) };
-        let usable = |slot: &Slot| slot.look(true, |standby| standby.fits(&self.job)).is_some();
+        let Some(now) = self.now(seen.scan.clone()).filter(|_| self.others.is_some()) else {
+            return (self.start, self.deep) = (None, None);
+        };
+        let usable = |slot: &Slot| slot.look(true, |standby| standby.fits(&self.job, &now)).is_some();
         if !self.start.as_ref().is_some_and(usable) {
-            let (job, others, seen) = (self.job.clone(), others.clone(), seen.clone());
-            self.start =
-                Some(Slot::new(move |cancel| Standby::prepare(&job, &seen, None, others, cancel).ok().flatten()));
+            self.start = self.prepare(seen, None, now.files.clone());
         }
         let deep = self.edited.zip(walk).and_then(|(line, walk)| {
             let stop = walk.before(line, MARGIN)?.clone();
@@ -228,13 +265,11 @@ impl Session {
         let Some(deep) = deep else { return self.deep = None };
         let near = |at: usize| at <= deep.stop.at && deep.stop.at - at < 200;
         let keep = self.deep.as_ref().is_some_and(|(slot, at)| {
-            near(*at) && !slot.preparing() && slot.look(false, |standby| standby.fits(&self.job)).is_some()
+            near(*at) && !slot.preparing() && slot.look(false, |standby| standby.fits(&self.job, &now)).is_some()
         });
         if !keep {
-            let (job, others, seen, at) = (self.job.clone(), others.clone(), seen.clone(), deep.stop.at);
-            let slot =
-                Slot::new(move |cancel| Standby::prepare(&job, &seen, Some(deep), others, cancel).ok().flatten());
-            self.deep = Some((slot, at));
+            let at = deep.stop.at;
+            self.deep = self.prepare(seen, Some(deep), now.files).map(|slot| (slot, at));
         }
     }
 }

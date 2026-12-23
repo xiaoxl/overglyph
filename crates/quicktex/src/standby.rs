@@ -22,7 +22,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use host::process::{self, Cancel, Failure, Held};
 
-use crate::numbers::{Guess, Known, State};
+use crate::numbers::{Changes, Guess, State};
 use crate::scan::Scan;
 use crate::stops::{Deep, head};
 use crate::{Job, OUT, Output, log};
@@ -81,11 +81,37 @@ pub(crate) struct Standby {
     since: Instant,
     /// 放进它的文件夹里的 `.aux` 这类文件，有的它已经读过了。
     given: HashMap<PathBuf, Vec<u8>>,
-    /// 上一遍的编号。
-    known: Known,
+    /// 它读到的编号。
+    state: State,
+    /// 停下来以前已经读过或者打开来写的，换掉也没有用了。
+    used: HashSet<PathBuf>,
     /// 参考文献这类由别的程序处理的文件，变了就要用 `latexmk`。
     others: Vec<Source>,
     deep: Option<Deep>,
+}
+
+/// 现在的情况。
+pub(crate) struct Now {
+    /// 输出文件夹里下一遍要读的文件。
+    pub files: HashMap<PathBuf, Vec<u8>>,
+    /// 这一遍排出来应该是什么样子。
+    pub guess: Guess,
+}
+
+/// 要告诉引擎什么。
+pub(crate) struct Plan {
+    /// 它照着排的编号，排出来的也是这样就对了。
+    expected: State,
+    changes: Changes,
+    /// 换成新的文件。
+    files: HashMap<PathBuf, Vec<u8>>,
+}
+
+/// 排好的一遍。
+pub(crate) struct Made {
+    pub output: Output,
+    /// 不是最后的时候，让引擎再排一遍就行，不需要别的程序。
+    pub again: bool,
 }
 
 struct Folder(PathBuf);
@@ -143,7 +169,7 @@ fn is_product(name: &str) -> bool {
 }
 
 /// `dir` 里下一遍要读的文件，路径是相对的。
-fn carried(dir: &Path) -> io::Result<HashMap<PathBuf, Vec<u8>>> {
+pub(crate) fn carried(dir: &Path) -> io::Result<HashMap<PathBuf, Vec<u8>>> {
     let (mut found, mut next) = (HashMap::new(), vec![PathBuf::new()]);
     while let Some(folder) = next.pop() {
         for entry in fs::read_dir(dir.join(&folder))? {
@@ -212,6 +238,16 @@ fn next(folder: &str, name: &Path) -> String {
     NEXT.replace("@TAIL@", &format!("\"{folder}/{TAILS}/{}\"", slashes(name)))
 }
 
+/// 记录里提到的 `folder` 里的文件。
+fn used(record: &str, folder: &str) -> HashSet<PathBuf> {
+    let names = record.lines().filter_map(|line| line.strip_prefix("INPUT ").or_else(|| line.strip_prefix("OUTPUT ")));
+    let inside = names.filter_map(|name| {
+        let name = name.replace('\\', "/");
+        name.split_once(&format!("{folder}/")).map(|(_, rest)| PathBuf::from(rest))
+    });
+    inside.collect()
+}
+
 fn slashes(name: &Path) -> String {
     name.to_string_lossy().replace('\\', "/")
 }
@@ -223,6 +259,7 @@ impl Standby {
         job: &Job,
         seen: &Seen,
         deep: Option<Deep>,
+        given: HashMap<PathBuf, Vec<u8>>,
         others: Vec<Source>,
         cancel: &Cancel,
     ) -> Result<Option<Self>, Failure> {
@@ -239,8 +276,7 @@ impl Standby {
         }
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
         let folder = format!("{OUT}/{FOLDER}/{}-{number}", std::process::id());
-        let (out, own) = (dir.join(OUT), Folder(dir.join(&folder)));
-        let given = carried(&out).map_err(Failure::Io)?;
+        let own = Folder(dir.join(&folder));
         fs::create_dir_all(&own.0).map_err(Failure::Io)?;
         for (name, bytes) in &given {
             put(&own.0, name, bytes).map_err(Failure::Io)?;
@@ -270,7 +306,6 @@ impl Standby {
             copy.extend(SKIP.replace("@MAIN@", &format!("\"{name}\"")).bytes());
             fs::write(own.0.join(COPY), copy).map_err(Failure::Io)?;
         }
-        let known = Known::new(seen.scan.clone(), stem, &given);
 
         let mut command = Command::new(engine.program());
         command
@@ -281,7 +316,11 @@ impl Standby {
         let (started, since) = (SystemTime::now(), Instant::now());
         let held = process::hold(command, MARK, cancel)?;
         let (job, preamble) = (job.clone(), preamble.to_vec());
-        Ok(held.map(|held| Self { held, job, own, preamble, started, since, given, known, others, deep }))
+        let Some(held) = held else { return Ok(None) };
+        let record = fs::read(own.0.join(format!("{stem}.fls"))).map_err(Failure::Io)?;
+        let used = used(&String::from_utf8_lossy(&record), &folder);
+        let state = State::read(stem, &given);
+        Ok(Some(Self { held, job, own, preamble, started, since, given, state, used, others, deep }))
     }
 
     /// 停在正文开头，不是中间。
@@ -289,14 +328,12 @@ impl Standby {
         self.deep.is_none()
     }
 
-    /// 还能不能用来编译这份文档；能就返回算好的编号。
-    pub fn fits(&self, job: &Job) -> Option<Guess> {
+    /// 还能不能用来编译这份文档，`now` 是现在的情况；能就返回要告诉它什么。
+    pub fn fits(&self, job: &Job, now: &Now) -> Option<Plan> {
         let dir = job.main.parent()?;
         let same = self.job == *job
             && self.since.elapsed() < OLD
             && preamble(&fs::read(&job.main).ok()?) == Some(&self.preamble)
-            // 编号已经是别的了，它读的是旧的
-            && carried(&dir.join(OUT)).ok()? == self.given
             && self.others.iter().all(|source| source.same(dir));
         if !same {
             return None;
@@ -313,26 +350,44 @@ impl Standby {
                 return None;
             }
         }
-        let guess = self.known.guess(&job.main);
+        let mut expected = now.guess.state.clone();
+        let changes = self.state.changes(&mut expected)?;
+        // 目录这类文件也变了：还没有读过就换成新的
+        let is_aux = |name: &Path| name.extension().is_some_and(|x| x == "aux");
+        if self.given.keys().any(|name| !is_aux(name) && !now.files.contains_key(name)) {
+            return None;
+        }
+        let mut files = now.files.clone();
+        let toc = job.main.with_extension("toc");
+        if let Some((contents, toc)) = now.guess.contents.clone().zip(toc.file_name().map(PathBuf::from)) {
+            // 只是估计的，换不了就算了，不对的话会再排一遍
+            if self.deep.is_some() || !self.used.contains(&toc) {
+                files.insert(toc, contents);
+            }
+        }
+        files.retain(|name, bytes| !is_aux(name) && self.given.get(name) != Some(bytes));
+        if files.keys().any(|name| self.used.contains(name)) {
+            return None;
+        }
         // 前面已经用旧的编号排好了。标签可能是拼出来的，所以只看最后一段
         let used = |deep: &Deep, key: &String| {
             let key = key.strip_suffix("@cref").unwrap_or(key);
             let part = key.rsplit([':', '-', '_', '.', '/', ' ']).next().unwrap_or(key);
             deep.heads.iter().chain(deep.finished.iter().map(|(_, text)| text)).any(|text| text.contains(part))
         };
-        let wrong = |deep: &Deep| guess.contents.is_some() || guess.keys.iter().any(|key| used(deep, key));
-        (!self.deep.as_ref().is_some_and(wrong)).then_some(guess)
+        let wrong = |deep: &Deep| changes.keys.iter().any(|key| used(deep, key));
+        (!self.deep.as_ref().is_some_and(wrong)).then_some(Plan { expected, changes, files })
     }
 
-    /// 排后面的，`guess` 是 [`fits`](Self::fits) 给的。`None`：出错了，或者结果不可靠，要正常编译。
-    pub fn finish(self, guess: Guess, cancel: &Cancel) -> Result<Option<Output>, Failure> {
-        let Self { held, job, own, started, given, deep, .. } = self;
+    /// 排后面的，`plan` 是 [`fits`](Self::fits) 给的。`None`：出错了，或者结果不可靠，要正常编译。
+    pub fn finish(self, plan: Plan, now: &Now, cancel: &Cancel) -> Result<Option<Made>, Failure> {
+        let Self { held, job, own, started, mut given, deep, .. } = self;
         let own = &own.0;
         let dir = job.main.parent().unwrap_or(Path::new(""));
         let out = dir.join(OUT);
         let stem = job.main.with_extension("");
         let stem = stem.file_name().unwrap_or_default().to_string_lossy();
-        fs::write(own.join(NUMBERS), &guess.changes).map_err(Failure::Io)?;
+        fs::write(own.join(NUMBERS), &plan.changes.code).map_err(Failure::Io)?;
         // 停在里面的文件，已经读过的部分在 `fits` 里比较过了
         let seen: Vec<_> = deep.iter().flat_map(|deep| &deep.stop.chain).map(|(name, _)| dir.join(name)).collect();
         let mut reached = job.main.clone();
@@ -343,12 +398,9 @@ impl Standby {
             reached = own.join(TAILS).join(name);
             put(&own.join(TAILS), name, tail.as_bytes()).map_err(Failure::Io)?;
         }
-        let toc = PathBuf::from(format!("{stem}.toc"));
-        // 引擎已经打开来写的，不能动
-        let toc_given = given.get(&toc).filter(|old| fs::read(own.join(&toc)).is_ok_and(|now| now == **old));
-        let toc_guess = guess.contents.filter(|_| toc_given.is_some());
-        if let Some(contents) = &toc_guess {
-            fs::write(own.join(&toc), contents).map_err(Failure::Io)?;
+        for (name, bytes) in plan.files {
+            put(own, &name, &bytes).map_err(Failure::Io)?;
+            given.insert(name, bytes);
         }
         if !held.go(cancel)?.0 {
             return Ok(None);
@@ -388,7 +440,7 @@ impl Standby {
 
         let mut after = carried(own).map_err(Failure::Io)?;
         after.retain(|name, _| !copies.contains(name));
-        let changed: Vec<_> = after.iter().filter(|(name, bytes)| given.get(*name) != Some(bytes)).collect();
+        let changed: Vec<_> = after.iter().filter(|(name, bytes)| now.files.get(*name) != Some(bytes)).collect();
         // latexmk 不知道有这一遍，会以为以前的结果还是新的；没有记录它才会从头检查
         match fs::remove_file(out.join(format!("{stem}.fdb_latexmk"))) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(Failure::Io(e)),
@@ -402,14 +454,17 @@ impl Standby {
         }
         let place = |end: &str| Some(out.join(format!("{stem}.{end}")));
         // .aux 看的是意思：多引用一次同一篇文献，或者编号跟我们算的一样，都不用再编译
-        let same = |name: &Path, bytes: &Vec<u8>| match &toc_guess {
-            _ if name.extension().is_some_and(|x| x == "aux") => true,
-            Some(contents) if name == toc => bytes == contents,
-            _ => given.get(name) == Some(bytes),
-        };
-        let last = after.iter().all(|(name, bytes)| same(name, bytes)) && State::read(&stem, &after) == guess.state;
+        let is_aux = |name: &Path| name.extension().is_some_and(|x| x == "aux");
+        let moved = after.iter().filter(|(name, bytes)| !is_aux(name) && given.get(*name) != Some(bytes));
+        let moved: Vec<_> = moved.map(|(name, _)| name).collect();
+        let state = State::read(&stem, &after);
+        let last = moved.is_empty() && state == plan.expected;
+        // 引擎自己不读的，例如 .idx，是给别的程序的
+        let used = used(&String::from_utf8_lossy(&inputs).replace("OUTPUT ", "- "), &folder);
+        let again = !plan.expected.needs_others(&state) && moved.iter().all(|name| used.contains(*name));
         let problems = log::parse(&text, &job.main);
-        Ok(Some(Output { ok: true, last, pdf: place("pdf"), log: place("log"), problems }))
+        let output = Output { ok: true, last, pdf: place("pdf"), log: place("log"), problems };
+        Ok(Some(Made { output, again }))
     }
 }
 

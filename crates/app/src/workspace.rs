@@ -1056,6 +1056,10 @@ impl Workspace {
         self.change_settings(&[Key::AutoBuild], |s| s.auto_build = !s.auto_build, window, cx);
     }
 
+    fn toggle_latex_speed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_settings(&[Key::LatexStandby], |s| s.latex_standby = !s.latex_standby, window, cx);
+    }
+
     /// 标签被拖到另一组以后，让它成为当前标签，可以接着编辑。
     fn follow_moved_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let groups = self.tabs.iter().filter_map(|tab| Some((tab.entity_id(), self.node_of(tab, cx)?))).collect();

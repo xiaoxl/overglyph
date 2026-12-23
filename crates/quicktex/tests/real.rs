@@ -138,6 +138,15 @@ fn check(engine: Engine, program: &str) {
     assert_eq!(build(&mut session, Mode::Quick), [false, true]);
     same_as_latexmk(main, engine);
 
+    // 索引、新的文献由别的程序处理，要由 latexmk 补
+    for piece in ["Word\\index{other}.", "Word \\nocite{*}."] {
+        save("Word.");
+        build(&mut session, Mode::Quick);
+        save(piece);
+        assert_eq!(build(&mut session, Mode::Quick), [false, true], "{piece}");
+        assert!(used_latexmk(main), "{piece}");
+    }
+
     // 导言区、导言区读的文件、参考文献变了，都要正常编译
     let normal = |session: &mut Session, why: &str| {
         assert_eq!(build(session, Mode::Quick), [true], "{why}");
@@ -221,6 +230,15 @@ fn near(engine: Engine, program: &str) {
     assert!(session.is_near(), "{program}");
     assert_eq!(build(&mut session, Mode::Quick), [true], "{program}");
     assert!(!used_latexmk(&main), "{program}");
+    // 后面的分页都变了，再排一遍，也不用 latexmk。改在后面和开头，用的引擎不一样
+    let text = std::fs::read_to_string(&main).unwrap();
+    let more = |at: &str| text.replace(at, &format!("{at}{}", "Several more words. ".repeat(150)));
+    for at in ["see \\ref{s680}.\n", "see \\ref{s1}.\n"] {
+        std::fs::write(&main, more(at)).unwrap();
+        assert_eq!(build(&mut session, Mode::Quick), [false, true], "{program} {at}");
+        assert!(!used_latexmk(&main), "{program} {at}");
+        session.settle();
+    }
     let sync = |at: &Path| {
         let mut text = vec![];
         flate2::read::GzDecoder::new(std::fs::File::open(at).unwrap()).read_to_end(&mut text).unwrap();

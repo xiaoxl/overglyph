@@ -16,6 +16,8 @@ pub(crate) struct State {
     labels: BTreeMap<String, String>,
     /// 引用过的文献，按第一次出现的顺序。再引用一次不影响参考文献。
     cited: Vec<String>,
+    /// 一共几页的那一行。
+    last_page: String,
     /// 其余的，照原样。
     rest: Vec<String>,
 }
@@ -27,13 +29,18 @@ pub(crate) struct Known {
     contents: Option<String>,
 }
 
-/// 这一遍应该是什么样子。
-pub(crate) struct Guess {
-    pub state: State,
-    /// 交给引擎的 TeX 代码，改掉变了的标签。
-    pub changes: String,
+/// 引擎读过 `.aux` 以后变了什么。
+pub(crate) struct Changes {
+    /// 交给引擎的 TeX 代码。
+    pub code: String,
     /// 变了的标签，包括新加的和删掉的。
     pub keys: Vec<String>,
+}
+
+/// 这一遍应该是什么样子。
+#[derive(Clone)]
+pub(crate) struct Guess {
+    pub state: State,
     /// 新的目录；没有变，或者不会算，就是 `None`。
     pub contents: Option<Vec<u8>>,
 }
@@ -79,6 +86,48 @@ impl State {
         state
     }
 
+    /// 引擎读的是 `self`，怎样让它知道 `now`。有的标签没法告诉它，`now` 里就改回它知道的。
+    /// 标签以外的也变了就是 `None`。
+    pub fn changes(&self, now: &mut State) -> Option<Changes> {
+        if self.rest != now.rest {
+            return None;
+        }
+        let mut changes = Changes { code: String::new(), keys: vec![] };
+        let odd = |(key, value): &(&String, &String)| {
+            // `#` 在定义里有别的意思
+            value.contains('#') && self.labels.get(*key) != Some(value)
+        };
+        for key in now.labels.iter().filter(odd).map(|(key, _)| key.clone()).collect::<Vec<_>>() {
+            match self.labels.get(&key) {
+                Some(old) => now.labels.insert(key, old.clone()),
+                None => now.labels.remove(&key),
+            };
+        }
+        for (key, value) in now.labels.iter().filter(|(key, value)| self.labels.get(*key) != Some(value)) {
+            changes.code += &format!("\\expandafter\\gdef\\csname r@\\detokenize{{{key}}}\\endcsname{{{value}}}%\n");
+            changes.keys.push(key.clone());
+        }
+        for key in self.labels.keys().filter(|key| !now.labels.contains_key(*key)) {
+            // 标签删掉了，引用它的地方要显示成问号
+            let name = format!("r@\\detokenize{{{key}}}");
+            changes.code += &format!("\\global\\expandafter\\let\\csname {name}\\endcsname\\overglyphundefined%\n");
+            changes.keys.push(key.clone());
+        }
+        if self.last_page != now.last_page {
+            changes.code += &now.last_page;
+            changes.code.push('\n');
+        }
+        if !changes.code.is_empty() {
+            changes.code = format!("\\begingroup\\makeatletter\n{}\\endgroup\n", changes.code);
+        }
+        Some(changes)
+    }
+
+    /// 要由 BibTeX 这类程序处理的变了。
+    pub fn needs_others(&self, now: &State) -> bool {
+        self.cited != now.cited || self.rest != now.rest
+    }
+
     fn add(&mut self, name: &Path, files: &HashMap<PathBuf, Vec<u8>>, seen: &mut HashSet<PathBuf>) {
         let Some(bytes) = files.get(name).filter(|_| seen.insert(name.to_owned())) else { return };
         let mut counters = false;
@@ -101,6 +150,8 @@ impl State {
                 }
             } else if let Some((file, _)) = call("\\@input") {
                 self.add(Path::new(file), files, seen);
+            } else if line.starts_with("\\gdef \\@abspage@last{") {
+                self.last_page = line.to_owned();
             } else if !line.starts_with("\\@writefile") {
                 // 目录这类有自己的文件，另外比较
                 self.rest.push(line.to_owned());
@@ -144,35 +195,12 @@ impl Known {
 
     /// 源码改成现在这样以后。
     pub fn guess(&self, main: &Path) -> Guess {
-        let mut guess = Guess { state: self.state.clone(), changes: String::new(), keys: vec![], contents: None };
+        let mut guess = Guess { state: self.state.clone(), contents: None };
         let (Some(old), Some(new)) = (&self.scan, scan::scan(main)) else { return guess };
         if **old == new {
             return guess;
         }
         self.labels(old, &new, &mut guess.state);
-        for (key, value) in &mut guess.state.labels {
-            let old = self.state.labels.get(key);
-            if old == Some(value) {
-                continue;
-            }
-            if value.contains('#') {
-                // `#` 在定义里有别的意思，不能告诉引擎，也就不能当作它知道
-                *value = old.cloned().unwrap_or_default();
-                continue;
-            }
-            let line = format!("\\expandafter\\gdef\\csname r@\\detokenize{{{key}}}\\endcsname{{{value}}}%\n");
-            guess.changes += &line;
-            guess.keys.push(key.clone());
-        }
-        for key in self.state.labels.keys().filter(|key| !guess.state.labels.contains_key(*key)) {
-            // 标签删掉了，引用它的地方要显示成问号
-            let name = format!("r@\\detokenize{{{key}}}");
-            guess.changes += &format!("\\global\\expandafter\\let\\csname {name}\\endcsname\\overglyphundefined%\n");
-            guess.keys.push(key.clone());
-        }
-        if !guess.changes.is_empty() {
-            guess.changes = format!("\\begingroup\\makeatletter\n{}\\endgroup\n", guess.changes);
-        }
         guess.contents = self.contents(&old.headings, &new.headings).map(String::into_bytes);
         guess
     }
@@ -380,6 +408,19 @@ mod tests {
             \\contentsline {section}{\\numberline {3}Two}{5}{section.3}%\n";
         assert_eq!(new.as_deref(), Some(expected));
         assert_eq!(guess("\\section{Other}\\section{Two}\\section{x}", "\\section{Two}", "", toc).1, None);
+    }
+
+    #[test]
+    fn tells_what_changed() {
+        let read = |text: &str| State::read("a", &HashMap::from([(PathBuf::from("a.aux"), text.as_bytes().to_vec())]));
+        let old =
+            read("\\newlabel{a}{{1}{1}}\n\\newlabel{b}{{2}{1}}\n\\newlabel{c}{{3}{1}}\n\\gdef \\@abspage@last{1}\n");
+        let mut new = read("\\newlabel{a}{{1}{2}}\n\\newlabel{b}{{#}{1}}\n\\gdef \\@abspage@last{2}\n");
+        let changes = old.changes(&mut new).unwrap();
+        assert_eq!(changes.keys, ["a", "c"]);
+        assert!(changes.code.contains("\\gdef \\@abspage@last{2}") && !changes.code.contains('#'), "{}", changes.code);
+        assert_eq!(new.labels["b"], "{2}{1}", "没法告诉引擎的，当作没有变");
+        assert!(old.changes(&mut read("\\bibcite{x}{1}\n")).is_none());
     }
 
     #[test]

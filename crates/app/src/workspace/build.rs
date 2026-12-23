@@ -269,6 +269,12 @@ impl Workspace {
         }
     }
 
+    /// 要不要让引擎提前准备。关掉就只用 `latexmk`。
+    pub(super) fn speeds_latex(cx: &App) -> bool {
+        let settings = cx.global::<Session>().settings();
+        settings.latex_standby && settings.auto_build
+    }
+
     /// 编译 LaTeX。可能先给一个编号还不全对的结果，补完再给一次。
     async fn build_latex(
         this: &WeakEntity<Self>,
@@ -277,10 +283,7 @@ impl Workspace {
         cancel: Cancel,
         cx: &mut AsyncWindowContext,
     ) {
-        let taken = this.update(cx, |this, cx| {
-            let settings = cx.global::<Session>().settings();
-            (this.latex.take(), settings.latex_standby && settings.auto_build)
-        });
+        let taken = this.update(cx, |this, cx| (this.latex.take(), Self::speeds_latex(cx)));
         let Ok((session, keep)) = taken else { return };
         // 用户点的总是完整地编译一遍
         let mode = if asked { Mode::Full } else { Mode::Quick };
@@ -313,7 +316,8 @@ impl Workspace {
             });
         }
         let session = work.await;
-        let _ = this.update(cx, |this, _| this.latex = Some(session));
+        // 编译时可能关掉了加速
+        let _ = this.update(cx, |this, cx| this.latex = Some(session).filter(|_| Self::speeds_latex(cx)));
     }
 
     /// 能不能编译这个文件；没有信任过的，用户主动编译时才问。

@@ -193,6 +193,7 @@ pub(super) fn commands(element: Div, workspace: WeakEntity<Workspace>, main: Any
         .on(|this, _: &BuildPdf, window, cx| this.build_as(true, true, window, cx))
         .on(|this, _: &CancelBuild, _, cx| this.cancel_build(cx))
         .on(|this, _: &ToggleAutoBuild, window, cx| this.toggle_auto_build(window, cx))
+        .on(|this, _: &ToggleLatexSpeed, window, cx| this.toggle_latex_speed(window, cx))
         .on(|this, _: &ToggleAutoSave, window, cx| this.toggle_auto_save(window, cx))
         .on(|this, _: &ShowInPdf, window, cx| this.show_in_pdf(window, cx))
         .on(|this, _: &FindInFiles, window, cx| this.find_in_files(window, cx))

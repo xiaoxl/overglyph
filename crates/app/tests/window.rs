@@ -1118,10 +1118,31 @@ async fn saving_uses_the_waiting_engine(cx: &mut TestAppContext) {
     assert_eq!(replace("\\section{One}", "\\section{Zero}\\section{One}", cx), 0);
     assert!(!record.exists());
     assert!(std::fs::read_to_string(out.join("main.aux")).unwrap().contains("\\newlabel{one}{{2}{1}"));
-    // 算不出来的，latexmk 再补上
-    assert_eq!(replace("Hm", "\\newpage Hm", cx), 0);
-    assert!(record.exists());
-    assert_eq!(replace("Hm", "\\oops", cx), 1, "写错了照样会说");
+    // 页码算不出来，等着的引擎再排一遍
+    assert_eq!(replace("Hm", "\\newpage Hm\\label{hm}", cx), 0);
+    assert!(!record.exists());
+    assert!(std::fs::read_to_string(out.join("main.aux")).unwrap().contains("\\newlabel{hm}{{2}{2}"));
+
+    // 关掉加速，就结束等着的引擎，只用 latexmk
+    let waiting = || std::fs::read_dir(out.join("standby")).unwrap().count();
+    assert!(waiting() > 0);
+    app.act(cx, ToggleLatexSpeed);
+    cx.run_until_parked();
+    for _ in 0..200 {
+        if waiting() == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(waiting(), 0);
+    assert_eq!(replace("Hm", "Well", cx), 0);
+    assert!(record.exists() && waiting() == 0);
+    app.act(cx, ToggleLatexSpeed);
+    cx.run_until_parked();
+    assert_eq!(replace("Well", "Now", cx), 0);
+    assert_eq!(replace("Now", "Then", cx), 0);
+    assert!(!record.exists(), "打开又能用");
+    assert_eq!(replace("Then", "\\oops", cx), 1, "写错了照样会说");
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {

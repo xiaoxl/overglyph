@@ -45,6 +45,8 @@ actions!(
         CancelBuild,
         /// 开关保存时自动编译。
         ToggleAutoBuild,
+        /// 开关 LaTeX 加速。
+        ToggleLatexSpeed,
         /// 在 PDF 里找到光标所在的行。
         ShowInPdf,
         /// 开关自动保存。
@@ -176,7 +178,7 @@ pub fn set_menus(cx: &mut App) {
     let session = cx.global::<Session>();
     let settings = session.settings();
     let (wrap, auto_build, sync) = (settings.wrap, settings.auto_build, settings.sync);
-    let auto_save = settings.auto_save;
+    let (auto_save, latex_speed) = (settings.auto_save, settings.latex_standby);
     let recent: Vec<_> = session.projects().iter().take(RECENT).map(|p| p.path.clone()).collect();
     let menus = || {
         let item = |msg, action: &dyn Action| {
@@ -229,6 +231,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandLive, &ToggleLive),
                 item(Msg::CommandBuildPdf, &BuildPdf),
                 item(Msg::CommandAutoBuild, &ToggleAutoBuild).checked(auto_build),
+                item(Msg::CommandLatexSpeed, &ToggleLatexSpeed).checked(latex_speed),
                 sep(),
                 item(Msg::CommandShowInPdf, &ShowInPdf),
                 item(Msg::CommandToggleSync, &ToggleSync).checked(sync),
