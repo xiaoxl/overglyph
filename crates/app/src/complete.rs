@@ -1,6 +1,7 @@
 //! 把补全接到编辑器上。
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,6 +21,8 @@ pub struct Library {
     pub index: Arc<Index>,
     /// LaTeX 主文件所在的文件夹。
     pub base: Option<PathBuf>,
+    /// LaTeX 的标签指的是什么，例如“公式 (2.4)”。
+    pub numbers: Arc<HashMap<String, String>>,
 }
 
 /// 标签现在的格式和位置，改名后会变。
@@ -48,9 +51,9 @@ impl CompletionProvider for Completer {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<anyhow::Result<CompletionResponse>> {
-        let (index, base) = {
+        let (index, base, numbers) = {
             let library = self.library.borrow();
-            (library.index.clone(), library.base.clone())
+            (library.index.clone(), library.base.clone(), library.numbers.clone())
         };
         let (language, path) = {
             let place = self.place.borrow();
@@ -66,7 +69,9 @@ impl CompletionProvider for Completer {
         cx.background_spawn(async move {
             let text = rope.to_string();
             let (path, base) = (path.as_deref(), base.as_deref());
-            let found = complete(&Document { text: &text, cursor: offset, language, path, base, unit: &unit }, &index);
+            let (unit, numbers) = (&*unit, &*numbers);
+            let found =
+                complete(&Document { text: &text, cursor: offset, language, path, base, unit, numbers }, &index);
             Ok(CompletionResponse::Array(found.into_iter().map(|s| item(s, &rope)).collect()))
         })
     }

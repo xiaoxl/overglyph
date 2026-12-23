@@ -11,6 +11,8 @@ pub struct Heading {
     pub title: String,
     /// 在第几行，从 0 开始。
     pub line: usize,
+    /// 排出来的编号，例如 `2.1`；不知道就是空的。
+    pub number: String,
 }
 
 /// 文档的大纲。没有标题的格式返回空的。
@@ -72,7 +74,7 @@ fn latex(text: &str) -> Vec<Heading> {
             if let Some((_, level)) = SECTIONS.iter().find(|(n, _)| *n == name)
                 && let Some(title) = latex_title(&text[at + i + 1 + name_len..])
             {
-                found.push(Heading { level: *level, title, line });
+                found.push(Heading { level: *level, title, line, number: String::new() });
             }
         }
     }
@@ -158,12 +160,12 @@ fn markdown(text: &str) -> Vec<Heading> {
         let hashes = body.bytes().take_while(|b| *b == b'#').count();
         let after = &body[hashes..];
         if (1..=6).contains(&hashes) && (after.is_empty() || after.starts_with([' ', '\t'])) {
-            found.push(Heading { level: hashes as u8, title: markdown_title(after), line });
+            found.push(Heading { level: hashes as u8, title: markdown_title(after), line, number: String::new() });
             paragraph = None;
         } else if let Some((at, title)) = paragraph
             && let Some(level) = underline(body)
         {
-            found.push(Heading { level, title: markdown_title(title), line: at });
+            found.push(Heading { level, title: markdown_title(title), line: at, number: String::new() });
             paragraph = None;
         } else {
             // 只认单行的；列表、引用、表格不会变成标题

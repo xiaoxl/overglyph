@@ -23,6 +23,7 @@ public delegate bool Each(System.IntPtr h, System.IntPtr l);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, StringBuilder s, int n);
 [DllImport("user32.dll")] public static extern bool MoveWindow(System.IntPtr h, int x, int y, int w, int t, bool r);
+[DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr a, System.IntPtr b);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out R r);
 public struct R { public int Left, Top, Right, Bottom; }'
 function Drag($x, $y, $tx, $ty, $name) {
@@ -51,58 +52,46 @@ function Pixel($x, $y) {
   [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($x, $y, 0, 0, $image.Size)
   $image.GetPixel(0, 0)
 }
-# 预览区的工具栏现在的样子
-function Bar {
-  $image = New-Object System.Drawing.Bitmap 360, 20
-  [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(620, 72, 0, 0, $image.Size)
-  $stream = New-Object IO.MemoryStream; $image.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
-  [Convert]::ToBase64String($stream.ToArray())
+
+function Launch($arguments) {
+  $script:app = if ($arguments) { Start-Process app/Overglyph.exe -ArgumentList $arguments -PassThru } else { Start-Process app/Overglyph.exe -PassThru }
+  foreach ($i in 1..40) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { Start-Sleep 1; Keys "{ENTER}" 1500; break }; Start-Sleep -Milliseconds 200 }
+  Start-Sleep 6
 }
-function Start-App($exe) {
-  $script:app = Start-Process $exe -ArgumentList $dir, "$dir\a.md", "$dir\b.md", "$dir\a.pdf" -PassThru
-  foreach ($i in 1..60) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { Start-Sleep 1; Keys "{ENTER}" 1500; break }; Start-Sleep -Milliseconds 200 }
-  Start-Sleep 3
-  $w = Wins | Select-Object -First 1
-  [void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 480, $true); Start-Sleep 1
-}
-# 打开网页面板，输入本地文件，到红色的网页画出来为止
-function Open-Web {
-  Click 168 16; Keys "{DOWN 5}" 200; [void][U.M]::SetCursorPos(400, 300); Start-Sleep -Milliseconds 800
-  $before = Bar; $watch = [Diagnostics.Stopwatch]::StartNew(); Keys "{ENTER}" 0
-  while ($watch.Elapsed.TotalSeconds -lt 30 -and (Bar) -eq $before) { Start-Sleep -Milliseconds 20 }
-  "面板用了 {0:N1} 秒" -f $watch.Elapsed.TotalSeconds
-  Start-Sleep 1; Click 800 82; Start-Sleep -Milliseconds 300; Keys "$dir\p.html" 200; $watch.Restart(); Keys "{ENTER}" 0
-  while ($watch.Elapsed.TotalSeconds -lt 30) { $c = Pixel 800 300; if ($c.R -gt 200 -and $c.G -lt 50) { break }; Start-Sleep -Milliseconds 20 }
-  "网页用了 {0:N1} 秒" -f $watch.Elapsed.TotalSeconds
-}
+function Quit { $main = Wins | Where-Object { $_.Name -notmatch 'pdf' } | Select-Object -First 1; [void][U.W]::PostMessage($main.Handle, 16, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 4; "程序还在: $(-not $app.HasExited)"; if (-not $app.HasExited) { Stop-Process -Id $app.Id } }
 
 "==== plain"
-$dir = "C:\work\环境 one"; New-Item -ItemType Directory -Force $dir | Out-Null
-Push-Location $dir; uv init --quiet --bare --name paper; uv add --quiet ipython; Pop-Location
-[IO.File]::WriteAllText("$dir\a.qmd", "---`ntitle: 环境`nformat: html`n---`n`n``````{python}`nimport sys`nprint(sys.prefix)`n```````n")
-New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\overglyph\data" | Out-Null
-[IO.File]::WriteAllText("$env:LOCALAPPDATA\overglyph\data\state.json", '{"lang":"zh"}')
-$env:PATH = "C:\tools\q2;$env:PATH"
-$script:app = Start-Process app/Overglyph.exe -ArgumentList "`"$dir`"", "`"$dir\a.qmd`"" -PassThru
-foreach ($i in 1..60) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { Start-Sleep 1; Keys "{ENTER}" 1500; break }; Start-Sleep -Milliseconds 200 }
-Start-Sleep 3
-$w = Wins | Select-Object -First 1
-[void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 720, $true); Start-Sleep 1
-Click 330 210; Shot "1open"; Cost "打开"
-"==== 渲染，没有 Jupyter"
-Keys "^%b" 9000; Shot "2nojupyter"
-"==== 安装"
-foreach ($y in 690, 670, 650, 630, 610, 590) { Click 350 $y }
-Start-Sleep 2; Shot "3install"
-foreach ($i in 1..45) { if ((Get-Content "$dir\a.html" -Raw -ErrorAction SilentlyContinue) -match '\.venv') { break }; Start-Sleep 1 }
-Start-Sleep 2; Shot "4rendered"; Get-Content "$dir\pyproject.toml"
-"==== 控制台"
-Click 330 238; Keys "^+{ENTER}" 7000; Shot "5console"
-"==== 换环境"
-[IO.File]::WriteAllText("$dir\.overglyph.toml", "python = `"conda:base`"`n"); Start-Sleep 3; Shot "6changed"
-[IO.File]::WriteAllText("$dir\.overglyph.toml", "python = `"conda:gone`"`n"); Start-Sleep 3; Shot "7gone"
-"==== 关闭"
-Click 400 200; Keys "%{F4}" 3000; "程序还在: $(-not $app.HasExited)"
-Get-CimInstance Win32_Process | Where-Object { $_.Name -match "arf|python|Rterm" } | ForEach-Object { "  留下了 $($_.Name) $($_.CommandLine)" }
-if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+$dir = "C:\work\one"; New-Item -ItemType Directory -Force $dir | Out-Null
+$utf = New-Object Text.UTF8Encoding $false
+[IO.File]::WriteAllText("$dir\main.tex", "\documentclass{article}`n\begin{document}`n\section{One}`nText.`n\end{document}`n", $utf)
+[IO.File]::WriteAllText("$dir\a.py", "import matplotlib.pyplot as plt`nplt.plot([1, 3, 2])`nplt.show()`n", $utf)
+python -m pip install -q matplotlib
+python -c "import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as p; p.plot([1,2]); p.savefig(r'$dir\main.pdf')"
+$data = "$env:LOCALAPPDATA\overglyph\data"; New-Item -ItemType Directory -Force $data | Out-Null
+$pdf = @{ pdf = "$dir\main.pdf" }
+$out = @{ place = @{ bounds = @(420, 90, 500, 560); scale = 100 }; panels = @($pdf); shown = $pdf }
+$state = @{ lang = "zh"; trusted = @($dir); folder = $dir; files = @(); projects = @(@{ path = $dir; files = @("$dir\a.py", "$dir\main.tex"); outs = @($out) }) }
+[IO.File]::WriteAllText("$data\state.json", ($state | ConvertTo-Json -Depth 9), $utf)
+"==== 窗口"
+Launch; Said "从记住的位置打开"; Shot "1restored"
+$w = Wins | Where-Object { $_.Name -match 'pdf' } | Select-Object -First 1
+if ($w) { [void][U.W]::MoveWindow($w.Handle, 300, 130, 620, 500, $true) }; Start-Sleep 1; Said "移动以后"; Quit
+"记住的: $((Get-Content "$data\state.json" -Raw | ConvertFrom-Json).projects[0].outs | ConvertTo-Json -Depth 9 -Compress)"
+Launch; Said "再打开"; Shot "2again"; Quit
+"==== 复制"
+$state.projects[0].outs = @(); $state.projects[0].files = @("$dir\main.tex", "$dir\a.py")
+[IO.File]::WriteAllText("$data\state.json", ($state | ConvertTo-Json -Depth 9), $utf)
+Launch
+$w = Wins | Select-Object -First 1; [void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 720, $true); Start-Sleep 1
+Click 420 130; Keys "^+{ENTER}" 15000; Shot "3plot"
+[System.Windows.Forms.Clipboard]::Clear()
+foreach ($x in 780, 795, 810, 825, 840, 855, 870, 885, 900) {
+  Click $x 82; Start-Sleep -Milliseconds 400
+  $formats = [System.Windows.Forms.Clipboard]::GetDataObject().GetFormats()
+  if ($formats) { "剪贴板 点在 ${x}: $($formats -join ', ')"; break }
+}
+"剪贴板 普通图片: $([System.Windows.Forms.Clipboard]::ContainsImage())"
+$png = [System.Windows.Forms.Clipboard]::GetDataObject().GetData("PNG")
+if ($png) { $image = [System.Drawing.Image]::FromStream($png); "剪贴板 PNG: $($image.Width)x$($image.Height)" }
+Shot "4copied"; Quit
 exit 0

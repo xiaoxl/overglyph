@@ -1,13 +1,19 @@
-//! LaTeX：找主文件、调用本机的 `latexmk`、读日志、在源码和 PDF 之间定位。
+//! LaTeX：找主文件、在源码和 PDF 之间定位。编译和读日志在 `quicktex`。
 
-pub mod build;
-pub mod log;
 pub mod synctex;
 pub mod target;
 
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
-/// 去掉路径里的 `.`，相对路径接在 `dir` 后面。
-pub fn tidy(dir: &Path, path: &str) -> PathBuf {
-    dir.join(path).components().filter(|c| *c != Component::CurDir).collect()
+use overglyph_core::project::Engine;
+pub use quicktex::{self, log, tidy};
+
+/// 用这个引擎编译这个文件；`None` 时由 `latexmkrc` 决定。
+pub fn job(main: &Path, engine: Option<Engine>) -> quicktex::Job {
+    let engine = engine.map(|engine| match engine {
+        Engine::LuaLatex => quicktex::Engine::LuaLatex,
+        Engine::XeLatex => quicktex::Engine::XeLatex,
+        Engine::PdfLatex => quicktex::Engine::PdfLatex,
+    });
+    quicktex::Job { main: main.to_owned(), engine }
 }

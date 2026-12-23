@@ -18,6 +18,7 @@ use overglyph_math::Macros;
 use crate::actions::{Build, ToggleSync};
 use crate::dock::{Panel, Zone};
 use crate::math::{self, MathPlugin, SharedMacros};
+use crate::photos::Photos;
 use crate::preview::mark_color;
 use crate::session::Session;
 use crate::web::decode;
@@ -55,12 +56,13 @@ pub struct MarkdownView {
     prepared: Arc<Prepared>,
     state: Entity<TextViewState>,
     macros: SharedMacros,
+    photos: Entity<Photos>,
     /// 宏变了就加一，让预览重新排版。
     revision: u64,
     /// 要对齐到顶端的位置（预览文本里的），和还能试几次。
     align: Option<(usize, u8)>,
     update: Option<Task<()>>,
-    _observe: Subscription,
+    _observe: [Subscription; 2],
 }
 
 impl EventEmitter<MarkdownEvent> for MarkdownView {}
@@ -111,7 +113,9 @@ impl MarkdownView {
             eprintln!("{e}");
         }
         let state = cx.new(|cx| TextViewState::markdown("", cx).scrollable(true).selectable(true).hit_testable(true));
-        let observe = cx.observe(&state, |_, _, cx| cx.notify());
+        let photos = cx.new(|_| Photos::default());
+        let observe = [cx.observe(&state, |_, _, cx| cx.notify()), cx.observe(&photos, |this, _, cx| this.redraw(cx))];
+        cx.on_release(|this, cx| this.photos.update(cx, |photos, cx| photos.clear(cx))).detach();
         MarkdownView {
             focus: cx.focus_handle(),
             source: None,
@@ -122,11 +126,23 @@ impl MarkdownView {
             prepared: Arc::default(),
             state,
             macros: SharedMacros::default(),
+            photos,
             revision: 0,
             align: None,
             update: None,
             _observe: observe,
         }
+    }
+
+    /// 显示过的图片。
+    pub fn photos(&self) -> &Entity<Photos> {
+        &self.photos
+    }
+
+    /// 图片解好了，高度会变，所以要重新量。
+    fn redraw(&mut self, cx: &mut Context<Self>) {
+        self.state.update(cx, |_, cx| cx.notify());
+        cx.notify();
     }
 
     /// 正在预览哪个标签。
@@ -318,11 +334,21 @@ impl Render for MarkdownView {
         }
         let folder = self.folder.clone();
         let weak = cx.weak_entity();
+        let photos = self.photos.clone();
+        let (view, scale) = (self.state.read(cx).bounds().size.width, window.scale_factor());
+        let width = (f32::from(view) * scale).ceil() as u32;
         let view = TextView::new(&self.state)
             .scrollable(true)
             .selectable(true)
             .markdown_extensions(self.extensions(cx))
             .image_source(move |url| match local(folder.as_deref(), url) {
+                Some(path) if Photos::takes(&path) => {
+                    let photos = photos.clone();
+                    let get = move |_: &mut Window, cx: &mut App| {
+                        photos.update(cx, |photos, cx| photos.get(&path, width, cx))
+                    };
+                    get.into()
+                }
                 Some(path) => path.into(),
                 None => url.clone().into(),
             })

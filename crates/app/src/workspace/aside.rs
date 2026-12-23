@@ -1,9 +1,11 @@
-//! 预览区里的面板：网页和 Markdown 预览。
+//! 预览区里的面板：网页、Markdown 预览和控制台画的图。
 
 use overglyph_core::language::Language;
+use overglyph_terminal::plots::Plot;
 
 use super::*;
 use crate::dock::NewPanel;
+use crate::plots;
 
 impl Workspace {
     /// 把新面板放进预览区，不抢焦点。
@@ -75,6 +77,62 @@ impl Workspace {
             WebEvent::Closed => {}
             _ => self.on_live(event, window, cx),
         }
+    }
+
+    /// 图的面板。
+    pub fn plots(&self) -> Option<&Entity<PlotsView>> {
+        self.plots.as_ref()
+    }
+
+    /// 显示控制台刚画的图；不抢焦点。
+    pub(super) fn show_plots(
+        &mut self,
+        console: EntityId,
+        plots: Vec<Plot>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = match &self.plots {
+            Some(view) => {
+                self.dock.update(cx, |dock, cx| dock.select(view.entity_id(), cx));
+                view.clone()
+            }
+            None => {
+                let view = cx.new(PlotsView::new);
+                self._subscriptions.push(cx.subscribe_in(&view, window, Self::on_plots));
+                self.plots = Some(view.clone());
+                self.dock.update(cx, |dock, cx| dock.add(&view, None, cx));
+                view
+            }
+        };
+        view.update(cx, |view, cx| view.add(console, plots, cx));
+    }
+
+    fn on_plots(&mut self, _: &Entity<PlotsView>, event: &PlotsEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let png = match event {
+            PlotsEvent::Closed => {
+                self.plots = None;
+                return;
+            }
+            PlotsEvent::Save(png) => png.clone(),
+        };
+        let folder = self.console_folder(cx).or_else(std::env::home_dir).unwrap_or_default();
+        let answer = cx.prompt_for_new_path(&folder, Some("plot.png"));
+        cx.spawn_in(window, async move |this, cx| {
+            let failed = match answer.await {
+                Ok(Ok(Some(path))) => {
+                    cx.background_spawn(async move { plots::save(path, &png) }).await.err().map(|e| e.to_string())
+                }
+                Ok(Err(e)) => Some(e.to_string()),
+                _ => None,
+            };
+            if let Some(error) = failed {
+                let text = fill(t(Msg::PlotNotSaved), &[("error", &error)]);
+                let _ =
+                    this.update_in(cx, |this, window, cx| this.notify_user(NotificationType::Error, text, window, cx));
+            }
+        })
+        .detach();
     }
 
     /// Markdown 预览。

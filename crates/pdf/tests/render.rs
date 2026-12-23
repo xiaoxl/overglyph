@@ -3,7 +3,7 @@
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use overglyph_pdf::{Document, Ready};
+use overglyph_pdf::{Document, Part, Ready, Want};
 
 /// 两页：第一页 200×100，左半边红色；第二页 100×100，空白。
 fn sample() -> Vec<u8> {
@@ -29,6 +29,10 @@ fn sample() -> Vec<u8> {
     out
 }
 
+fn whole(page: usize, width: u32) -> Want {
+    Want { page, width, part: None }
+}
+
 #[test]
 fn renders_what_is_wanted() {
     let (send, pages) = channel();
@@ -39,19 +43,27 @@ fn renders_what_is_wanted() {
     })
     .unwrap();
     assert_eq!(doc.pages(), [(200., 100.), (100., 100.)]);
-    doc.want(vec![(0, 400), (7, 100), (1, 50)]);
+    doc.want(vec![whole(0, 400), whole(7, 100), whole(1, 50)]);
     let next = || pages.recv_timeout(Duration::from_secs(20)).unwrap();
     let first = next();
-    assert_eq!((first.page, first.wanted, first.width, first.height), (0, 400, 400, 200));
+    assert_eq!((first.want, first.width, first.height), (whole(0, 400), 400, 200));
     let pixel = |x: usize, y: usize| &first.bgra[(y * 400 + x) * 4..][..4];
     assert_eq!(pixel(50, 100), [0, 0, 255, 255], "蓝绿红的顺序");
     assert_eq!(pixel(350, 100), [255; 4]);
     let second = next();
-    assert_eq!((second.page, second.width), (1, 50));
+    assert_eq!((second.want.page, second.width), (1, 50));
 
-    doc.want(vec![(1, 60_000)]);
+    doc.want(vec![whole(1, 60_000)]);
     let big = next();
-    assert!(big.wanted == 60_000 && big.width <= 4000, "太大的只渲染到上限");
+    assert!(big.want == whole(1, 60_000) && big.width <= 4000, "太大的只渲染到上限");
+
+    // 只要一块时按原来的大小画：红色的边正好在中间
+    let part = Part { x: 9_900, y: 5_000, width: 200, height: 100 };
+    doc.want(vec![Want { page: 0, width: 20_000, part: Some(part) }]);
+    let near = next();
+    assert_eq!((near.width, near.height), (200, 100));
+    let pixel = |x: usize| &near.bgra[(50 * 200 + x) * 4..][..4];
+    assert_eq!((pixel(98), pixel(101)), (&[0, 0, 255, 255][..], &[255; 4][..]));
     drop(doc);
     assert!(pages.recv_timeout(Duration::from_secs(20)).is_err(), "关掉以后线程结束");
 }

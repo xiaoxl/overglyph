@@ -2109,6 +2109,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast_image_resize"
+version = "6.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f056f6b866ac980e0ebf973c6579170fa03285cb79d448435bd4d8fa2a74b511"
+dependencies = [
+ "cfg-if",
+ "document-features",
+ "num-traits",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4148,7 +4160,7 @@ dependencies = [
 
 [[package]]
 name = "host"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -4295,7 +4307,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "toml 1.2.3+spec-1.1.0",
 ]
@@ -6035,12 +6047,13 @@ dependencies = [
 
 [[package]]
 name = "overglyph"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "async-channel",
  "codebook-tree-sitter-latex",
  "dockspace",
+ "fast_image_resize",
  "gpui-kit",
  "gpui-webview",
  "gpui_kit_dockspace",
@@ -6074,7 +6087,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "encoding_rs",
  "host",
@@ -6088,7 +6101,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-git"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "host",
  "overglyph-core",
@@ -6098,7 +6111,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-math"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "ratex-layout",
  "ratex-parser",
@@ -6107,7 +6120,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-pdf"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "hayro",
  "tempfile",
@@ -6115,7 +6128,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-quarto"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "host",
  "overglyph-core",
@@ -6126,7 +6139,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-terminal"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "alacritty_terminal",
  "host",
@@ -6135,11 +6148,12 @@ dependencies = [
 
 [[package]]
 name = "overglyph-tex"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "flate2",
  "host",
  "overglyph-core",
+ "quicktex",
  "tempfile",
 ]
 
@@ -6310,7 +6324,7 @@ dependencies = [
 
 [[package]]
 name = "phase0"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "codebook-tree-sitter-latex",
  "gpui-kit",
@@ -6819,6 +6833,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "quicktex"
+version = "0.1.7"
+dependencies = [
+ "flate2",
+ "host",
+ "tempfile",
 ]
 
 [[package]]
@@ -8469,7 +8492,7 @@ dependencies = [
 
 [[package]]
 name = "theme"
-version = "0.1.6"
+version = "0.1.7"
 
 [[package]]
 name = "thiserror"

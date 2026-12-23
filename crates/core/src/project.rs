@@ -124,6 +124,60 @@ pub struct Project {
     /// 侧栏里收起来的几段。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folded: Vec<Section>,
+    /// 上次拆出来的窗口。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outs: Vec<Out>,
+}
+
+/// 一个拆出来的窗口。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Out {
+    /// 在屏幕上哪里。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+    /// 里面的标签，按顺序。
+    pub panels: Vec<OutPanel>,
+    /// 正显示的那个。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<OutPanel>,
+}
+
+/// 拆出来的窗口里的一个标签。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OutPanel {
+    /// 正在写的文件。
+    File(PathBuf),
+    /// PDF。
+    Pdf(PathBuf),
+    /// 快速预览。
+    Markdown,
+    /// 网页。
+    Web,
+}
+
+impl Place {
+    /// 几乎没有动过。恢复窗口时系统算边框会差一两个像素，每次都记下来，窗口就越来越大。
+    pub fn near(self, other: Place) -> bool {
+        let slack = (self.scale / 25).max(4);
+        let same = |(a, b): (i32, i32)| a.abs_diff(b) <= slack;
+        Place { bounds: other.bounds, ..self } == other && self.bounds.into_iter().zip(other.bounds).all(same)
+    }
+}
+
+/// 窗口在屏幕上的位置和大小。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    /// 左、上、宽、高。
+    pub bounds: [i32; 4],
+    /// 屏幕放大到百分之多少。
+    pub scale: u32,
+    /// 上面的数字是放大以前的，不是真的像素。
+    #[serde(default)]
+    pub logical: bool,
+    /// 占满屏幕；`bounds` 是还原以后的。
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 /// 侧栏里可以收起来的一段。
@@ -142,7 +196,7 @@ impl Project {
     /// 第一次打开的项目。
     pub fn new(path: PathBuf) -> Project {
         let (references, files, folded) = (vec![], vec![], vec![]);
-        Project { path, kind: None, engine: None, entry: None, main: None, references, files, folded }
+        Project { path, kind: None, engine: None, entry: None, main: None, references, files, folded, outs: vec![] }
     }
 }
 
@@ -168,6 +222,15 @@ mod tests {
             std::fs::write(path, text).unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn small_moves_do_not_count() {
+        let place = |bounds| Place { bounds, scale: 100, logical: false, maximized: false };
+        let old = place([307, 130, 606, 493]);
+        assert!(old.near(place([306, 130, 608, 494])));
+        assert!(!old.near(place([307, 140, 606, 493])));
+        assert!(!old.near(Place { maximized: true, ..old }));
     }
 
     #[test]

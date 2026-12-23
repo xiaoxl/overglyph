@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::{
-    Action, AnyWindowHandle, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths,
+    Action, AnyWindowHandle, App, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths,
     Focusable as _, Image, ImageFormat, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window, point, px,
     size,
 };
-use i18n::{Lang, Msg, t};
+use i18n::{Lang, Msg, fill, t};
 use overglyph::actions::*;
 use overglyph::dock::{Beside, Edge, PanelId};
 use overglyph::editor::Tab;
@@ -1076,6 +1076,132 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     assert_eq!(state(cx), (0, 3));
 }
 
+/// 大纲和补全里的编号：没有编译、没有保存也有；编译以后和真的对照。
+#[gpui_kit::test]
+async fn numbers_show_before_building(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let main = app.file(
+        "p/main.tex",
+        "\\documentclass{article}\n\\begin{document}\n\\section{One}\\label{one}\n\\input{two}\n\\end{document}\n",
+    );
+    let two = app.file("p/two.tex", "\\section{Two}\\label{two}\n\\begin{equation}\\label{e}x\\end{equation}\n");
+    app.open(cx, &[main.parent().unwrap(), &main, &two]);
+    let outline = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        let read = |w: &Workspace, cx: &App| {
+            let outline = w.outline().read(cx);
+            outline.headings().iter().map(|h| format!("{} {}", h.number, h.title)).collect::<Vec<_>>()
+        };
+        app.workspace.read_with(cx, read)
+    };
+    let label = |key: &str, cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, _| w.label_meaning(key)).unwrap_or_default()
+    };
+    assert_eq!(outline(cx), ["2 Two"]);
+    assert_eq!(
+        (label("one", cx), label("e", cx)),
+        (fill(t(Msg::NumberSection), &[("number", &1)]), fill(t(Msg::NumberEquation), &[("number", &1)]))
+    );
+
+    // 前面的文件里加一节，还没有保存
+    app.act(cx, NextTab);
+    assert_eq!(outline(cx), ["1 One"]);
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    let at = app.text(cx).find("\\section").unwrap();
+    editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
+    app.type_text(cx, "\\section*{No}\n\\section{Zero}\n");
+    assert_eq!(outline(cx), [" No", "1 Zero", "2 One"]);
+    app.act(cx, NextTab);
+    assert_eq!(outline(cx), ["3 Two"]);
+
+    if !has_tex() {
+        return;
+    }
+    // 编号的样子改过的，编译以后就只用真的
+    app.act(cx, NextTab);
+    let at = app.text(cx).find("\\begin{document}").unwrap();
+    editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
+    app.type_text(cx, "\\renewcommand{\\thesection}{\\Roman{section}}\n");
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    cx.run_until_parked();
+    settle(cx);
+    assert_eq!(outline(cx), [" No", " Zero", " One"]);
+    assert_eq!(label("one", cx), fill(t(Msg::NumberSection), &[("number", &"II")]));
+    assert_eq!(label("e", cx), fill(t(Msg::NumberEquation), &[("number", &1)]));
+}
+
+#[gpui_kit::test]
+async fn saving_uses_the_waiting_engine(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let main = app.file(
+        "p/main.tex",
+        "\\documentclass{article}\n\\begin{document}\n\\section{One}\\label{one}See \\ref{one}.\n\\end{document}\n",
+    );
+    app.open(cx, &[main.parent().unwrap(), &main]);
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    cx.run_until_parked();
+    settle(cx);
+    let out = main.with_file_name("out");
+    // latexmk 编译过才有它
+    let record = out.join("main.fdb_latexmk");
+    assert!(record.is_file() && out.join("standby").is_dir());
+
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    let replace = |from: &str, to: &str, cx: &mut TestAppContext| {
+        let at = app.text(cx).find(from).unwrap();
+        editor.update(cx, |e, cx| e.set_selected_range(at..at + from.len(), cx));
+        app.type_text(cx, to);
+        app.act(cx, Save);
+        cx.run_until_parked();
+        settle(cx);
+        app.workspace.read_with(cx, |w, cx| w.problems().read(cx).count(overglyph_tex::log::Level::Error))
+    };
+    let time = || std::fs::metadata(out.join("main.pdf")).unwrap().modified().unwrap();
+    let before = time();
+    assert_eq!(replace("See", "Look at", cx), 0);
+    assert!(!record.exists() && time() > before, "只改文字，不用 latexmk");
+    // 接着写也一样，加小节也一样：编号事先算好了
+    let before = time();
+    assert_eq!(replace("Look at", "Hm, see", cx), 0);
+    assert!(!record.exists() && time() > before);
+    assert_eq!(replace("\\section{One}", "\\section{Zero}\\section{One}", cx), 0);
+    assert!(!record.exists());
+    assert!(std::fs::read_to_string(out.join("main.aux")).unwrap().contains("\\newlabel{one}{{2}{1}"));
+    // 页码算不出来，等着的引擎再排一遍
+    assert_eq!(replace("Hm", "\\newpage Hm\\label{hm}", cx), 0);
+    assert!(!record.exists());
+    assert!(std::fs::read_to_string(out.join("main.aux")).unwrap().contains("\\newlabel{hm}{{2}{2}"));
+
+    // 关掉加速，就结束等着的引擎，只用 latexmk
+    let waiting = || std::fs::read_dir(out.join("standby")).unwrap().count();
+    assert!(waiting() > 0);
+    app.act(cx, ToggleLatexSpeed);
+    cx.run_until_parked();
+    for _ in 0..200 {
+        if waiting() == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(waiting(), 0);
+    assert_eq!(replace("Hm", "Well", cx), 0);
+    assert!(record.exists() && waiting() == 0);
+    app.act(cx, ToggleLatexSpeed);
+    cx.run_until_parked();
+    assert_eq!(replace("Well", "Now", cx), 0);
+    assert_eq!(replace("Now", "Then", cx), 0);
+    assert!(!record.exists(), "打开又能用");
+    assert_eq!(replace("Then", "\\oops", cx), 1, "写错了照样会说");
+}
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git").current_dir(dir).args(args).output().unwrap();
     assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
@@ -1893,6 +2019,77 @@ async fn previews_can_have_their_own_window(cx: &mut TestAppContext) {
     assert_eq!(app.groups(cx), [2, 2]);
 }
 
+/// 拆出来的窗口下次打开项目时还在：同一个窗口里的还在一起，位置不变；PDF 等到显示时才放过去。
+#[gpui_kit::test]
+async fn own_windows_come_back(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let Projects { a, b, .. } = app.projects();
+    for name in ["one.md", "two.md", "three.md"] {
+        std::fs::write(a.join(name), name).unwrap();
+    }
+    let pdf = a.join("main.pdf");
+    std::fs::write(&pdf, "not really").unwrap();
+    app.open(cx, &[&a, &a.join("one.md"), &a.join("two.md"), &a.join("three.md"), &pdf]);
+    let ids = app.workspace.read_with(cx, |w, _| w.tabs().iter().map(|tab| tab.entity_id()).collect::<Vec<_>>());
+    take_out(&app, cx, ids[0]);
+    app.update(cx, |w, _, cx| {
+        w.dock().clone().update(cx, |dock, cx| dock.move_after(ids[1], ids[0], cx));
+    });
+    app.update(cx, |w, _, cx| w.dock().clone().update(cx, |dock, cx| dock.select(ids[0], cx)));
+    let shown_pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].entity_id());
+    take_out(&app, cx, shown_pdf);
+    assert_eq!(app.groups(cx), [1, 2, 1]);
+    let places = |cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| {
+            let dock = w.dock().read(cx);
+            dock.groups(cx).into_iter().filter_map(|group| dock.out_place(group.out?, cx)).collect::<Vec<_>>()
+        })
+    };
+    let before = places(cx);
+    assert_eq!(before.len(), 2);
+
+    // 换到别的项目，它们关掉；换回来又都在
+    app.open(cx, &[&b]);
+    assert_eq!(cx.windows().len(), 1);
+    app.open(cx, &[&a]);
+    assert_eq!(app.names(cx), ["one.md", "two.md", "three.md"]);
+    assert_eq!(app.groups(cx), [1, 2]);
+    // 还没有显示 PDF 就又走了，也不会忘
+    app.open(cx, &[&b]);
+    app.open(cx, &[&a]);
+    app.open(cx, &[&pdf]);
+    assert_eq!(app.groups(cx), [1, 2, 1]);
+    assert_eq!(places(cx), before);
+    let shown = app.workspace.read_with(cx, |w, cx| {
+        let id = w.dock().read(cx).groups(cx)[1].shown;
+        w.tabs().iter().find(|tab| Some(tab.entity_id()) == id).map(|tab| tab.read(cx).name().to_string())
+    });
+    assert_eq!(shown.as_deref(), Some("one.md"));
+
+    // 用户放回主窗口的，下次就在主窗口
+    app.update(cx, |w, _, cx| {
+        w.dock().clone().update(cx, |dock, cx| {
+            let out = dock.groups(cx)[1].out.unwrap();
+            dock.bring_back(out, cx);
+        });
+    });
+    app.open(cx, &[&b]);
+    app.open(cx, &[&a]);
+    assert_eq!(app.groups(cx), [3]);
+
+    // 刚拆出来就关掉程序，也记得
+    take_out_last(&app, cx);
+    let saved = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<Session>().project(&a).unwrap().outs.len());
+    assert_eq!(saved(cx), 1, "PDF 的窗口");
+    assert!(VisualTestContext::from_window(app.window, cx).simulate_close());
+    assert_eq!(saved(cx), 2);
+}
+
+fn take_out_last(app: &App0, cx: &mut TestAppContext) {
+    let id = app.workspace.read_with(cx, |w, _| w.tabs().last().unwrap().entity_id());
+    take_out(app, cx, id);
+}
+
 /// 真的启动 Python：运行正文里的代码，变量留着，光标往下走，焦点不离开正文。
 #[gpui_kit::test]
 async fn runs_code_in_a_console(cx: &mut TestAppContext) {
@@ -1965,6 +2162,103 @@ async fn runs_code_in_a_console(cx: &mut TestAppContext) {
     assert!(front(cx, problems) && open(cx));
     app.act(cx, ToggleProblems);
     assert!(!open(cx));
+}
+
+/// 控制台画了图就显示在预览区，不抢焦点；再画的接在后面，改过的换掉原来的。
+#[gpui_kit::test]
+async fn shows_plots_beside_the_text(cx: &mut TestAppContext) {
+    use overglyph::console::ConsoleEvent;
+    use overglyph_terminal::plots::Plot;
+
+    let app = App0::new(cx);
+    let root = app.dir.path().join("项目");
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("a.py");
+    std::fs::write(&path, "x = 1\n").unwrap();
+    cx.update(|cx| cx.global_mut::<Session>().trust(&root)).unwrap();
+    app.open(cx, &[&root, &path]);
+    app.act(cx, NewShell);
+    let end = std::time::Instant::now() + Duration::from_secs(40);
+    let until = |cx: &mut TestAppContext, what: &str, done: &dyn Fn(&mut TestAppContext) -> bool| {
+        while !done(cx) {
+            assert!(std::time::Instant::now() < end, "没有等到：{what}");
+            std::thread::sleep(Duration::from_millis(20));
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.update_window(app.window, |_, window, _| window.refresh()).unwrap();
+            cx.run_until_parked();
+        }
+    };
+    until(cx, "终端", &|cx| app.workspace.read_with(cx, |w, _| !w.consoles().is_empty()));
+    let console = app.workspace.read_with(cx, |w, _| w.consoles()[0].clone());
+    app.act(cx, ShowTerminal);
+    let draw = |cx: &mut TestAppContext, plots: &[(u32, u32, u32)]| {
+        let plot = |&(number, width, height): &(u32, u32, u32)| {
+            let mut png = std::io::Cursor::new(vec![]);
+            image::RgbaImage::new(width, height).write_to(&mut png, image::ImageFormat::Png).unwrap();
+            Plot { number, png: png.into_inner() }
+        };
+        let plots = plots.iter().map(plot).collect();
+        console.update(cx, |_, cx| cx.emit(ConsoleEvent::Plotted(plots)));
+        cx.run_until_parked();
+    };
+    let view = |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, _| w.plots().cloned());
+    let position = |cx: &mut TestAppContext| view(cx).unwrap().read_with(cx, |v, _| v.position());
+    let drawn = |cx: &mut TestAppContext| view(cx)?.read_with(cx, |v, _| v.drawn());
+
+    assert!(view(cx).is_none());
+    draw(cx, &[(1, 40, 20)]);
+    assert_eq!(position(cx), (0, 1));
+    until(cx, "小图按原来的大小", &|cx| drawn(cx) == Some((40, 20)));
+    draw(cx, &[(2, 4000, 2000), (3, 60, 30)]);
+    assert_eq!(position(cx), (2, 3));
+    until(cx, "第三张", &|cx| drawn(cx) == Some((60, 30)));
+    draw(cx, &[(2, 4000, 1000)]);
+    assert_eq!(position(cx), (1, 3), "回到更新的那一张");
+    until(cx, "大图缩小，比例不变", &|cx| drawn(cx).is_some_and(|(w, h)| w < 4000 && (w - h * 4).abs() <= 4));
+    let id = view(cx).unwrap().entity_id();
+    assert!(app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_shown(id, cx)));
+    let focused = cx.update_window(app.window, |_, window, cx| view_focus(&app, window, cx)).unwrap();
+    assert!(!focused, "焦点不动");
+    // 复制的是原来的图，不是缩小以后的
+    view(cx).unwrap().update(cx, |view, cx| view.copy(cx));
+    let copied = cx.read_from_clipboard().and_then(|item| match item.into_entries().next() {
+        Some(ClipboardEntry::Image(image)) => image::load_from_memory(&image.bytes).ok(),
+        _ => None,
+    });
+    assert_eq!(copied.map(|image| (image.width(), image.height())), Some((4000, 1000)));
+}
+
+fn view_focus(app: &App0, window: &Window, cx: &gpui_kit::App) -> bool {
+    app.workspace.read(cx).plots().unwrap().focus_handle(cx).is_focused(window)
+}
+
+/// 预览里的大照片缩小以后才放进内存；文件变了就换成新的。
+#[gpui_kit::test]
+async fn shows_photos_at_the_size_of_the_preview(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let (path, photo) = (app.dir.path().join("a.md"), app.dir.path().join("照 片.jpg"));
+    std::fs::write(&path, "# 图\n\n![说明](照%20片.jpg)\n").unwrap();
+    image::RgbImage::new(3000, 1500).save(&photo).unwrap();
+    app.open(cx, &[&path]);
+    app.act(cx, ToggleMarkdown);
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    let until = |cx: &mut TestAppContext, what: &str, done: &dyn Fn((i32, i32)) -> bool| {
+        loop {
+            let view = app.workspace.read_with(cx, |w, _| w.markdown().cloned());
+            let size = view.and_then(|v| v.read_with(cx, |v, cx| v.photos().read(cx).size(&photo)));
+            if size.is_some_and(done) {
+                return;
+            }
+            assert!(std::time::Instant::now() < end, "没有等到 {what}：{size:?}");
+            std::thread::sleep(Duration::from_millis(20));
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.update_window(app.window, |_, window, _| window.refresh()).unwrap();
+            cx.run_until_parked();
+        }
+    };
+    until(cx, "缩小的照片", &|(w, h)| w % 256 == 0 && w < 2000 && w == h * 2);
+    image::RgbImage::new(200, 50).save(&photo).unwrap();
+    until(cx, "换过的照片", &|size| size == (200, 50));
 }
 
 /// 本机平时用的 Python。

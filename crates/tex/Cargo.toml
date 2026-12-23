@@ -11,6 +11,7 @@ publish.workspace = true
 flate2 = "1"
 host = { path = "../host" }
 overglyph-core = { path = "../core" }
+quicktex = { path = "../quicktex" }
 
 [dev-dependencies]
 tempfile = "3"

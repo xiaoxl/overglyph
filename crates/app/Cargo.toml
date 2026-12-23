@@ -26,6 +26,7 @@ lsp-types = "0.97"
 notify = "9.0"
 trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
 jiff = "0.2"
+fast_image_resize = "6"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "tiff"] }
 overglyph-core = { path = "../core" }
 overglyph-git = { path = "../git" }

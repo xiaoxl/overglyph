@@ -632,12 +632,14 @@ impl Render for Outline {
                 cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                     range
                         .map(|ix| {
-                            let Heading { level, title, line } = this.headings[ix].clone();
+                            let Heading { level, title, line, number } = this.headings[ix].clone();
+                            let number = (!number.is_empty())
+                                .then(|| div().flex_none().text_color(cx.theme().muted_foreground).child(number));
                             ListItem::new(ix)
                                 .py_0p5()
                                 .pl(px(8. + 12. * f32::from(level - top)))
                                 .text_sm()
-                                .child(div().truncate().child(title))
+                                .child(h_flex().gap_1p5().children(number).child(div().truncate().child(title)))
                                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(GoToLine(line))))
                         })
                         .collect()

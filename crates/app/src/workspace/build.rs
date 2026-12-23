@@ -4,8 +4,8 @@ use std::time::Instant;
 
 use overglyph_core::language::Language;
 use overglyph_quarto as quarto;
-use overglyph_tex::build;
 use overglyph_tex::log::Problem;
+use overglyph_tex::quicktex::{self, Mode};
 use overglyph_tex::synctex::SyncTex;
 
 use super::*;
@@ -39,21 +39,20 @@ enum Stopped {
     Because(String),
 }
 
-fn latex(main: &Path, engine: Option<Engine>, usual: Engine, cancel: &Cancel) -> Result<Built, Stopped> {
-    let output = build::run(main, target::engine(main, engine, usual), cancel).map_err(|e| match e {
-        build::Failure::NoLatexmk => Stopped::Because(t(Msg::NoticeNoLatexmk).to_owned()),
-        build::Failure::NoPerl => Stopped::Because(t(Msg::NoticeNoPerl).to_owned()),
-        build::Failure::Cancelled => Stopped::Cancelled,
-        build::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
-    })?;
-    Ok(Built {
-        ok: output.ok,
-        result: output.pdf,
-        log: output.log,
-        problems: output.problems,
-        sync: None,
-        no_jupyter: false,
-    })
+fn stopped(failure: quicktex::Failure) -> Stopped {
+    match failure {
+        quicktex::Failure::NoLatexmk => Stopped::Because(t(Msg::NoticeNoLatexmk).to_owned()),
+        quicktex::Failure::NoPerl => Stopped::Because(t(Msg::NoticeNoPerl).to_owned()),
+        quicktex::Failure::Cancelled => Stopped::Cancelled,
+        quicktex::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
+    }
+}
+
+impl From<quicktex::Output> for Built {
+    fn from(output: quicktex::Output) -> Self {
+        let quicktex::Output { ok, pdf, log, problems, .. } = output;
+        Built { ok, result: pdf, log, problems, sync: None, no_jupyter: false }
+    }
 }
 
 fn render(input: &Path, to: Option<&str>, vars: &quarto::Vars, cancel: &Cancel) -> Result<Built, Stopped> {
@@ -227,14 +226,18 @@ impl Workspace {
             if !started.unwrap_or(false) {
                 return;
             }
+            let engine = target::engine(&main, chosen, usual);
+            if matches!(job, Job::Latex) {
+                let latex = overglyph_tex::job(&main, engine);
+                return Self::build_latex(&this, latex, asked, cancel, cx).await;
+            }
             let page = matches!(job, Job::Quarto { .. }).then(|| main.clone());
             let result = cx.background_spawn({
                 let cancel = cancel.clone();
                 async move {
                     match job {
-                        Job::Latex => latex(&main, chosen, usual, &cancel),
                         Job::Quarto { to, .. } => render(&main, to.as_deref(), &vars, &cancel),
-                        Job::Page(_) => Err(Stopped::Cancelled),
+                        Job::Latex | Job::Page(_) => Err(Stopped::Cancelled),
                     }
                 }
             });
@@ -252,12 +255,79 @@ impl Workspace {
                         this.render_time = Some((path, started.elapsed()));
                     }
                     this.built(result, asked, window, cx);
-                    if std::mem::take(&mut this.build_again) {
-                        // 等这一步的任务结束，新的才能接着跑
-                        cx.defer_in(window, |this, window, cx| this.build(false, window, cx));
-                    }
+                    this.catch_up(window, cx);
                 }
             });
+        });
+    }
+
+    /// 编译时又保存过，再来一次。
+    fn catch_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.build_again) {
+            // 等这一步的任务结束，新的才能接着跑
+            cx.defer_in(window, |this, window, cx| this.build(false, window, cx));
+        }
+    }
+
+    /// 要不要让引擎提前准备。关掉就只用 `latexmk`。
+    pub(super) fn speeds_latex(cx: &App) -> bool {
+        let settings = cx.global::<Session>().settings();
+        settings.latex_standby && settings.auto_build
+    }
+
+    /// 编译 LaTeX。可能先给一个编号还不全对的结果，补完再给一次。
+    async fn build_latex(
+        this: &WeakEntity<Self>,
+        job: quicktex::Job,
+        asked: bool,
+        cancel: Cancel,
+        cx: &mut AsyncWindowContext,
+    ) {
+        let taken = this.update(cx, |this, cx| (this.latex.take(), Self::speeds_latex(cx)));
+        let Ok((session, keep)) = taken else { return };
+        // 用户点的总是完整地编译一遍
+        let mode = if asked { Mode::Full } else { Mode::Quick };
+        let (sender, results) = async_channel::unbounded();
+        let work = cx.background_spawn({
+            let cancel = cancel.clone();
+            async move {
+                let session = session.filter(|session| *session.job() == job);
+                let mut session = session.unwrap_or_else(|| quicktex::Session::new(job));
+                let mut ok = false;
+                let mut each = |output: quicktex::Output| {
+                    ok = output.ok;
+                    let _ = sender.try_send(Ok(output));
+                };
+                if let Err(e) = session.build(mode, keep, &cancel, &mut each) {
+                    ok = false;
+                    let _ = sender.try_send(Err(stopped(e)));
+                }
+                let evidence = session.evidence().filter(|_| ok);
+                (session, evidence)
+            }
+        });
+        while let Ok(result) = results.recv().await {
+            let _ = this.update_in(cx, |this, window, cx| {
+                // 已经有新的一次在等着，状态由它来改
+                if cancel.cancelled() {
+                    return;
+                }
+                let last = result.as_ref().map_or(true, |output| output.last);
+                this.built(result.map(Built::from), asked, window, cx);
+                if last {
+                    this.catch_up(window, cx);
+                } else {
+                    this.build = BuildState::Running;
+                }
+            });
+        }
+        let (session, evidence) = work.await;
+        // 编译时可能关掉了加速
+        let _ = this.update(cx, |this, cx| {
+            if let Some(evidence) = evidence {
+                this.numbers_built(session.job().main.clone(), evidence, cx);
+            }
+            this.latex = Self::speeds_latex(cx).then_some(session);
         });
     }
 

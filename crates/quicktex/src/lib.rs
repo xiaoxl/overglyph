@@ -1,0 +1,72 @@
+//! 加在 LaTeX 外面的一层，让反复编译同一份文档更快。不改引擎，也不改宏包，设计见 `docs/QUICKTEX.md`。
+//!
+//! 用的时候给每份文档一个 [`Session`]。它在两次编译之间让引擎提前读好宏包等着（`standby`），编译之前先把变了的编号
+//! 算好（`numbers`），拿不准时一律回到 [`latexmk`]。
+
+pub mod latexmk;
+pub mod log;
+mod naming;
+mod numbers;
+mod scan;
+mod session;
+mod standby;
+mod stops;
+
+use std::path::{Component, Path, PathBuf};
+
+pub use latexmk::Failure;
+pub use naming::{Evidence, Kind, Named, NumberedHeading, Numbers};
+pub use session::{Mode, Session};
+
+/// 编译产生的文件都放在主文件旁边的这个文件夹里。
+pub const OUT: &str = "out";
+
+/// 用哪个引擎。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engine {
+    /// LuaLaTeX。
+    LuaLatex,
+    /// XeLaTeX。
+    XeLatex,
+    /// pdfLaTeX。
+    PdfLatex,
+}
+
+impl Engine {
+    fn program(self) -> &'static str {
+        match self {
+            Engine::LuaLatex => "lualatex",
+            Engine::XeLatex => "xelatex",
+            Engine::PdfLatex => "pdflatex",
+        }
+    }
+}
+
+/// 怎么编译一份文档。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Job {
+    /// 主文件。
+    pub main: PathBuf,
+    /// `None` 时由 `latexmkrc` 决定。
+    pub engine: Option<Engine>,
+}
+
+/// 编译的结果。
+#[derive(Debug)]
+pub struct Output {
+    /// 成功了。
+    pub ok: bool,
+    /// 不会再有新的了。`false` 时编号可能还不对，正在接着编译。
+    pub last: bool,
+    /// 生成的 PDF；出错时可能是旧的，或者没有。
+    pub pdf: Option<PathBuf>,
+    /// 日志文件。
+    pub log: Option<PathBuf>,
+    /// 错误和警告。
+    pub problems: Vec<log::Problem>,
+}
+
+/// 去掉路径里的 `.`，相对路径接在 `dir` 后面。
+pub fn tidy(dir: &Path, path: &str) -> PathBuf {
+    dir.join(path).components().filter(|c| *c != Component::CurDir).collect()
+}

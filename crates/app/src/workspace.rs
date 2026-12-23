@@ -21,6 +21,7 @@ use overglyph_core::project::{self, Engine, Kind, Project, Section};
 use overglyph_core::settings::{Interface, Key, Look};
 use overglyph_core::{comment, complete, folder, outline};
 use overglyph_tex::log::Level;
+use overglyph_tex::quicktex::Evidence;
 use overglyph_tex::synctex::SyncTex;
 use overglyph_tex::target;
 
@@ -32,6 +33,7 @@ use crate::editor::{Source, Tab, TabEvent};
 use crate::find::{Find, FindEvent};
 use crate::git::{DiffView, GitPanel};
 use crate::markdown::{MarkdownEvent, MarkdownView};
+use crate::plots::{PlotsEvent, PlotsView};
 use crate::preview::{PdfEvent, PdfView};
 use crate::problems::{Problems, ProblemsEvent};
 use crate::session::Session;
@@ -54,6 +56,7 @@ mod follow;
 
 mod git;
 mod live;
+mod numbers;
 mod out;
 mod pictures;
 mod settings;
@@ -115,6 +118,7 @@ pub struct Workspace {
     /// 打开着的 PDF。
     pdfs: Vec<Entity<PdfView>>,
     markdown: Option<Entity<MarkdownView>>,
+    plots: Option<Entity<PlotsView>>,
     web: Option<Entity<WebPanel>>,
     /// Quarto 的实时预览。
     live: Option<live::Live>,
@@ -140,6 +144,8 @@ pub struct Workspace {
     build_task: Task<()>,
     /// 正在编译时又存了，编译完再来一次。
     build_again: bool,
+    /// 上次编译的 LaTeX 文档，里面有等着下一次的引擎。
+    latex: Option<overglyph_tex::quicktex::Session>,
     /// 刚按下右花括号，等它写进去。
     closing_brace: bool,
     /// 说过没有信任所以不自动编译了。
@@ -181,6 +187,10 @@ pub struct Workspace {
     /// 正在问要不要保存，不要再问一遍。
     closing: bool,
     outline_task: Option<Task<()>>,
+    /// 上次拆出来、现在还没有全部恢复的窗口。
+    outs: Vec<out::Waiting>,
+    /// 哪个主文件，和它编译出来的编号；没有编译过就是 `None`。
+    evidence: Option<(PathBuf, Option<Evidence>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -211,6 +221,7 @@ impl Workspace {
             cx.subscribe_in(&dock, window, |this, _, _: &Changed, window, cx| {
                 this.follow_moved_tab(window, cx);
                 this.remember_preview(cx);
+                this.restore_outs(window, cx);
             }),
             cx.observe_keystrokes(|this, event, window, cx| {
                 let key = &event.keystroke;
@@ -260,6 +271,7 @@ impl Workspace {
             installing: None,
             pdfs: vec![],
             markdown: None,
+            plots: None,
             web: None,
             live: None,
             rendered: None,
@@ -274,6 +286,7 @@ impl Workspace {
             cancel: Cancel::default(),
             build_task: Task::ready(()),
             build_again: false,
+            latex: None,
             closing_brace: false,
             trust_explained: false,
             opened_problems: false,
@@ -301,6 +314,8 @@ impl Workspace {
             asked_to_close: vec![],
             closing: false,
             outline_task: None,
+            outs: vec![],
+            evidence: None,
             _subscriptions: subscriptions,
         };
         if cx.global::<Session>().watch {
@@ -399,7 +414,10 @@ impl Workspace {
             };
             opened.await;
             // 不等用户回答，后面的文件先打开
-            let _ = this.update_in(cx, |this, window, cx| this.welcome_folder(window, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.files_restored(window, cx);
+                this.welcome_folder(window, cx);
+            });
             true
         })
     }
@@ -416,6 +434,8 @@ impl Workspace {
         self.cancel.cancel();
         self.build = BuildState::Idle;
         self.trust_explained = false;
+        self.evidence = None;
+        self.library.borrow_mut().numbers = std::sync::Arc::default();
         self.problems.update(cx, |problems, cx| problems.set(vec![], None, cx));
         self.rendered = None;
         self.rendered_pdfs.clear();
@@ -434,6 +454,7 @@ impl Workspace {
         if let Some(diff) = self.diff.take() {
             self.dock.update(cx, |dock, cx| dock.remove(diff.entity_id(), cx));
         }
+        self.outs = project.outs.iter().cloned().map(out::Waiting::new).collect();
         self.detect(cx);
         self.update_library(cx);
         self.refresh_git(cx);
@@ -1050,6 +1071,10 @@ impl Workspace {
         self.change_settings(&[Key::AutoBuild], |s| s.auto_build = !s.auto_build, window, cx);
     }
 
+    fn toggle_latex_speed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_settings(&[Key::LatexStandby], |s| s.latex_standby = !s.latex_standby, window, cx);
+    }
+
     /// 标签被拖到另一组以后，让它成为当前标签，可以接着编辑。
     fn follow_moved_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let groups = self.tabs.iter().filter_map(|tab| Some((tab.entity_id(), self.node_of(tab, cx)?))).collect();
@@ -1087,10 +1112,7 @@ impl Workspace {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
-            let (text, language) = tab.read_with(cx, |tab, cx| (tab.text(cx), tab.language));
-            let headings =
-                cx.background_executor().spawn(async move { outline::outline(&text.to_string(), language) }).await;
-            let _ = this.update(cx, |this, cx| this.outline.update(cx, |o, cx| o.set(headings, cx)));
+            let _ = Self::outline_now(&this, tab, cx).await;
         }));
     }
 
@@ -1117,6 +1139,7 @@ impl Workspace {
                 .folded()
                 .chain(self.outline.read(cx).is_folded().then_some(Section::Outline))
                 .collect(),
+            outs: self.out_windows(cx),
         });
         Memory { files, folder, project }
     }
@@ -1473,6 +1496,8 @@ impl Workspace {
     /// 用户要关窗口：没有没保存的就让它关，否则先问，问完自己关。
     fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.tabs.iter().any(|tab| tab.read(cx).dirty()) {
+            // 拆出来的窗口可能刚移动过
+            self.remember(window, cx);
             return true;
         }
         self.close_window(window, cx).detach();

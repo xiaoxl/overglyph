@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
 use overglyph_pdf::text::{Area, Entry, PageText, Target};
-use overglyph_pdf::{Bitmap, Document, Ready};
+use overglyph_pdf::{Bitmap, Document, Part, Ready, Want};
 use overglyph_tex::synctex::{Spot, SyncTex};
 
 use crate::actions::{CopyPdf, FindPdf, ToggleSync};
@@ -24,6 +24,8 @@ use crate::sidebar::display_name;
 
 /// 页与页之间、页与边缘之间的空隙。
 const GAP: f32 = 12.;
+/// 整页的画面最多多少像素。页面更大时，看得见的那块另外画，叠在上面。
+const WHOLE: f32 = 4e6;
 /// 100% 时一点有多少像素。
 const PIXELS_PER_POINT: f32 = 96. / 72.;
 const ZOOM: Range<f32> = 0.25..5.;
@@ -50,7 +52,9 @@ pub struct PdfView {
     pages: Vec<(f32, f32)>,
     /// 渲染好的页，和它是按多宽要的；宽度是 0 表示内容已经过时，先顶着。
     images: HashMap<usize, (u32, Arc<RenderImage>)>,
-    wanted: Vec<(usize, u32)>,
+    /// 放大时另外画的一块，叠在整页的画面上。
+    details: HashMap<usize, Detail>,
+    wanted: Vec<Want>,
     /// `None` 是适合宽度。
     zoom: Option<f32>,
     /// 正在用滚轮缩放，鼠标在面板里的位置。
@@ -77,6 +81,13 @@ pub struct PdfView {
     back: Option<Point<Pixels>>,
     _pages: Option<Task<()>>,
     _opening: Option<Task<()>>,
+}
+
+/// 放大时，一页里看得见的那块。
+struct Detail {
+    want: Want,
+    part: Part,
+    image: Arc<RenderImage>,
 }
 
 /// 搜索栏。
@@ -129,6 +140,52 @@ impl Layout {
         from..to.max(from)
     }
 
+    /// 一页在屏幕上有多少像素宽。
+    fn full_width(&self, page: usize, scale: f32) -> u32 {
+        (self.pages[page].1 * scale).round() as u32
+    }
+
+    /// 整页的画面画多宽。
+    fn whole_width(&self, page: usize, scale: f32) -> u32 {
+        let (_, w, h) = self.pages[page];
+        let most = (WHOLE * w / h.max(1.)).sqrt() as u32;
+        self.full_width(page, scale).min(most)
+    }
+
+    /// 整页的画面不够清楚时，还要画哪一块。`view` 是看得见的左、上、右、下；
+    /// `before` 里已经要过的一块还够用，就接着用。
+    fn detail(&self, page: usize, view: [f32; 4], scale: f32, before: &[Want]) -> Option<Want> {
+        let width = self.full_width(page, scale);
+        if self.whole_width(page, scale) == width {
+            return None;
+        }
+        let (top, w, h) = self.pages[page];
+        let left = self.left(page);
+        let sides = [(view[0] - left, view[2] - left, w), (view[1] - top, view[3] - top, h)];
+        // 四周多画一点，滚动时不用每次都重画
+        let area = |more: f32| {
+            let [(x, width), (y, height)] = sides.map(|(from, to, length)| {
+                let more = (to - from) * more;
+                let at = |v: f32| (v.clamp(0., length) * scale).round() as u32;
+                (at(from - more), at(to + more) - at(from - more))
+            });
+            Part { x, y, width, height }
+        };
+        let seen = area(0.);
+        if seen.width == 0 || seen.height == 0 {
+            return None;
+        }
+        let holds = |part: Part| {
+            part.x <= seen.x
+                && part.y <= seen.y
+                && part.x + part.width >= seen.x + seen.width
+                && part.y + part.height >= seen.y + seen.height
+        };
+        let same = before.iter().find(|want| want.page == page && want.width == width);
+        let same = same.filter(|want| want.part.is_some_and(holds));
+        Some(same.copied().unwrap_or(Want { page, width, part: Some(area(0.25)) }))
+    }
+
     fn left(&self, page: usize) -> f32 {
         (self.width - self.pages[page].1) / 2.
     }
@@ -164,6 +221,7 @@ impl PdfView {
             outdated: false,
             pages: vec![],
             images: HashMap::new(),
+            details: HashMap::new(),
             wanted: vec![],
             zoom: None,
             zoom_at: None,
@@ -240,6 +298,9 @@ impl PdfView {
                         for image in this.images.values_mut() {
                             image.0 = 0;
                         }
+                        for detail in this.details.values_mut() {
+                            detail.want.width = 0;
+                        }
                         // 换了文档才换接收画面的任务，否则旧的往下滚时没有人画
                         this.receive(bitmaps, cx);
                     }
@@ -271,12 +332,18 @@ impl PdfView {
 
     fn drawn(&mut self, bitmap: Bitmap, cx: &mut Context<Self>) {
         // 画的时候已经滚到别处
-        if !self.wanted.iter().any(|(page, _)| *page == bitmap.page) {
+        let want = bitmap.want;
+        let current = |wanted: &Want| wanted.page == want.page && (want.part.is_none() || *wanted == want);
+        if !self.wanted.iter().any(current) {
             return;
         }
         let Some(buffer) = image::RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.bgra) else { return };
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-        if let Some((_, old)) = self.images.insert(bitmap.page, (bitmap.wanted, image)) {
+        let old = match want.part {
+            Some(part) => self.details.insert(want.page, Detail { want, part, image }).map(|old| old.image),
+            None => self.images.insert(want.page, (want.width, image)).map(|old| old.1),
+        };
+        if let Some(old) = old {
             cx.drop_image(old, None);
         }
         cx.notify();
@@ -506,7 +573,8 @@ impl PdfView {
 
     /// 释放显卡里的画面。
     fn release(&mut self, cx: &mut App) {
-        for (_, (_, image)) in self.images.drain() {
+        let details = self.details.drain().map(|(_, detail)| detail.image);
+        for image in self.images.drain().map(|(_, (_, image))| image).chain(details) {
             cx.drop_image(image, None);
         }
         self.document = None;
@@ -657,21 +725,41 @@ impl PdfView {
         let seen = layout.visible(top..top + f32::from(bounds.size.height));
         // 前后各多准备一页；看得到的先画
         let near = seen.start.saturating_sub(1)..(seen.end + 1).min(self.pages.len());
-        let width = |page: usize| (layout.pages[page].1 * window.scale_factor()).round() as u32;
-        let wanted: Vec<_> =
-            seen.clone().chain(near.clone().filter(|p| !seen.contains(p))).map(|page| (page, width(page))).collect();
+        let scale = window.scale_factor();
+        let left = -f32::from(self.scroll.offset().x);
+        let view = [left, top, left + f32::from(bounds.size.width), top + f32::from(bounds.size.height)];
+        let details: Vec<_> = seen.clone().filter_map(|page| layout.detail(page, view, scale, &self.wanted)).collect();
+        let whole = |page: usize| Want { page, width: layout.whole_width(page, scale), part: None };
+        let before = near.clone().filter(|page| !seen.contains(page));
+        let wanted: Vec<_> = details.iter().copied().chain(seen.clone().chain(before).map(whole)).collect();
         if bounds.size.width > px(0.) && wanted != self.wanted {
-            let missing = |(page, width): &&(usize, u32)| self.images.get(page).is_none_or(|(w, _)| w != width);
-            let missing = wanted.iter().filter(missing).copied().collect();
+            let missing = |want: &&Want| match want.part {
+                Some(_) => self.details.get(&want.page).is_none_or(|detail| detail.want != **want),
+                None => self.images.get(&want.page).is_none_or(|(width, _)| *width != want.width),
+            };
+            let mut missing: Vec<_> = wanted.iter().filter(missing).copied().collect();
+            // 一页什么都没有时先画整页，免得放大以后四周是空白
+            missing.sort_by_key(|want| match want.part {
+                Some(_) => u8::from(!self.images.contains_key(&want.page)),
+                None => {
+                    if seen.contains(&want.page) {
+                        0
+                    } else {
+                        2
+                    }
+                }
+            });
             if let Some(document) = &self.document {
                 document.want(missing);
                 self.wanted = wanted;
             }
             let far: Vec<_> = self.images.keys().filter(|page| !near.contains(*page)).copied().collect();
-            for page in far {
-                if let Some((_, image)) = self.images.remove(&page) {
-                    cx.drop_image(image, Some(window));
-                }
+            let far = far.into_iter().filter_map(|page| self.images.remove(&page)).map(|(_, image)| image);
+            let unused: Vec<_> =
+                self.details.keys().filter(|page| !details.iter().any(|want| want.page == **page)).copied().collect();
+            let unused = unused.into_iter().filter_map(|page| self.details.remove(&page)).map(|detail| detail.image);
+            for image in far.chain(unused) {
+                cx.drop_image(image, Some(window));
             }
         }
         (layout, near)
@@ -776,6 +864,17 @@ impl PdfView {
             .overflow_hidden()
             .bg(white())
             .children(self.images.get(&page).map(|(_, image)| img(image.clone()).size_full()))
+            .children(self.details.get(&page).filter(|detail| detail.want.width > 0).map(|detail| {
+                // 正在缩放时，旧的跟着变大变小
+                let scale = w / detail.want.width as f32;
+                let Part { x, y, width, height } = detail.part;
+                img(detail.image.clone())
+                    .absolute()
+                    .left(px(x as f32 * scale))
+                    .top(px(y as f32 * scale))
+                    .w(px(width as f32 * scale))
+                    .h(px(height as f32 * scale))
+            }))
             .children(marks)
             .children(found)
             .children(selected)
@@ -877,7 +976,7 @@ impl Render for PdfView {
 
 #[cfg(test)]
 mod tests {
-    use super::Layout;
+    use super::{Layout, Part};
 
     #[test]
     fn layout_keeps_the_place() {
@@ -898,5 +997,27 @@ mod tests {
         assert_eq!(big.scale, 4.);
         assert_eq!(fit.carry(&big, 12. + 50., 12. + 100.), (12. + 100., 12. + 200.), "放大以后还是同一个地方");
         assert_eq!(fit.carry(&Layout::new(&pages[..1], None, 224.), 5., 700.), (5., 700.));
+    }
+
+    #[test]
+    fn only_the_visible_part_is_drawn_when_enlarged() {
+        // A4，适合宽度时整页画就够清楚
+        let pages = [(600., 800.); 2];
+        let fit = Layout::new(&pages, None, 1000.);
+        assert_eq!(fit.detail(0, [0., 0., 1000., 800.], 1., &[]), None);
+        assert_eq!(fit.whole_width(0, 1.), 976);
+
+        let big = Layout::new(&pages, Some(5.), 1000.);
+        assert_eq!(big.full_width(0, 1.), 4000);
+        assert_eq!(big.whole_width(0, 1.), 1732, "整页的画面有上限");
+        let want = big.detail(0, [1012., 2012., 2012., 2812.], 1., &[]).unwrap();
+        assert_eq!((want.page, want.width), (0, 4000));
+        assert_eq!(want.part, Some(Part { x: 750, y: 1800, width: 1500, height: 1200 }));
+        let again = |left: f32, top: f32| big.detail(0, [left, top, left + 1000., top + 800.], 1., &[want]).unwrap();
+        assert_eq!(again(1200., 2100.), want, "滚一点不用重画");
+        assert_ne!(again(1300., 2100.), want);
+        let corner = big.detail(0, [0., 0., 1000., 800.], 1., &[]).unwrap().part.unwrap();
+        assert_eq!((corner.x, corner.y, corner.width, corner.height), (0, 0, 1238, 988), "不超出页面");
+        assert_eq!(big.detail(1, [0., 0., 1000., 800.], 1., &[]), None, "看不见的页");
     }
 }
