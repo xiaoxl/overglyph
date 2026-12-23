@@ -20,6 +20,7 @@ use overglyph_core::language::Language;
 use overglyph_core::recovery::Draft;
 
 use crate::complete::{Completer, Library, Place};
+use crate::picture::is_picture;
 use crate::preview::mark_color;
 use crate::session::Session;
 use crate::settings::tab_size;
@@ -48,6 +49,40 @@ impl LineDecorationProvider for Marks {
     }
 }
 
+/// 粘贴进来的一张图片。
+#[derive(Clone)]
+pub enum Pasted {
+    /// 截图之类，只有内容。
+    Image(Image),
+    /// 在文件管理器里复制的文件。
+    File(PathBuf),
+}
+
+/// 剪贴板里的图片；同时有文字时（例如从 Word 复制的）算文字。
+fn pictures(item: &ClipboardItem) -> Vec<Pasted> {
+    let entries = item.entries();
+    if entries.iter().any(|entry| matches!(entry, ClipboardEntry::String(text) if !text.text().is_empty())) {
+        return vec![];
+    }
+    let mut found = vec![];
+    for entry in entries {
+        match entry {
+            ClipboardEntry::Image(image) => found.push(Pasted::Image(image.clone())),
+            ClipboardEntry::ExternalPaths(paths) if paths.paths().iter().all(|path| is_picture(path)) => {
+                found.extend(paths.paths().iter().cloned().map(Pasted::File));
+            }
+            _ => {}
+        }
+    }
+    // 从文件管理器复制的，文件比缩略图可靠
+    if found.iter().any(|one| matches!(one, Pasted::File(_))) {
+        found.retain(|one| matches!(one, Pasted::File(_)));
+    } else {
+        found.truncate(1);
+    }
+    found
+}
+
 /// 标签向窗口报告的事。
 pub enum TabEvent {
     /// 编辑器得到焦点。
@@ -58,6 +93,8 @@ pub enum TabEvent {
     Changed,
     /// 用户点了关闭。
     Close,
+    /// 粘贴了图片。
+    Pictures(Vec<Pasted>),
     /// 停止输入一会儿了，可以自动保存。
     AutoSave,
     /// 用户要改这个参考文件。
@@ -464,10 +501,17 @@ impl Render for Tab {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(TabEvent::AllowEdit))),
                 )
         });
+        let takes = matches!(self.language, Language::Latex | Language::Markdown | Language::Quarto) && !self.locked();
+        let this = cx.weak_entity();
+        let paste = move |item: &ClipboardItem, _: &mut Window, cx: &mut App| {
+            let found = if takes { pictures(item) } else { vec![] };
+            !found.is_empty() && this.update(cx, |_, cx| cx.emit(TabEvent::Pictures(found))).is_ok()
+        };
         let editor = div().flex_1().min_h_0().child(
             Editor::new(&self.editor)
                 .bordered(false)
                 .readonly(self.locked())
+                .on_paste(paste)
                 .h(relative(1.))
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_size(cx.theme().mono_font_size),

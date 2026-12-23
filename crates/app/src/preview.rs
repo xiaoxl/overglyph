@@ -9,11 +9,12 @@ use std::sync::Arc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
+use gpui_kit::component::list::ListItem;
 use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
-use overglyph_pdf::text::{Area, PageText, Target};
+use overglyph_pdf::text::{Area, Entry, PageText, Target};
 use overglyph_pdf::{Bitmap, Document, Ready};
 use overglyph_tex::synctex::{Spot, SyncTex};
 
@@ -65,6 +66,11 @@ pub struct PdfView {
     /// 选中的文字：页和文字里的位置。
     selected: Option<(usize, Range<usize>)>,
     find: Option<FindBar>,
+    /// 文档自带的目录，和要不要显示它。
+    outline: Vec<Entry>,
+    show_outline: bool,
+    /// 刚在目录里点的一条，和跳到的位置；再滚动就不算了。
+    chosen: Option<(usize, Point<Pixels>)>,
     /// 鼠标在链接上。
     on_link: bool,
     /// 点链接之前的位置。
@@ -169,6 +175,9 @@ impl PdfView {
             texts: HashMap::new(),
             selected: None,
             find: None,
+            outline: vec![],
+            show_outline: false,
+            chosen: None,
             on_link: false,
             back: None,
             _pages: None,
@@ -249,6 +258,10 @@ impl PdfView {
                 let update = this.update(cx, |this, cx| match ready {
                     Ready::Image(bitmap) => this.drawn(bitmap, cx),
                     Ready::Text(page, text) => this.read(page, text, cx),
+                    Ready::Outline(outline) => {
+                        this.outline = outline;
+                        cx.notify();
+                    }
                 });
                 if update.is_err() {
                     return;
@@ -328,6 +341,75 @@ impl PdfView {
         self.find = None;
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// 文档自带的目录。
+    pub fn outline(&self) -> &[Entry] {
+        &self.outline
+    }
+
+    /// 已经往下滚了多少。
+    pub fn place(&self) -> f32 {
+        -f32::from(self.scroll.offset().y)
+    }
+
+    /// 显示或收起目录。
+    pub fn toggle_outline(&mut self, cx: &mut Context<Self>) {
+        self.show_outline = !self.show_outline;
+        cx.notify();
+    }
+
+    /// 跳到目录里的一条。
+    pub fn go_to_entry(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(target) = self.outline.get(ix).and_then(|entry| entry.target.clone()) {
+            self.follow(target, cx);
+            self.chosen = Some((ix, self.scroll.offset()));
+        }
+    }
+
+    /// 正在看目录里的哪一条：刚点的，或者最后一个已经滚到上半部分的。
+    fn current_entry(&self, layout: &Layout) -> Option<usize> {
+        // 靠近末尾的滚不到上半部分
+        if let Some((ix, at)) = self.chosen.filter(|(ix, _)| *ix < self.outline.len())
+            && at == self.scroll.offset()
+        {
+            return Some(ix);
+        }
+        let line = f32::from(self.scroll.bounds().size.height) / 3. - f32::from(self.scroll.offset().y);
+        let above = |entry: &Entry| match entry.target {
+            Some(Target::Page(page, y)) => {
+                layout.pages.get(page).is_some_and(|(top, ..)| top + y * layout.scale <= line)
+            }
+            _ => false,
+        };
+        self.outline.iter().rposition(above)
+    }
+
+    fn outline_panel(&self, layout: &Layout, cx: &mut Context<Self>) -> impl IntoElement {
+        let current = self.current_entry(layout);
+        let rows = move |this: &mut Self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>| {
+            let row = |ix: usize| {
+                let entry = &this.outline[ix];
+                ListItem::new(ix)
+                    .w_full()
+                    .py_0p5()
+                    .pl(px(8. + 12. * f32::from(entry.level.min(8))))
+                    .text_sm()
+                    .selected(current == Some(ix))
+                    .child(div().truncate().child(entry.title.clone()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.go_to_entry(ix, cx)))
+            };
+            range.map(row).collect::<Vec<_>>()
+        };
+        div()
+            .flex_none()
+            .w(px(200.))
+            .max_w(relative(0.4))
+            .h_full()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
+            .child(uniform_list("pdf-outline", self.outline.len(), cx.processor(rows)).size_full())
     }
 
     /// 找到了几处，现在是第几处。
@@ -608,6 +690,10 @@ impl PdfView {
             .border_b_1()
             .border_color(cx.theme().border)
             .text_xs()
+            .when(!self.outline.is_empty(), |bar| {
+                let button = button("pdf-outline").label(t(Msg::PdfOutline)).selected(self.show_outline);
+                bar.child(button.on_click(cx.listener(|this, _, _, cx| this.toggle_outline(cx))))
+            })
             .child(div().text_color(muted).child(format!("{seen} / {}", self.pages.len())))
             .when(self.outdated, |d| d.child(div().px_2().text_color(cx.theme().warning).child(t(Msg::PdfOutdated))))
             .when_some(self.back, |bar, back| {
@@ -765,38 +851,42 @@ impl Render for PdfView {
             |_, _, _, _| {},
         );
         let bar = self.find.as_ref().map(|find| self.find_bar(find, cx).into_any_element());
+        let show = self.show_outline && !self.outline.is_empty();
+        let outline = show.then(|| self.outline_panel(&layout, cx).into_any_element());
         base.child(self.toolbar(seen, cx)).children(bar).child(
-            div().relative().flex_1().min_h_0().child(measure.absolute().size_full()).child(
-                div()
-                    .id("pdf-pages")
-                    .size_full()
-                    .overflow_scroll()
-                    .track_scroll(&self.scroll)
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
-                    .on_mouse_move(cx.listener(Self::mouse_move))
-                    .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
-                    .map(|pages| if self.on_link { pages.cursor_pointer() } else { pages.cursor_text() })
-                    .child(
-                        div()
-                            .relative()
-                            .w(px(layout.width))
-                            .h(px(layout.height))
-                            .children(pages)
-                            // 按住 Ctrl 滚动是缩放。里面的先收到，外面就不会再滚动
-                            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                                if event.modifiers.secondary(cx) {
-                                    // 一格是 10%，不管系统设成一格滚几行
-                                    let steps = match event.delta {
-                                        ScrollDelta::Lines(by) | ScrollDelta::Pages(by) => by.y.clamp(-1., 1.),
-                                        ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 50.,
-                                    };
-                                    let at = event.position - this.scroll.bounds().origin;
-                                    this.zoom_at = Some(point(at.x.into(), at.y.into()));
-                                    this.zoom_by(1.1f32.powf(steps), cx);
-                                    cx.stop_propagation();
-                                }
-                            })),
-                    ),
+            div().flex().flex_1().min_h_0().children(outline).child(
+                div().relative().flex_1().min_w_0().h_full().child(measure.absolute().size_full()).child(
+                    div()
+                        .id("pdf-pages")
+                        .size_full()
+                        .overflow_scroll()
+                        .track_scroll(&self.scroll)
+                        .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                        .on_mouse_move(cx.listener(Self::mouse_move))
+                        .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+                        .map(|pages| if self.on_link { pages.cursor_pointer() } else { pages.cursor_text() })
+                        .child(
+                            div()
+                                .relative()
+                                .w(px(layout.width))
+                                .h(px(layout.height))
+                                .children(pages)
+                                // 按住 Ctrl 滚动是缩放。里面的先收到，外面就不会再滚动
+                                .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                                    if event.modifiers.secondary(cx) {
+                                        // 一格是 10%，不管系统设成一格滚几行
+                                        let steps = match event.delta {
+                                            ScrollDelta::Lines(by) | ScrollDelta::Pages(by) => by.y.clamp(-1., 1.),
+                                            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 50.,
+                                        };
+                                        let at = event.position - this.scroll.bounds().origin;
+                                        this.zoom_at = Some(point(at.x.into(), at.y.into()));
+                                        this.zoom_by(1.1f32.powf(steps), cx);
+                                        cx.stop_propagation();
+                                    }
+                                })),
+                        ),
+                ),
             ),
         )
     }

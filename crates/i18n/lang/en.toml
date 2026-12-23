@@ -104,6 +104,7 @@ folder = "Plain Folder"
 auto = "Auto-detect ({kind})"
 
 [pdf]
+outline = "Contents"
 find = "Find in PDF"
 sync = "Sync"
 fit_width = "Fit Width"
@@ -179,6 +180,10 @@ delete_detail = "You can restore it from the system trash."
 delete_ok = "Move to Trash"
 
 [notice]
+picture_unsaved = "Save this file first, so the picture has a place to go"
+picture_failed = "Could not paste the picture: {error}"
+picture_svg = "LaTeX cannot include SVG directly; convert it to PDF or PNG first"
+no_graphicx = "Picture inserted. The main file does not seem to load graphicx; add \\usepackage{graphicx} before \\begin{document}"
 open_failed = "Can't open “{name}”: {error}"
 save_failed = "Couldn't save “{name}”: {error}"
 too_large = "the file is too large"
@@ -279,6 +284,7 @@ failed = "The setting was not saved and lasts only until you quit: {error}"
 broken = "the settings file has a syntax error; fix it first"
 
 [setting]
+picture_folder = "Folder for pasted pictures, relative to the main file or the document. Screenshots go to pics/date/time.png inside it"
 language = "Interface language: auto (follow the system), zh, en"
 theme = "Appearance: auto (follow the system), light, dark"
 ui_font = "Interface font; empty means the system font"

@@ -616,7 +616,7 @@ fn rank(found: Vec<Suggestion>, typed: &str) -> Vec<Suggestion> {
 }
 
 /// 从 `from` 文件夹到 `to` 的相对路径，用 `/` 分开。
-fn relative(from: &Path, to: &Path) -> String {
+pub(crate) fn relative(from: &Path, to: &Path) -> String {
     let (a, b): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
     let same = a.iter().zip(&b).take_while(|(a, b)| a == b).count();
     let up = a[same..].iter().map(|_| "..".to_owned());

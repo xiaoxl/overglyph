@@ -81,6 +81,7 @@ pub fn help(key: Key) -> String {
         Key::AutoSaveDelay => Msg::SettingAutoSaveDelay,
         Key::AutoBuild => Msg::SettingAutoBuild,
         Key::LatexEngine => Msg::SettingLatexEngine,
+        Key::PictureFolder => Msg::SettingPictureFolder,
         Key::Preview => Msg::SettingPreview,
         Key::Sync => Msg::SettingSync,
     };

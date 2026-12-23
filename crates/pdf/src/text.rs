@@ -58,6 +58,20 @@ pub enum Target {
     Page(usize, f32),
 }
 
+/// 目录里的一条。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    /// 第几层，从 0 开始。
+    pub level: u8,
+    /// 标题。
+    pub title: String,
+    /// 指向哪里。
+    pub target: Option<Target>,
+}
+
+/// 目录最多读这么多条；坏文件里可能有环。
+const MAX_ENTRIES: usize = 20_000;
+
 /// 一页上的文字和链接。
 #[derive(Clone, Debug, Default)]
 pub struct PageText {
@@ -161,6 +175,28 @@ fn flat(text: &str) -> Vec<(usize, char)> {
     out
 }
 
+/// PDF 里给人看的文字：UTF-16、UTF-8，或者和 Latin-1 差不多的编码。
+fn decode(bytes: &[u8]) -> String {
+    let text = match bytes {
+        [0xfe, 0xff, rest @ ..] => {
+            let units: Vec<_> = rest.as_chunks::<2>().0.iter().map(|pair| u16::from_be_bytes(*pair)).collect();
+            String::from_utf16_lossy(&units)
+        }
+        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => bytes.iter().map(|byte| special(*byte).unwrap_or(char::from(*byte))).collect(),
+    };
+    text.split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// PDFDocEncoding 里和 Latin-1 不同的常用字。
+fn special(byte: u8) -> Option<char> {
+    let table = "•†‡…—–ƒ⁄‹›−‰„“”‘’‚™ﬁﬂŁŒŠŸŽıłœšž";
+    table.chars().nth(usize::from(byte.checked_sub(0x80)?))
+}
+
 /// 整份文档共用的东西。
 pub(crate) struct Reader<'a> {
     cache: InterpreterCache<'a>,
@@ -175,6 +211,33 @@ impl<'a> Reader<'a> {
         let ids = pdf.pages().iter().enumerate();
         let pages = ids.filter_map(|(i, page)| Some((page.raw().obj_id()?, i))).collect();
         Reader { cache: InterpreterCache::new(), pages, names: None, pdf }
+    }
+
+    /// 文档自带的目录。
+    pub(crate) fn outline(&mut self) -> Vec<Entry> {
+        let xref = self.pdf.xref();
+        let root = xref.get::<Dict<'_>>(xref.root_id()).and_then(|root| root.get::<Dict<'_>>("Outlines"));
+        let mut left: Vec<(Dict<'_>, u8)> =
+            root.and_then(|root| root.get("First")).map(|d| (d, 0)).into_iter().collect();
+        let mut found = vec![];
+        while let Some((item, level)) = left.pop() {
+            if found.len() >= MAX_ENTRIES {
+                break;
+            }
+            let action = item.get::<Dict<'_>>("A");
+            let place = item.get::<Object<'_>>("Dest").or_else(|| action.as_ref()?.get::<Object<'_>>("D"));
+            let url = action.as_ref().and_then(|a| a.get::<Bytes<'_>>("URI"));
+            let target = match url {
+                Some(url) => Some(Target::Url(String::from_utf8_lossy(&url).into_owned())),
+                None => place.and_then(|place| self.target(place)),
+            };
+            let title = item.get::<Bytes<'_>>("Title").map(|title| decode(&title)).unwrap_or_default();
+            found.push(Entry { level, title, target });
+            // 后放的先出来：先看下一层，再看后面的
+            left.extend(item.get("Next").map(|next| (next, level)));
+            left.extend(item.get("First").map(|first| (first, level.saturating_add(1))));
+        }
+        found
     }
 
     pub(crate) fn read(&mut self, page: &'a Page<'a>) -> PageText {
@@ -374,6 +437,13 @@ impl<'a> Device<'a> for Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decodes_titles() {
+        assert_eq!(decode(b"\xfe\xff\x4e\x2d\x00 \x00\r\x65\x87"), "中 文");
+        assert_eq!(decode(b"\xef\xbb\xbf\xe4\xb8\xad"), "中");
+        assert_eq!(decode(b"\x8dx\x8e \x85 \xe9 \x93x"), "“x” – é ﬁx");
+    }
 
     #[test]
     fn finds_across_lines() {

@@ -7,6 +7,7 @@ pub mod find;
 pub mod git;
 pub mod markdown;
 pub mod math;
+pub mod picture;
 pub mod preview;
 pub mod problems;
 pub mod session;

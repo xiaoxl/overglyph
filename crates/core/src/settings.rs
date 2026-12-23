@@ -59,6 +59,8 @@ pub struct Settings {
     pub auto_build: bool,
     /// 项目和文件都没有说用哪个引擎时，用这个。
     pub latex_engine: Engine,
+    /// 粘贴的图片存在哪个文件夹，从主文件或正文所在的地方算起。
+    pub picture_folder: String,
     /// 打开 Markdown 时自动显示预览。
     pub preview: bool,
     /// 选中时标出正文和 PDF 里对应的行。
@@ -81,6 +83,7 @@ impl Default for Settings {
             auto_save_delay: 2.,
             auto_build: true,
             latex_engine: Engine::LuaLatex,
+            picture_folder: "assets".to_owned(),
             preview: true,
             sync: true,
         }
@@ -104,6 +107,7 @@ pub enum Key {
     AutoSaveDelay,
     AutoBuild,
     LatexEngine,
+    PictureFolder,
     Preview,
     Sync,
 }
@@ -167,7 +171,7 @@ impl Problem {
 
 impl Key {
     /// 所有设置，按文件里的顺序。
-    pub const ALL: [Key; 15] = [
+    pub const ALL: [Key; 16] = [
         Key::Language,
         Key::Theme,
         Key::UiFont,
@@ -181,6 +185,7 @@ impl Key {
         Key::AutoSaveDelay,
         Key::AutoBuild,
         Key::LatexEngine,
+        Key::PictureFolder,
         Key::Preview,
         Key::Sync,
     ];
@@ -201,6 +206,7 @@ impl Key {
             Key::AutoSaveDelay => "auto_save_delay",
             Key::AutoBuild => "auto_build",
             Key::LatexEngine => "latex_engine",
+            Key::PictureFolder => "picture_folder",
             Key::Preview => "preview",
             Key::Sync => "sync",
         }
@@ -231,6 +237,7 @@ impl Settings {
             Key::AutoSaveDelay => number(self.auto_save_delay),
             Key::AutoBuild => self.auto_build.into(),
             Key::LatexEngine => word(ENGINES, &self.latex_engine),
+            Key::PictureFolder => self.picture_folder.as_str().into(),
             Key::Preview => self.preview.into(),
             Key::Sync => self.sync.into(),
         }
@@ -268,6 +275,7 @@ impl Settings {
             Key::AutoSaveDelay => amount(&mut self.auto_save_delay, from, 0.5, 60.),
             Key::AutoBuild => flag(&mut self.auto_build, from),
             Key::LatexEngine => pick(&mut self.latex_engine, from, ENGINES),
+            Key::PictureFolder => text(&mut self.picture_folder, from),
             Key::Preview => flag(&mut self.preview, from),
             Key::Sync => flag(&mut self.sync, from),
         }

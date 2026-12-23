@@ -4,30 +4,35 @@ use std::process::Command;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use overglyph_pdf::text::{PageText, Target};
+use overglyph_pdf::text::{Entry, PageText, Target};
 use overglyph_pdf::{Document, Ready};
 
 const SOURCE: &str = r"\documentclass{article}
 \usepackage{hyperref}
 \begin{document}
+\section{First é}
 An efficient office workflow, see Equation~\ref{eq:a} and \href{https://example.com/x}{this page}.
 
 Second paragraph with $x^2 + y_1$ inside.
 \newpage
+\subsection{Deeper}
 \begin{equation}\label{eq:a} a = b \end{equation}
 \end{document}";
 
-fn read(bytes: Vec<u8>) -> Vec<PageText> {
+fn read(bytes: Vec<u8>) -> (Vec<PageText>, Vec<Entry>) {
     let (send, ready) = channel();
     let document = Document::open(bytes, move |r| drop(send.send(r))).unwrap();
     document.want_text();
     let mut pages = vec![PageText::default(); document.pages().len()];
-    for _ in 0..pages.len() {
-        if let Ready::Text(page, text) = ready.recv_timeout(Duration::from_secs(30)).unwrap() {
-            pages[page] = text;
+    let mut outline = vec![];
+    for _ in 0..=pages.len() {
+        match ready.recv_timeout(Duration::from_secs(30)).unwrap() {
+            Ready::Text(page, text) => pages[page] = text,
+            Ready::Outline(entries) => outline = entries,
+            Ready::Image(_) => {}
         }
     }
-    pages
+    (pages, outline)
 }
 
 #[test]
@@ -41,7 +46,10 @@ fn reads_text_and_links() {
                 return eprintln!("没有 {engine}，跳过");
             }
         }
-        let pages = read(std::fs::read(dir.path().join("a.pdf")).unwrap());
+        let (pages, outline) = read(std::fs::read(dir.path().join("a.pdf")).unwrap());
+        let titles: Vec<_> = outline.iter().map(|e| (e.level, e.title.as_str())).collect();
+        assert_eq!(titles, [(0, "First é"), (1, "Deeper")]);
+        assert!(matches!(outline[1].target, Some(Target::Page(1, y)) if y < 200.), "{outline:?}");
         let text = pages[0].text();
         assert!(text.contains("An efficient office workflow, see Equation 1 and this page."), "{engine}: {text}");
         assert!(text.contains("\nSecond paragraph with"), "{engine}: {text}");
@@ -64,7 +72,7 @@ fn reads_text_and_links() {
 fn speed() {
     let bytes = std::fs::read(std::env::var("OVERGLYPH_PDF").unwrap()).unwrap();
     let start = Instant::now();
-    let pages = read(bytes);
+    let (pages, _) = read(bytes);
     let letters: usize = pages.iter().map(|page| page.text().len()).sum();
     println!("{} 页，{letters} 字节，{:?}", pages.len(), start.elapsed());
 }

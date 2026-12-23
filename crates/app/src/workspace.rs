@@ -50,6 +50,7 @@ mod aside;
 mod build;
 mod files;
 mod git;
+mod pictures;
 mod settings;
 
 /// 编译到了哪一步。
@@ -610,6 +611,7 @@ impl Workspace {
                 cx.notify();
             }
             TabEvent::Close => this.close(vec![tab.clone()], window, cx).detach(),
+            TabEvent::Pictures(pictures) => this.paste_pictures(tab, pictures.clone(), window, cx),
             TabEvent::AutoSave => this.auto_save(tab, window, cx),
             TabEvent::AllowEdit => this.allow_edit(tab, window, cx),
         }));

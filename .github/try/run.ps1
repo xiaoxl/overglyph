@@ -76,6 +76,17 @@ $file.FullName; $text = [IO.File]::ReadAllText($file.FullName); "CRLF: " + $text
 Start-Sleep 4; Shot "12dark"
 Keys "^{TAB}" 1000; Keys "^{=}" 300; Keys "^{=}" 1500; Shot "13larger"
 Select-String -Path $file.FullName -Pattern "editor_font_size =", "theme ="
+"==== 粘贴图片"
+[IO.File]::WriteAllText($tex, "\documentclass{article}`r`n\usepackage{graphicx,hyperref}`r`n\begin{document}`r`n\section{One}`r`nWords.`r`n\newpage`r`n\section{Two}`r`n`r`n\end{document}`r`n")
+Start-Sleep 3
+[System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile("$env:RUNNER_TEMP/12dark.png"))
+Keys "^{END}{UP}{UP}" 500; Keys "^v" 2500; Keys "Shot" 500; Shot "14pasted"
+Keys "^%b" 20000
+$named = New-Object System.Collections.Specialized.StringCollection; [void]$named.Add("$env:RUNNER_TEMP\13larger.png")
+[System.Windows.Forms.Clipboard]::SetFileDropList($named)
+Keys "^{END}{UP}{UP}{END}" 500; Keys "^v" 2500
+Get-ChildItem "$dir\assets" -Recurse -File | ForEach-Object { "$($_.FullName) $($_.Length)" }
+Shot "15file"; Keys "^s" 1000; Get-Content $tex
 Stop-Process -Id $app.Id
 Get-ChildItem app | ForEach-Object { "$($_.Name) $($_.Length)" }
 "旧文件夹还在: " + (Test-Path "$env:LOCALAPPDATA\triscript\data"); Get-ChildItem "$env:LOCALAPPDATA\overglyph\data" | ForEach-Object { $_.Name }

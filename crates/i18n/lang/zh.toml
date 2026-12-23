@@ -104,6 +104,7 @@ folder = "普通文件夹"
 auto = "自动检测（{kind}）"
 
 [pdf]
+outline = "目录"
 find = "在 PDF 里搜索"
 sync = "同步"
 fit_width = "适合宽度"
@@ -179,6 +180,10 @@ delete_detail = "可以从系统的回收站里找回。"
 delete_ok = "移到回收站"
 
 [notice]
+picture_unsaved = "先保存这个文件，才知道图片该放在哪里"
+picture_failed = "没能粘贴图片：{error}"
+picture_svg = "LaTeX 不能直接插入 SVG，请先转成 PDF 或 PNG"
+no_graphicx = "图片已插入。主文件里好像没有加载 graphicx，请在 \\begin{document} 前面加上 \\usepackage{graphicx}"
 open_failed = "打不开“{name}”：{error}"
 save_failed = "没能保存“{name}”：{error}"
 too_large = "文件太大"
@@ -279,6 +284,7 @@ failed = "设置没有存下来，只在这次运行里有效：{error}"
 broken = "设置文件格式不对，请先改好"
 
 [setting]
+picture_folder = "粘贴的图片存在哪个文件夹，从主文件或正文所在的地方算起。截图放在里面的 pics/日期/时间.png"
 language = "界面语言：auto（跟着系统）、zh、en"
 theme = "明暗：auto（跟着系统）、light、dark"
 ui_font = "界面的字体，留空是系统字体"

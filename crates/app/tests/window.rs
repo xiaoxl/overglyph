@@ -5,7 +5,10 @@ use std::time::Duration;
 
 use gpui_kit::component::Placement;
 use gpui_kit::component::dock::{DockPlacement, PaneRef, PanelId};
-use gpui_kit::{Action, AnyWindowHandle, AppContext as _, Context, Entity, TestAppContext, Window, px, size};
+use gpui_kit::{
+    Action, AnyWindowHandle, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths,
+    Focusable as _, Image, ImageFormat, TestAppContext, Window, px, size,
+};
 use i18n::{Lang, Msg, t};
 use overglyph::actions::*;
 use overglyph::editor::Tab;
@@ -1340,4 +1343,96 @@ async fn builds_the_main_file_the_user_chose(cx: &mut TestAppContext) {
     app.act(cx, Build);
     settle(cx);
     assert!(root.join("out/slides.pdf").exists(), "自动：编译正在写的");
+}
+
+/// 一张 2×1 的 BMP，Windows 的截图就是这种格式。
+fn bitmap() -> Vec<u8> {
+    let mut out = b"BM".to_vec();
+    let header = [62u32, 0, 54, 40, 2, 1, 1 | 24 << 16, 0, 8, 0, 0, 0, 0];
+    out.extend(header.iter().flat_map(|n| n.to_le_bytes()));
+    out.extend([0, 0, 255, 255, 0, 0, 0, 0]);
+    out
+}
+
+#[gpui_kit::test]
+async fn pastes_pictures(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let root = app.dir.path().join("paper");
+    std::fs::create_dir_all(root.join("ch")).unwrap();
+    let main = "\\documentclass{article}\n\\begin{document}\n\\include{ch/one}\n\\end{document}\n";
+    let (main, one) = (app.file("paper/main.tex", main), app.file("paper/ch/one.tex", ""));
+    let (notes, photo) = (app.file("paper/ch/notes.md", ""), app.file("my photo.png", "png"));
+    drop(app.update(cx, |w, window, cx| w.open_folder(root.clone(), window, cx)));
+    app.open(cx, &[&main]);
+    app.open(cx, &[&one]);
+    let paste = |cx: &mut TestAppContext, item: ClipboardItem| {
+        cx.write_to_clipboard(item);
+        app.update(cx, |w, window, cx| {
+            let editor = w.active().unwrap().read(cx).editor.clone();
+            editor.focus_handle(cx).focus(window, cx);
+        });
+        app.act(cx, gpui_kit::component::input::Paste);
+        settle(cx);
+    };
+    let shot = || ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Bmp, bitmap()));
+
+    // 截图：按日期和时间存，路径从主文件算起，转成 LaTeX 能用的格式
+    paste(cx, shot());
+    let text = app.text(cx);
+    let path = text.split("\\linewidth]{").nth(1).unwrap().split('}').next().unwrap();
+    let parts: Vec<_> = path.split('/').collect();
+    assert!(matches!(parts[..], ["assets", "pics", day, time] if day.len() == 10 && time.len() == 10), "{text}");
+    assert!(std::fs::read(root.join(path)).unwrap().starts_with(b"\x89PNG"));
+    assert!(text.starts_with("\\begin{figure}") && app.dirty(cx), "{text}");
+    app.type_text(cx, "caption");
+    assert!(app.text(cx).contains("\\caption{caption}"), "光标在说明里");
+
+    // 有名字的文件：复制进 assets；Markdown 的路径从自己算起
+    app.open(cx, &[&notes]);
+    paste(cx, ClipboardItem::new_string("words".into()));
+    assert_eq!(app.text(cx), "words", "文字照常粘贴");
+    let copied = |path: &Path| ClipboardItem {
+        entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(vec![path.to_owned()].into()))],
+    };
+    paste(cx, copied(&photo));
+    assert_eq!(app.text(cx), "words![](assets/my-photo.png)");
+    assert!(root.join("ch/assets/my-photo.png").exists() && photo.exists());
+    app.act(cx, gpui_kit::component::input::SelectAll);
+    paste(cx, copied(&root.join(path)));
+    assert_eq!(app.text(cx), format!("![](../{path})"), "项目里的不再复制，选中的被换掉");
+
+    // 新文件还没有位置
+    app.act(cx, NewFile);
+    let before = app.text(cx);
+    paste(cx, shot());
+    assert_eq!(app.text(cx), before);
+}
+
+#[gpui_kit::test]
+async fn shows_the_contents_of_a_pdf(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    let source = "\\documentclass{article}\\usepackage{hyperref}\\begin{document}\n\\section{One}a\\newpage\\subsection{Two}b\\newpage c\\newpage d\n\\end{document}";
+    let path = app.file("a.tex", source);
+    for _ in 0..2 {
+        std::process::Command::new("lualatex")
+            .args(["-interaction=batchmode", "a.tex"])
+            .current_dir(app.dir.path())
+            .output()
+            .unwrap();
+    }
+    app.open(cx, &[&path.with_extension("pdf")]);
+    settle(cx);
+    settle(cx);
+    let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
+    let titles = pdf.read_with(cx, |pdf, _| pdf.outline().iter().map(|e| e.title.clone()).collect::<Vec<_>>());
+    assert_eq!(titles, ["One", "Two"]);
+    pdf.update(cx, |pdf, cx| pdf.toggle_outline(cx));
+    cx.run_until_parked();
+    let before = pdf.read_with(cx, |pdf, _| pdf.place());
+    pdf.update(cx, |pdf, cx| pdf.go_to_entry(1, cx));
+    cx.run_until_parked();
+    assert!(pdf.read_with(cx, |pdf, _| pdf.place()) > before + 100., "滚到第二页");
 }

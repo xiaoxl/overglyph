@@ -4,6 +4,7 @@
 
 pub mod text;
 
+use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
@@ -13,7 +14,7 @@ use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
-use text::{PageText, Reader};
+use text::{Entry, PageText, Reader};
 
 /// 一页最多渲染成多少像素；放得更大时把画面拉大，免得占用几百 MB。
 const MAX_PIXELS: f32 = 16e6;
@@ -38,6 +39,8 @@ pub enum Ready {
     Image(Bitmap),
     /// 一页（从 0 开始）的文字和链接。
     Text(usize, PageText),
+    /// 文档自带的目录，可能是空的。空闲时给一次。
+    Outline(Vec<Entry>),
 }
 
 #[derive(Default)]
@@ -111,19 +114,20 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
     let pages = pdf.pages();
     let _ = opened.send(Ok(pages.iter().map(|p| p.render_dimensions()).collect()));
     let mut cache = RenderCache::new();
-    let mut reader = Reader::new(&pdf);
+    let reader = RefCell::new(Reader::new(&pdf));
     // 还没有给出文字的页
     let mut unread: Vec<bool> = vec![true; pages.len()];
-    let mut read = |index: usize, unread: &mut Vec<bool>| {
+    let mut outlined = false;
+    let read = |index: usize, unread: &mut Vec<bool>| {
         if std::mem::replace(&mut unread[index], false) {
-            let text = catch_unwind(AssertUnwindSafe(|| reader.read(&pages[index])));
+            let text = catch_unwind(AssertUnwindSafe(|| reader.borrow_mut().read(&pages[index])));
             done(Ready::Text(index, text.unwrap_or_default()));
         }
     };
     loop {
         let next = {
             let mut state = shared.0.lock().unwrap();
-            let more = |state: &Wanted| state.text && unread.contains(&true);
+            let more = |state: &Wanted| !outlined || state.text && unread.contains(&true);
             while state.pages.is_empty() && !state.closed && !more(&state) {
                 state = shared.1.wait(state).unwrap();
             }
@@ -133,6 +137,12 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
             (!state.pages.is_empty()).then(|| state.pages.remove(0))
         };
         let Some((index, wanted)) = next else {
+            if !std::mem::replace(&mut outlined, true) {
+                done(Ready::Outline(
+                    catch_unwind(AssertUnwindSafe(|| reader.borrow_mut().outline())).unwrap_or_default(),
+                ));
+                continue;
+            }
             if let Some(index) = unread.iter().position(|unread| *unread) {
                 read(index, &mut unread);
             }
