@@ -1,0 +1,21 @@
+# 拆窗口的小样：自己一个工作区，不影响正式程序的依赖
+[package]
+name = "dockspike"
+description = "试 dockspace：编辑器、PDF、网页三种面板能不能拆出窗口再拖回"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
+gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
+gpui_kit_dockspace = { version = "=0.9.0", default-features = false, features = ["gpui-fast", "motion", "serde", "native-multiview"] }
+dockspace = "=0.9.0"
+overglyph = { path = "../../crates/app" }
+raw-window-handle = "0.6"
+wry = { version = "=0.57.4", default-features = false }
+
+[profile.release]
+strip = true
+
+[workspace]

@@ -1,0 +1,33 @@
+# 拆窗口的小样：在真的 Windows 上构建，用鼠标拖出、拖回，截图放在日志里
+name: Dockspike
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/dockspike.yml", ".github/try/dock.ps1", "spikes/dockspace/**"]
+
+permissions:
+  contents: read
+
+env:
+  RUSTFLAGS: -C target-feature=+crt-static
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            spikes/dockspace/target
+          key: dock-${{ hashFiles('spikes/dockspace/Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: dock-
+      - run: cargo build --release --locked
+        working-directory: spikes/dockspace
+      - name: 操作
+        shell: pwsh
+        run: .github/try/dock.ps1
