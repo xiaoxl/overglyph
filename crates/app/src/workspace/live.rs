@@ -64,7 +64,20 @@ impl Workspace {
                 return;
             }
             if Self::ask_trust(&this, &path, root, true, cx).await.unwrap_or(false) {
-                let _ = this.update_in(cx, |this, window, cx| this.start_live(&tab, path, window, cx));
+                let _ = Self::look_again(&this, cx).await;
+                // q2 的预览没有 Jupyter 时什么也不说
+                let python = tab.read_with(cx, |tab, cx| {
+                    tab.text(cx).to_string().lines().any(|line| line.trim_start().starts_with("```{python"))
+                });
+                let environment = this.read_with(cx, |this, _| this.environment().clone()).unwrap_or_default();
+                let lacks = cx.background_spawn(async move { python && environment.lacks_jupyter() }).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.explain_missing(window, cx);
+                    if lacks {
+                        this.offer_jupyter(window, cx);
+                    }
+                    this.start_live(&tab, path, window, cx);
+                });
             }
         })
         .detach();
@@ -78,7 +91,7 @@ impl Workspace {
         let folder = project.clone().or_else(|| file.parent().map(Path::to_owned)).unwrap_or_default();
         let preview = Rc::new(Preview::default());
         cx.global_mut::<Session>().watch_preview(&preview);
-        let runner = preview.runner(file.clone(), folder, to.clone());
+        let runner = preview.runner(file.clone(), folder, to.clone(), self.quarto_vars(&file));
         let (send, events) = async_channel::unbounded();
         // 会一直运行，不占用公用的后台线程
         std::thread::spawn(move || {
@@ -109,6 +122,15 @@ impl Workspace {
         cx.notify();
     }
 
+    /// 环境换了，正在运行的还用着旧的，重新启动。
+    pub(super) fn restart_live(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(file) = self.live.as_ref().map(|live| live.file.clone()) else { return };
+        let tab = self.tabs.iter().find(|tab| tab.read(cx).path.as_ref() == Some(&file)).cloned();
+        if let Some(tab) = tab {
+            self.start_live(&tab, file, window, cx);
+        }
+    }
+
     fn live_ready(&mut self, tool: Tool, url: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(live) = &mut self.live else { return };
         live.ready = Some((tool, url.clone()));
@@ -120,6 +142,10 @@ impl Workspace {
     }
 
     fn live_ended(&mut self, ended: Result<String, Failure>, window: &mut Window, cx: &mut Context<Self>) {
+        let no_jupyter = matches!(&ended, Ok(said) if overglyph_quarto::needs_jupyter(said));
+        if no_jupyter && self.found.environment.missing.is_empty() {
+            self.offer_jupyter(window, cx);
+        }
         let text = match ended {
             // 实时预览不做 PDF，不会覆盖
             Err(Failure::Cancelled | Failure::Overwrites(_)) => return,

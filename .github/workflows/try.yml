@@ -13,7 +13,7 @@ permissions:
 jobs:
   try:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       # 这次的脚本要不要 TeX 和 Quarto
       TOOLS: "false"
@@ -24,7 +24,7 @@ jobs:
         with:
           name: Overglyph-windows-x64
           path: app
-          run-id: 51262286979
+          run-id: 51315264014
           github-token: ${{ github.token }}
       - name: 安装 arf 和 IPython
         shell: pwsh
@@ -42,12 +42,40 @@ jobs:
           $bin = (Get-ChildItem C:/tools/arf/bin -Recurse -Filter arf.exe | Select-Object -First 1).DirectoryName
           if (-not $bin) { throw "没有 arf" }
           $bin >> $env:GITHUB_PATH
-      - name: 终端的测试
+      - name: 安装 uv、Quarto 1 和 R 的包
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install --quiet uv
+          "$env:CONDA/condabin" >> $env:GITHUB_PATH
+          $assets = (Invoke-RestMethod https://api.github.com/repos/quarto-dev/quarto-cli/releases/latest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }).assets
+          $pick = $assets | Where-Object { $_.name -match '-win\.zip$' } | Select-Object -First 1
+          curl.exe -fsSL -o quarto.zip $pick.browser_download_url
+          if ($LASTEXITCODE) { throw "下载失败" }
+          7z x quarto.zip -oC:/tools/quarto -y | Select-Object -Last 2
+          Rscript -e "install.packages(c('renv', 'knitr', 'rmarkdown', 'reticulate'), repos = 'https://cloud.r-project.org', type = 'binary', quiet = TRUE)"
+          python -m venv C:/q2
+          C:/q2/Scripts/pip.exe install --quiet quarto2
+          New-Item -ItemType Directory C:/tools/q2 | Out-Null
+          Copy-Item C:/q2/Scripts/q2.exe C:/tools/q2/
+      - name: 终端和环境的测试
         shell: pwsh
         continue-on-error: true
         run: |
           "==== plain"
           cargo test -p overglyph-terminal --test real -- --nocapture --test-threads 1
+          cargo test -p overglyph --test environments --no-run
+          $old = $env:PATH
+          $quarto = (Get-ChildItem C:/tools/quarto -Recurse -Filter quarto.exe | Select-Object -First 1).DirectoryName
+          foreach ($tool in @($quarto)) {
+            $env:PATH = "$tool;$old"
+            foreach ($kind in "uv", "conda") {
+              "==== $kind $tool"
+              $env:OVERGLYPH_ENVIRONMENTS = $kind
+              cargo test --quiet -p overglyph --test environments -- $kind --exact --nocapture
+            }
+          }
       - name: 安装 TeX
         if: env.TOOLS == 'true'
         shell: pwsh

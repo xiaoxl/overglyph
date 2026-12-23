@@ -77,35 +77,30 @@ function Open-Web {
 }
 
 "==== plain"
-$dir = "C:\work\run"; New-Item -ItemType Directory -Force $dir | Out-Null
-[IO.File]::WriteAllText("$dir\a.qmd", (@(
-  '```{r}', 'x <- c(1, 4, 9)', 'f <- function(a) {', '  b <- sqrt(a)', '', '  sum(b)', '}', 'f(x)', 'head(mtcars, 3)', '```', '',
-  '```{python}', 'words = ["终端", "python"]', 'for word in words:', '    print(word, len(word))', '', 'def g(a):', '    b = a + 1', '', '    return b * 2', 'g(20)', '```', '') -join "`n"))
+$dir = "C:\work\环境 one"; New-Item -ItemType Directory -Force $dir | Out-Null
+Push-Location $dir; uv init --quiet --bare --name paper; uv add --quiet ipython; Pop-Location
+[IO.File]::WriteAllText("$dir\a.qmd", "---`ntitle: 环境`nformat: html`n---`n`n``````{python}`nimport sys`nprint(sys.prefix)`n```````n")
 New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\overglyph\data" | Out-Null
 [IO.File]::WriteAllText("$env:LOCALAPPDATA\overglyph\data\state.json", '{"lang":"zh"}')
-function Start-App($exe) {
-  $script:app = Start-Process $exe -ArgumentList $dir, "$dir\a.qmd" -PassThru
-  foreach ($i in 1..60) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { Start-Sleep 1; Keys "{ENTER}" 1500; break }; Start-Sleep -Milliseconds 200 }
-  Start-Sleep 3
-  $w = Wins | Select-Object -First 1
-  [void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 720, $true); Start-Sleep 1
-}
-Get-Command arf, R, python, ipython, pwsh, bash -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)  $($_.Source)" }
-"PATH 里的 R：$(where.exe R 2>&1)"
-Start-App app/Overglyph.exe; Cost "没有终端"
-"==== R"
-Click 330 110; 1..4 | ForEach-Object { Keys "^{ENTER}" 300 }; Start-Sleep 6; Shot "1r"; Cost "R"
-"==== Python"
-Click 330 345; Keys "^+{ENTER}" 8000; Shot "2python"; Cost "加 Python"
-"==== 在终端里打字"
-Keys "^{``}" 500; Keys "import time; time.sl" 500; Keys "{TAB}" 1000; Keys "{(}50{)}{ENTER}" 1000; Keys "^c" 1500; Keys "'typed'{+}'ok'{ENTER}" 1500; Shot "3typed"
-Keys "^w" 500; Shot "4ctrlw"
-"==== PowerShell"
-Keys "^+{``}" 5000; Keys "echo hello中文; python --version{ENTER}" 2500; Shot "5shell"
-Keys "exit{ENTER}" 2500; Shot "6exit"; Said "退出命令行"
-Get-CimInstance Win32_Process | Where-Object { $_.Name -match "^(arf|python|OpenConsole|pwsh|R|Rterm)\.exe" } | ForEach-Object { "  运行着 $($_.Name) $($_.ParentProcessId)" }
-"==== 点加号"
-Click 931 519; Shot "7menu"; Keys "{ESC}" 300
+$env:PATH = "C:\tools\q2;$env:PATH"
+$script:app = Start-Process app/Overglyph.exe -ArgumentList "`"$dir`"", "`"$dir\a.qmd`"" -PassThru
+foreach ($i in 1..60) { if ([U.M]::FindWindow("#32770", "Warning") -ne [IntPtr]::Zero) { Start-Sleep 1; Keys "{ENTER}" 1500; break }; Start-Sleep -Milliseconds 200 }
+Start-Sleep 3
+$w = Wins | Select-Object -First 1
+[void][U.W]::MoveWindow($w.Handle, 0, 0, 1000, 720, $true); Start-Sleep 1
+Click 330 210; Shot "1open"; Cost "打开"
+"==== 渲染，没有 Jupyter"
+Keys "^%b" 9000; Shot "2nojupyter"
+"==== 安装"
+foreach ($y in 690, 670, 650, 630, 610, 590) { Click 350 $y }
+Start-Sleep 2; Shot "3install"
+foreach ($i in 1..45) { if ((Get-Content "$dir\a.html" -Raw -ErrorAction SilentlyContinue) -match '\.venv') { break }; Start-Sleep 1 }
+Start-Sleep 2; Shot "4rendered"; Get-Content "$dir\pyproject.toml"
+"==== 控制台"
+Click 330 238; Keys "^+{ENTER}" 7000; Shot "5console"
+"==== 换环境"
+[IO.File]::WriteAllText("$dir\.overglyph.toml", "python = `"conda:base`"`n"); Start-Sleep 3; Shot "6changed"
+[IO.File]::WriteAllText("$dir\.overglyph.toml", "python = `"conda:gone`"`n"); Start-Sleep 3; Shot "7gone"
 "==== 关闭"
 Click 400 200; Keys "%{F4}" 3000; "程序还在: $(-not $app.HasExited)"
 Get-CimInstance Win32_Process | Where-Object { $_.Name -match "arf|python|Rterm" } | ForEach-Object { "  留下了 $($_.Name) $($_.CommandLine)" }

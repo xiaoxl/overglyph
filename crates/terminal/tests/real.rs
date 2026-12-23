@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+use overglyph_terminal::environment::{Chosen, Environment};
 use overglyph_terminal::keys::Mods;
 use overglyph_terminal::program::{self, Kind, Program, Wanted};
 use overglyph_terminal::{Look, Note, Pick, Size, Start, Terminal};
@@ -44,7 +45,8 @@ impl Live {
 fn programs(kind: Kind) -> Option<Program> {
     let env = |name| std::env::var(name).unwrap_or_default();
     let wanted = Wanted { r: env("OVERGLYPH_R"), python: env("OVERGLYPH_PYTHON") };
-    program::find(None, &wanted).into_iter().find(|program| program.kind == kind).map(program::prepare)
+    let environment = Environment::find(None, &Chosen::default(), &wanted);
+    program::find(&environment, &wanted).into_iter().find(|program| program.kind == kind).map(program::prepare)
 }
 
 /// 有一行正好是这个。

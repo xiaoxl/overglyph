@@ -3,6 +3,7 @@
 pub mod pdf;
 pub mod preview;
 
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -37,6 +38,8 @@ pub struct Output {
     pub problems: Vec<Problem>,
     /// PDF 和 `.qmd` 的对应关系。
     pub sync: Option<SyncTex>,
+    /// 文档里的 Python 没有运行，因为用的那一套里没有 Jupyter。
+    pub no_jupyter: bool,
 }
 
 /// 没能渲染。
@@ -52,10 +55,25 @@ pub enum Failure {
     Io(io::Error),
 }
 
+/// 程序说缺少 Jupyter。
+pub fn needs_jupyter(console: &str) -> bool {
+    [
+        "Engine 'jupyter' is registered but its runtime is not available",
+        "Jupyter is not available in this Python",
+        // Quarto 1 在 Windows 上这样说，其实找到了 Python，只是里面没有 Jupyter
+        "Unable to locate an installed version of Python 3",
+    ]
+    .iter()
+    .any(|text| console.contains(text))
+}
+
+/// 启动 Quarto 时另外设置的环境变量，让它用项目的 Python 和 R。
+pub type Vars = HashMap<String, String>;
+
 /// 渲染一个文件，或者整个项目文件夹。`to` 是指定的格式。`execute` 为假时不运行文档里的代码。
-pub fn run(input: &Path, to: Option<&str>, execute: bool, cancel: &Cancel) -> Result<Output, Failure> {
+pub fn run(input: &Path, to: Option<&str>, execute: bool, vars: &Vars, cancel: &Cancel) -> Result<Output, Failure> {
     let Some(to) = to.filter(|to| pdf::is_pdf(to) && input.is_file()) else {
-        return attempt(&Order { input, to, execute, sync: false }, cancel);
+        return attempt(&Order { input, to, execute, sync: false, vars }, cancel);
     };
     let tex = pdf::tex_file(input, to);
     let before = tex.exists();
@@ -64,7 +82,7 @@ pub fn run(input: &Path, to: Option<&str>, execute: bool, cancel: &Cancel) -> Re
         return Err(Failure::Overwrites(tex));
     }
     let text = std::fs::read_to_string(input).unwrap_or_default();
-    let output = attempt(&Order { input, to: Some(to), execute, sync: pdf::uses_latex(&text) }, cancel);
+    let output = attempt(&Order { input, to: Some(to), execute, sync: pdf::uses_latex(&text), vars }, cancel);
     let output = output.map(|output| {
         let sync = if output.ok { pdf::sync(input, &tex) } else { None };
         Output { sync, ..output }
@@ -86,6 +104,7 @@ struct Order<'a> {
     execute: bool,
     /// 留下 SyncTeX 和中间的 `.tex`。
     sync: bool,
+    vars: &'a Vars,
 }
 
 fn attempt(order: &Order, cancel: &Cancel) -> Result<Output, Failure> {
@@ -94,6 +113,7 @@ fn attempt(order: &Order, cancel: &Cancel) -> Result<Output, Failure> {
         Ok((output, console)) if order.execute && !output.ok && console.contains("runtime is not available") => {
             let mut second = attempt(&Order { execute: false, ..*order }, cancel)?;
             let why = output.problems.into_iter().filter(|p| p.level == Level::Error);
+            second.no_jupyter = output.no_jupyter;
             second.problems.extend(why.map(|p| Problem { level: Level::Warning, ..p }));
             Ok(second)
         }
@@ -135,13 +155,13 @@ fn io_failure(e: process::Failure) -> Failure {
 }
 
 fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String), Failure> {
-    let &Order { input, to, execute, sync } = order;
+    let &Order { input, to, execute, sync, vars } = order;
     let folder = if input.is_dir() { input } else { input.parent().unwrap_or(Path::new("")) };
     let started = SystemTime::now();
     let mut result = Err(process::Failure::NotFound);
     for program in programs(tool) {
         let mut command = Command::new(program);
-        command.arg("render").current_dir(folder).env("NO_COLOR", "1");
+        command.arg("render").current_dir(folder).envs(vars).env("NO_COLOR", "1");
         if let Some(name) = input.file_name().filter(|_| !input.is_dir()) {
             // 以 - 开头的文件名不能当成选项
             command.arg(Path::new(".").join(name));
@@ -179,7 +199,8 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
         problems.insert(0, Problem { level: Level::Error, message, file: None, line: None });
     }
     let result = if ok { find_result(input, to, folder, &console, started) } else { None };
-    Ok((Output { ok, tool, result, problems, sync: None }, console))
+    let no_jupyter = !ok && needs_jupyter(&console);
+    Ok((Output { ok, tool, result, problems, sync: None, no_jupyter }, console))
 }
 
 /// 去掉终端颜色。
@@ -357,7 +378,7 @@ pandoc reported 3.1
             std::fs::write(&path, text).unwrap();
             path
         };
-        let render = |path: &Path| run(path, None, false, &Cancel::default()).unwrap();
+        let render = |path: &Path| run(path, None, false, &Vars::new(), &Cancel::default()).unwrap();
         let one = file("a b.qmd", "---\ntitle: T\n---\n\n正文\n");
         let output = render(&one);
         assert_eq!((output.ok, output.tool, output.result), (true, Tool::Q2, Some(one.with_extension("html"))));
@@ -387,7 +408,7 @@ pandoc reported 3.1
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        let render = |path: &Path| run(path, Some("pdf"), false, &Cancel::default());
+        let render = |path: &Path| run(path, Some("pdf"), false, &Vars::new(), &Cancel::default());
         let check = |folder: &Path| {
             let one = folder.join("a b.qmd");
             std::fs::write(&one, "---\ntitle: T\n---\n\n## One\n\nFirst words.\n\n$$\nx^2\n$$ {#eq-a}\n\nSee @eq-a.\n")

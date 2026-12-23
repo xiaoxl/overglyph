@@ -1,7 +1,7 @@
 //! 终端：打开 R、Python 和命令行，把正文里的代码送过去运行。
 
 use gpui_kit::component::IconName;
-use overglyph_terminal::program::{self, Kind, Program, Wanted};
+use overglyph_terminal::program::{Kind, Program};
 
 use super::*;
 use crate::console::ConsoleEvent;
@@ -24,7 +24,7 @@ pub(super) fn put_button(dock: &Entity<Dock>, cx: &mut Context<Workspace>) {
             let this = this.clone();
             let button = Button::new("new-terminal").ghost().xsmall().icon(IconName::Plus).tooltip(t(Msg::TerminalNew));
             let button = button.dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, cx| {
-                let programs = this.read_with(cx, |this, _| this.programs.clone()).unwrap_or_default();
+                let programs = this.read_with(cx, |this, _| this.found.programs.clone()).unwrap_or_default();
                 let mut last = None;
                 programs.into_iter().fold(menu, |menu, program| {
                     let shell = program.kind == Kind::Shell;
@@ -48,26 +48,9 @@ impl Workspace {
     }
 
     /// 终端在哪个文件夹里打开。
-    fn console_folder(&self, cx: &App) -> Option<PathBuf> {
+    pub(super) fn console_folder(&self, cx: &App) -> Option<PathBuf> {
         let beside = || self.active.as_ref()?.read(cx).path.as_deref()?.parent().map(Path::to_owned);
         self.root(cx).map(Path::to_owned).or_else(beside)
-    }
-
-    /// 重新找一次本机的程序，给菜单用。
-    pub(super) fn find_programs(&mut self, cx: &mut Context<Self>) {
-        let found = self.look_for_programs(cx);
-        cx.spawn(async move |this, cx| {
-            let found = found.await;
-            let _ = this.update(cx, |this, _| this.programs = found);
-        })
-        .detach();
-    }
-
-    fn look_for_programs(&self, cx: &App) -> Task<Vec<Program>> {
-        let settings = cx.global::<Session>().settings();
-        let wanted = Wanted { r: settings.r.clone(), python: settings.python.clone() };
-        let folder = self.console_folder(cx);
-        cx.background_spawn(async move { program::find(folder.as_deref(), &wanted) })
     }
 
     pub(super) fn new_console(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
@@ -95,20 +78,18 @@ impl Workspace {
                 Some(folder) => Self::ask_trust(&this, folder, root, true, cx).await.unwrap_or(false),
                 None => true,
             };
-            let programs = match this.update(cx, |this, cx| this.look_for_programs(cx)) {
-                Ok(looking) if trusted => looking.await,
-                _ => vec![],
-            };
+            if trusted {
+                let _ = Self::look_again(&this, cx).await;
+            }
             let _ = this.update_in(cx, |this, window, cx| {
                 let at = this.opening.iter().position(|(other, _)| writing && *other == kind);
                 let code = at.map(|at| this.opening.remove(at).1).unwrap_or_default();
                 if !trusted {
                     return;
                 }
-                this.programs = programs;
                 let found = match which {
                     Which::Program(program) => Some(program),
-                    Which::Kind(kind) => this.programs.iter().find(|program| program.kind == kind).cloned(),
+                    Which::Kind(kind) => this.found.programs.iter().find(|program| program.kind == kind).cloned(),
                 };
                 let Some(program) = found else {
                     let text = match kind {
@@ -129,7 +110,7 @@ impl Workspace {
         .detach();
     }
 
-    fn add_console(
+    pub(super) fn add_console(
         &mut self,
         program: Program,
         folder: PathBuf,
@@ -146,6 +127,7 @@ impl Workspace {
                 if focused {
                     this.leave_console(window, cx);
                 }
+                this.console_done(console.entity_id(), window, cx);
             }
             ConsoleEvent::Closed => {
                 this.consoles.retain(|other| other != console);
@@ -179,7 +161,13 @@ impl Workspace {
         }
     }
 
-    fn reveal_console(&mut self, console: &Entity<Console>, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn reveal_console(
+        &mut self,
+        console: &Entity<Console>,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.used(console);
         let id = console.entity_id();
         self.dock.update(cx, |dock, cx| {
