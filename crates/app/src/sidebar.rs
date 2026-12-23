@@ -1,4 +1,4 @@
-//! 侧栏：文件树和大纲。文件树分两段，上面是项目，下面是参考，一起滚动。
+//! 侧栏：文件树和大纲。文件树分两段，上面是项目，参考停在最下面，各自滚动。
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -19,6 +19,9 @@ use overglyph_core::project::Section;
 use crate::actions::{ShowFiles, with_keys};
 use crate::dock::{Panel, Zone};
 
+/// 一行多高。要知道参考那一段有多高，所以定死。
+const ROW: Rems = Rems(27. / 16.);
+
 /// 文件树。
 pub struct Files {
     focus: FocusHandle,
@@ -27,7 +30,10 @@ pub struct Files {
     /// 参考的文件夹，每个是一个可以折叠的节点。
     references: Vec<PathBuf>,
     folded: Vec<Section>,
+    /// 项目那一段。
     tree: Entity<TreeState>,
+    /// 参考那一段。
+    below: Entity<TreeState>,
     /// 读过的文件夹。
     listed: HashMap<PathBuf, Vec<Entry>>,
     expanded: HashSet<PathBuf>,
@@ -35,7 +41,7 @@ pub struct Files {
     rows: HashMap<SharedString, Row>,
     /// 正在输入名字的那一行。
     editing: Option<Editing>,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 /// 树里的一行。
@@ -119,34 +125,56 @@ impl EventEmitter<FilesEvent> for Files {}
 impl Files {
     /// 还没有文件夹的文件树。
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let tree = cx.new(|cx| TreeState::new(cx));
-        let subscription = cx.subscribe(&tree, |this, _, event, cx| {
-            let (TreeEvent::Expanded(id) | TreeEvent::Collapsed(id)) = event;
-            let open = matches!(event, TreeEvent::Expanded(_));
-            if let Some(section) = section(id) {
-                this.fold(section, !open, cx);
-                return cx.emit(FilesEvent::Folded);
-            }
-            let Some(row) = this.rows.get(id).cloned() else { return };
-            if open {
-                this.expanded.insert(row.path.clone());
-                this.list(vec![row.path], cx);
-            } else {
-                this.expanded.remove(&row.path);
-            }
-        });
+        let (tree, below) = (cx.new(|cx| TreeState::new(cx)), cx.new(|cx| TreeState::new(cx)));
+        let subscriptions = [&tree, &below].map(|tree| cx.subscribe(tree, Self::on_tree));
         Files {
             focus: cx.focus_handle(),
             root: None,
             references: vec![],
             folded: vec![],
             tree,
+            below,
             listed: HashMap::new(),
             expanded: HashSet::new(),
             rows: HashMap::new(),
             editing: None,
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
+    }
+
+    fn on_tree(&mut self, tree: Entity<TreeState>, event: &TreeEvent, cx: &mut Context<Self>) {
+        let (TreeEvent::Expanded(id) | TreeEvent::Collapsed(id)) = event;
+        let open = matches!(event, TreeEvent::Expanded(_));
+        self.select_only(&tree, cx);
+        cx.notify();
+        if let Some(section) = section(id) {
+            self.fold(section, !open, cx);
+            return cx.emit(FilesEvent::Folded);
+        }
+        let Some(row) = self.rows.get(id).cloned() else { return };
+        if open {
+            self.expanded.insert(row.path.clone());
+            self.list(vec![row.path], cx);
+        } else {
+            self.expanded.remove(&row.path);
+        }
+    }
+
+    /// 上下两段只有一处选中。
+    fn select_only(&self, tree: &Entity<TreeState>, cx: &mut Context<Self>) {
+        let other = if *tree == self.tree { &self.below } else { &self.tree };
+        other.update(cx, |other, cx| other.set_selected_index(None, cx));
+    }
+
+    /// 参考那一段现在有几行。
+    fn rows_below(&self) -> usize {
+        fn count(files: &Files, path: &Path) -> usize {
+            let inside = files.listed.get(path).filter(|_| files.expanded.contains(path));
+            let each = |entry: &Entry| if entry.is_dir { count(files, &entry.path) } else { 1 };
+            1 + inside.into_iter().flatten().map(each).sum::<usize>()
+        }
+        let open = !self.folded.contains(&Section::References);
+        1 + self.references.iter().filter(|_| open).map(|path| count(self, path)).sum::<usize>()
     }
 
     /// 当前项目的文件夹。
@@ -298,11 +326,12 @@ impl Files {
             let name = t(Msg::PanelReferences).to_owned();
             sections.push((REFERENCES, name, Section::References, self.nodes(folders, true)));
         }
-        let items = sections.into_iter().map(|(id, name, section, children)| {
+        let mut items = sections.into_iter().map(|(id, name, section, children)| {
             TreeItem::new(id, name).folder(true).expanded(!self.folded.contains(&section)).children(children)
         });
-        let items: Vec<_> = items.collect();
-        self.tree.update(cx, |tree, cx| tree.set_items(items, cx));
+        let (above, below): (Vec<_>, Vec<_>) = (items.next().into_iter().collect(), items.collect());
+        self.tree.update(cx, |tree, cx| tree.set_items(above, cx));
+        self.below.update(cx, |tree, cx| tree.set_items(below, cx));
         cx.notify();
     }
 
@@ -420,7 +449,9 @@ impl Files {
     }
 
     fn open(&mut self, id: &SharedString, cx: &mut Context<Self>) {
-        if let Some(row) = self.rows.get(id) {
+        if let Some(row) = self.rows.get(id).cloned() {
+            let tree = if row.reference { &self.below } else { &self.tree };
+            self.select_only(&tree.clone(), cx);
             cx.emit(FilesEvent::Open(row.path.clone()));
         }
     }
@@ -485,82 +516,89 @@ impl Panel for Outline {
 
 impl Render for Files {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.weak_entity();
         let base = v_flex().size_full().track_focus(&self.focus);
         if self.root.is_none() {
             return base.child(hint(t(Msg::FilesEmpty), cx));
         }
-        let menu_owner = this.clone();
-        let editing = self.editing.as_ref().and_then(|edit| Some((edit.id.clone()?, edit.input.clone(), edit.is_dir)));
-        let references: HashSet<_> =
-            self.rows.iter().filter(|(_, row)| row.reference).map(|(id, _)| id.clone()).collect();
         let base = base.on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == "escape" && this.editing.take().is_some() {
                 this.rebuild(cx);
             }
         }));
-        base.child(
-            tree(&self.tree, move |ix, entry, _, _, cx| {
-                let item = entry.item().clone();
-                // 拖到参考那一段的文件夹是参考，拖到别处的才是换项目
-                let droppable = |row: ListItem| {
-                    let this = this.clone();
-                    let over = cx.theme().drop_target;
-                    row.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(over)).on_drop(
-                        move |paths: &ExternalPaths, _, cx| {
-                            cx.stop_propagation();
-                            let paths = paths.paths().to_vec();
-                            let _ = this.update(cx, |_, cx| cx.emit(FilesEvent::AddReferences(paths)));
-                        },
-                    )
-                };
-                if let Some(section) = section(&item.id) {
-                    let icon = if entry.is_expanded() { IconName::ChevronDown } else { IconName::ChevronRight };
-                    let name = div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD);
-                    let title = h_flex().gap_1p5().child(Icon::new(icon).xsmall()).child(name.child(match section {
-                        Section::References => t(Msg::PanelReferences).into(),
-                        _ => item.label.clone(),
-                    }));
-                    let title = title.child(Self::buttons(&this, section));
-                    let row = ListItem::new(ix).py_0p5().pl_2().pr_1().text_sm().child(title);
-                    return if section == Section::References { droppable(row) } else { row };
-                }
-                // 两段里面的不算标题那一层
-                let indent = px(16. + 14. * (entry.depth() - 1) as f32);
-                let icon = match (entry.is_folder(), entry.is_expanded()) {
-                    (true, true) => IconName::FolderOpen,
-                    (true, false) => IconName::Folder,
-                    _ => IconName::File,
-                };
+        // 参考停在最下面，有几行就多高，最多占一半
+        let below = div().flex_none().h(ROW * self.rows_below() as f32).max_h(relative(0.5)).overflow_hidden();
+        base.child(div().flex_1().min_h_0().child(self.rows(&self.tree, cx)))
+            .child(div().flex_none().h_px().bg(cx.theme().border))
+            .child(below.child(self.rows(&self.below, cx)))
+    }
+}
+
+impl Files {
+    /// 其中一段。
+    fn rows(&self, state: &Entity<TreeState>, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.weak_entity();
+        let menu_owner = this.clone();
+        let editing = self.editing.as_ref().and_then(|edit| Some((edit.id.clone()?, edit.input.clone(), edit.is_dir)));
+        let references: HashSet<_> =
+            self.rows.iter().filter(|(_, row)| row.reference).map(|(id, _)| id.clone()).collect();
+        tree(state, move |ix, entry, _, _, cx| {
+            let item = entry.item().clone();
+            // 拖到参考那一段的文件夹是参考，拖到别处的才是换项目
+            let droppable = |row: ListItem| {
                 let this = this.clone();
-                if let Some((_, input, is_dir)) = editing.as_ref().filter(|(id, ..)| *id == item.id) {
-                    let icon = Icon::new(if *is_dir { IconName::Folder } else { IconName::File }).small();
-                    let name = div().flex_1().min_w_0().child(Input::new(input).xsmall());
-                    let row = ListItem::new(ix).py_0p5().pl(indent).pr_1();
-                    return row.child(h_flex().gap_1p5().child(icon).child(name));
-                }
-                let row = ListItem::new(ix).py_0p5().pl(indent).text_sm().child(
-                    h_flex().gap_1p5().child(Icon::new(icon).small()).child(div().truncate().child(item.label.clone())),
-                );
-                let row = if references.contains(&item.id) { droppable(row) } else { row };
-                row.when(!entry.is_folder(), |row| {
-                    row.on_click(move |_, _, cx| {
-                        let _ = this.update(cx, |this, cx| this.open(&item.id, cx));
-                    })
+                let over = cx.theme().drop_target;
+                row.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(over)).on_drop(
+                    move |paths: &ExternalPaths, _, cx| {
+                        cx.stop_propagation();
+                        let paths = paths.paths().to_vec();
+                        let _ = this.update(cx, |_, cx| cx.emit(FilesEvent::AddReferences(paths)));
+                    },
+                )
+            };
+            if let Some(section) = section(&item.id) {
+                let icon = if entry.is_expanded() { IconName::ChevronDown } else { IconName::ChevronRight };
+                let name = div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD);
+                let title = h_flex().gap_1p5().child(Icon::new(icon).xsmall()).child(name.child(match section {
+                    Section::References => t(Msg::PanelReferences).into(),
+                    _ => item.label.clone(),
+                }));
+                let title = title.child(Self::buttons(&this, section));
+                let row = ListItem::new(ix).h(ROW).py_0p5().pl_2().pr_1().text_sm().child(title);
+                return if section == Section::References { droppable(row) } else { row };
+            }
+            // 两段里面的不算标题那一层
+            let indent = px(16. + 14. * (entry.depth() - 1) as f32);
+            let icon = match (entry.is_folder(), entry.is_expanded()) {
+                (true, true) => IconName::FolderOpen,
+                (true, false) => IconName::Folder,
+                _ => IconName::File,
+            };
+            let this = this.clone();
+            if let Some((_, input, is_dir)) = editing.as_ref().filter(|(id, ..)| *id == item.id) {
+                let icon = Icon::new(if *is_dir { IconName::Folder } else { IconName::File }).small();
+                let name = div().flex_1().min_w_0().child(Input::new(input).xsmall());
+                let row = ListItem::new(ix).h(ROW).py_0p5().pl(indent).pr_1();
+                return row.child(h_flex().gap_1p5().child(icon).child(name));
+            }
+            let row = ListItem::new(ix).h(ROW).py_0p5().pl(indent).text_sm().child(
+                h_flex().gap_1p5().child(Icon::new(icon).small()).child(div().truncate().child(item.label.clone())),
+            );
+            let row = if references.contains(&item.id) { droppable(row) } else { row };
+            row.when(!entry.is_folder(), |row| {
+                row.on_click(move |_, _, cx| {
+                    let _ = this.update(cx, |this, cx| this.open(&item.id, cx));
                 })
             })
-            .context_menu(move |_, entry, menu, _, cx| {
-                let Some(files) = menu_owner.upgrade() else { return menu };
-                files.read(cx).commands(&entry.item().id).into_iter().fold(menu, |menu, (msg, event)| {
-                    let files = menu_owner.clone();
-                    menu.item(PopupMenuItem::new(t(msg)).on_click(move |_, _, cx| {
-                        let _ = files.update(cx, |_, cx| cx.emit(event()));
-                    }))
-                })
+        })
+        .context_menu(move |_, entry, menu, _, cx| {
+            let Some(files) = menu_owner.upgrade() else { return menu };
+            files.read(cx).commands(&entry.item().id).into_iter().fold(menu, |menu, (msg, event)| {
+                let files = menu_owner.clone();
+                menu.item(PopupMenuItem::new(t(msg)).on_click(move |_, _, cx| {
+                    let _ = files.update(cx, |_, cx| cx.emit(event()));
+                }))
             })
-            .flex_1()
-            .min_h_0(),
-        )
+        })
     }
 }
 
