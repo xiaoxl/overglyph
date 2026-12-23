@@ -26,6 +26,8 @@ fn main() {
         while modified() == seen {
             std::thread::sleep(Duration::from_millis(50));
         }
+        // 有的编辑器先清空再写，等它写完
+        std::thread::sleep(Duration::from_millis(50));
         let start = Instant::now();
         if !standby.fits(&recipe) {
             println!("导言区或参考文献变了，请用 latexmk");
