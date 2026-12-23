@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, Replace, Search, SelectAll, Undo};
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{ActiveTheme as _, GlobalState};
 use gpui_kit::*;
 use i18n::{Msg, t};
@@ -58,6 +59,8 @@ actions!(
         FindInFiles,
         /// 打开 Git 面板。
         ShowGit,
+        /// 显示文件树。
+        ShowFiles,
         /// 打开或关闭 Quarto 的实时预览。
         ToggleLive,
         /// 渲染成 PDF。
@@ -133,6 +136,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("shift-v"), ToggleMarkdown, None),
         KeyBinding::new(main!("shift-f"), FindInFiles, None),
         KeyBinding::new(main!("shift-g"), ShowGit, None),
+        KeyBinding::new(main!("shift-e"), ShowFiles, None),
         KeyBinding::new(main!("f"), FindPdf, Some("Pdf")),
         KeyBinding::new(main!("c"), CopyPdf, Some("Pdf && !Input")),
         KeyBinding::new(main!("alt-j"), ShowInPdf, None),
@@ -213,6 +217,7 @@ pub fn set_menus(cx: &mut App) {
             Menu::new(t(Msg::MenuView)).items([
                 item(Msg::CommandToggleSidebar, &ToggleSidebar),
                 item(Msg::PanelProblems, &ToggleProblems),
+                item(Msg::CommandShowFiles, &ShowFiles),
                 item(Msg::CommandShowGit, &ShowGit),
                 item(Msg::CommandToggleMarkdown, &ToggleMarkdown),
                 item(Msg::CommandToggleWeb, &ToggleWeb),
@@ -234,4 +239,13 @@ pub fn set_menus(cx: &mut App) {
     let native = menus();
     GlobalState::global_mut(cx).set_app_menus(owned);
     cx.set_menus(native);
+}
+
+/// 名字，后面是这个命令的快捷键。
+pub fn with_keys(name: &str, action: &dyn Action, cx: &App) -> SharedString {
+    let keymap = cx.key_bindings();
+    let keymap = keymap.borrow();
+    let Some(binding) = keymap.bindings_for_action(action).last() else { return name.to_owned().into() };
+    let keys: Vec<_> = binding.keystrokes().iter().map(|key| Kbd::format(key.inner())).collect();
+    format!("{name}  {}", keys.join(" ")).into()
 }

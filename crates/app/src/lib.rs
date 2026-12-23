@@ -31,7 +31,7 @@ use overglyph_core::settings::Problem;
 use session::{Session, path_from};
 use workspace::Workspace;
 
-gpui_kit::assets::icon_assets!(MoreIcons, [Regex, FilePlus, FolderPlus]);
+gpui_kit::assets::icon_assets!(MoreIcons, [Regex, FilePlus, FolderPlus, Files, GitBranch]);
 
 /// 界面库默认的图标，加上我们另外用到的。
 pub struct Icons;

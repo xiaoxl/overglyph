@@ -17,7 +17,7 @@ use gpui_kit::*;
 use host::process::Cancel;
 use i18n::{Lang, Msg, fill, t};
 use overglyph_core::file::{self, Change, LoadError, Loaded};
-use overglyph_core::project::{self, Engine, Kind, Project};
+use overglyph_core::project::{self, Engine, Kind, Project, Section};
 use overglyph_core::settings::{Interface, Key, Look};
 use overglyph_core::{comment, complete, folder, outline};
 use overglyph_tex::log::Level;
@@ -34,7 +34,7 @@ use crate::markdown::{MarkdownEvent, MarkdownView};
 use crate::preview::{PdfEvent, PdfView};
 use crate::problems::{Problems, ProblemsEvent};
 use crate::session::Session;
-use crate::sidebar::{Files, FilesEvent, GoToLine, Outline, display_name};
+use crate::sidebar::{Files, FilesEvent, Folded, GoToLine, Outline, display_name};
 use crate::watch::Watch;
 use crate::web::{WebEvent, WebPanel};
 
@@ -88,7 +88,6 @@ pub struct Workspace {
     dock: Entity<Dock>,
     menu_bar: Entity<AppMenuBar>,
     files: Entity<Files>,
-    references: Entity<Files>,
     /// 用户指定的项目类型。
     kind: Option<Kind>,
     /// 检测到的项目类型。
@@ -176,18 +175,16 @@ pub struct Workspace {
 impl Workspace {
     /// 建一个空窗口的内容。
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let files = cx.new(|cx| Files::new(false, cx));
-        let references = cx.new(|cx| Files::new(true, cx));
+        let files = cx.new(Files::new);
         let outline = cx.new(Outline::new);
         let problems = cx.new(Problems::new);
         let find = cx.new(|cx| Find::new(window, cx));
         let git = cx.new(|cx| GitPanel::new(window, cx));
-        let side =
-            [vec![(&files).into(), (&references).into(), (&find).into(), (&git).into()], vec![(&outline).into()]];
+        let side = [vec![(&files).into(), (&find).into(), (&git).into()], vec![(&outline).into()]];
         let dock = cx.new(|cx| Dock::new(side, vec![(&problems).into()], window, cx).expect("开头的摆放是固定的"));
         let subscriptions = vec![
             cx.subscribe_in(&files, window, Self::on_files),
-            cx.subscribe_in(&references, window, Self::on_files),
+            cx.subscribe_in(&outline, window, |this, _, _: &Folded, window, cx| this.remember(window, cx)),
             cx.subscribe_in(&find, window, Self::on_find),
             cx.subscribe_in(&git, window, Self::on_git),
             cx.subscribe_in(&problems, window, |this, _, ProblemsEvent::Open(path, line), window, cx| {
@@ -236,7 +233,6 @@ impl Workspace {
             dock,
             menu_bar: AppMenuBar::new(cx),
             files,
-            references,
             kind: None,
             detected: Kind::Folder,
             engine: None,
@@ -315,14 +311,9 @@ impl Workspace {
         &self.files
     }
 
-    /// 参考面板。
-    pub fn references(&self) -> &Entity<Files> {
-        &self.references
-    }
-
     /// 当前项目的文件夹。
     pub fn root<'a>(&self, cx: &'a App) -> Option<&'a Path> {
-        self.files.read(cx).roots().first().map(PathBuf::as_path)
+        self.files.read(cx).root()
     }
 
     /// 当前项目的类型：用户指定的，或者检测到的。
@@ -415,8 +406,9 @@ impl Workspace {
         for pdf in std::mem::take(&mut self.pdfs) {
             self.dock.update(cx, |dock, cx| dock.remove(pdf.entity_id(), cx));
         }
-        self.files.update(cx, |files, cx| files.set_roots(vec![path.clone()], cx));
-        self.references.update(cx, |files, cx| files.set_roots(project.references.clone(), cx));
+        self.files.update(cx, |files, cx| files.enter(path.clone(), project.references.clone(), &project.folded, cx));
+        self.outline.update(cx, |outline, cx| outline.fold(project.folded.contains(&Section::Outline), cx));
+        self.dock.update(cx, |dock, cx| dock.folds_changed(cx));
         for tab in self.tabs.clone() {
             self.classify(&tab, cx);
         }
@@ -737,7 +729,7 @@ impl Workspace {
             FilesEvent::Listed => self.update_watch(cx),
             FilesEvent::Open(path) => {
                 // 旁边已经开着参考时，接着在那里看
-                let beside = *from == self.references && self.side(cx).is_some();
+                let beside = self.is_reference(path, cx) && self.side(cx).is_some();
                 self.open(vec![path.clone()], beside, window, cx).detach();
             }
             FilesEvent::SetMain(path) => self.set_entry(Some(path.clone()), window, cx),
@@ -750,11 +742,17 @@ impl Workspace {
             FilesEvent::AskReference => self.ask_open(Ask::Reference, window, cx),
             FilesEvent::AddReferences(paths) => self.add_references(paths.clone(), window, cx),
             FilesEvent::RemoveReference(path) => {
-                let roots = self.references.read(cx).roots().iter().filter(|r| *r != path).cloned().collect();
-                self.references.update(cx, |files, cx| files.set_roots(roots, cx));
+                let kept = self.files.read(cx).references().iter().filter(|r| *r != path).cloned().collect();
+                self.files.update(cx, |files, cx| files.set_references(kept, cx));
                 self.remember(window, cx);
             }
+            FilesEvent::Folded => self.remember(window, cx),
         }
+    }
+
+    pub(crate) fn show_files(&mut self, cx: &mut Context<Self>) {
+        let files = self.files.entity_id();
+        self.dock.update(cx, |dock, cx| dock.select(files, cx));
     }
 
     /// 把文件夹加进参考；混在里面的文件直接打开。
@@ -762,7 +760,7 @@ impl Workspace {
         let Some(root) = self.root(cx).map(Path::to_owned) else {
             return self.notify_user(NotificationType::Info, t(Msg::NoticeNoProject).to_owned(), window, cx);
         };
-        let mut roots = self.references.read(cx).roots().to_vec();
+        let mut roots = self.files.read(cx).references().to_vec();
         let mut files = vec![];
         for path in paths {
             let path = std::path::absolute(&path).unwrap_or(path);
@@ -775,9 +773,11 @@ impl Workspace {
                 roots.push(path);
             }
         }
-        self.references.update(cx, |files, cx| files.set_roots(roots, cx));
-        let panel = self.references.entity_id();
-        self.dock.update(cx, |dock, cx| dock.select(panel, cx));
+        self.files.update(cx, |files, cx| {
+            files.set_references(roots, cx);
+            files.fold(Section::References, false, cx);
+        });
+        self.show_files(cx);
         self.remember(window, cx);
         if !files.is_empty() {
             self.open_paths(files, window, cx);
@@ -829,7 +829,6 @@ impl Workspace {
 
     fn refresh_files(&mut self, cx: &mut Context<Self>) {
         self.files.update(cx, |files, cx| files.refresh(cx));
-        self.references.update(cx, |files, cx| files.refresh(cx));
         self.detect(cx);
         self.update_library(cx);
         self.refresh_git(cx);
@@ -1081,8 +1080,14 @@ impl Workspace {
             engine: self.engine,
             entry: self.entry.clone(),
             main: self.main.clone(),
-            references: self.references.read(cx).roots().to_vec(),
+            references: self.files.read(cx).references().to_vec(),
             files: files.clone(),
+            folded: self
+                .files
+                .read(cx)
+                .folded()
+                .chain(self.outline.read(cx).is_folded().then_some(Section::Outline))
+                .collect(),
         });
         Memory { files, folder, project }
     }

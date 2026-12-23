@@ -17,7 +17,7 @@ use dockspace::{
 };
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenu;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, TitleBar, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex};
 use gpui_kit::*;
 use gpui_kit_dockspace::skin::{DockChromeSkin, DockStyle, GpuiKitDockSkin, TabBarRenderContext, TabIndicatorScope};
 use gpui_kit_dockspace::{DockPanelHandle, DockPanelView, DockSurfaceView, DockWorkspace, PopOutWindowCustomizer};
@@ -67,6 +67,29 @@ pub trait Panel: Render + Focusable {
     /// 标签上的名字。
     fn title(&self) -> SharedString;
 
+    /// 有图标的，标签上只画图标，名字在提示里。
+    fn icon(&self) -> Option<Icon> {
+        None
+    }
+
+    /// 图标旁边的数字；0 不显示。
+    fn count(&self) -> usize {
+        0
+    }
+
+    /// 鼠标停在图标上的提示。
+    fn tip(&self, _: &App) -> SharedString {
+        self.title()
+    }
+
+    /// 可以收起来的，收起来了没有。它独占一组，标签栏换成一行标题。
+    fn folded(&self) -> Option<bool> {
+        None
+    }
+
+    /// 用户点了标题，收起或展开。
+    fn toggle_fold(&mut self, _: &mut Context<Self>) {}
+
     /// 名字后面淡色的小字。
     fn note(&self) -> Option<&'static str> {
         None
@@ -102,6 +125,9 @@ trait AnyPanel {
     fn on_shown(&self, shown: bool, window: &mut Window, cx: &mut App);
     fn on_dragged_over(&self, over: bool, window: &mut Window, cx: &mut App);
     fn on_closed(&self, window: &mut Window, cx: &mut App);
+    fn folded(&self, cx: &App) -> Option<bool>;
+    fn toggle_fold(&self, cx: &mut App);
+    fn title(&self, cx: &App) -> SharedString;
 }
 
 struct Handle<P>(Entity<P>);
@@ -118,6 +144,18 @@ impl<P: Panel> AnyPanel for Handle<P> {
     fn on_closed(&self, window: &mut Window, cx: &mut App) {
         self.0.update(cx, |panel, cx| panel.on_closed(window, cx));
     }
+
+    fn folded(&self, cx: &App) -> Option<bool> {
+        self.0.read(cx).folded()
+    }
+
+    fn toggle_fold(&self, cx: &mut App) {
+        self.0.update(cx, |panel, cx| panel.toggle_fold(cx));
+    }
+
+    fn title(&self, cx: &App) -> SharedString {
+        self.0.read(cx).title()
+    }
 }
 
 impl<P: Panel> DockPanelView for Handle<P> {
@@ -131,13 +169,26 @@ impl<P: Panel> DockPanelView for Handle<P> {
 
     fn title(&self, _: &Window, cx: &App) -> AnyElement {
         let panel = self.0.read(cx);
+        if let Some(icon) = panel.icon() {
+            let count = Some(panel.count()).filter(|count| *count > 0);
+            let count = count.map(|count| div().text_xs().child(count.to_string()));
+            // 它自带的位置把图标画得太小
+            return h_flex().gap_1().child(icon.small()).children(count).into_any_element();
+        }
         let Some(note) = panel.note() else { return panel.title().into_any_element() };
         let note = div().text_xs().text_color(cx.theme().muted_foreground).child(note);
         h_flex().gap_1().child(panel.title()).child(note).into_any_element()
     }
 
-    fn sizing(&self, _: &App) -> PaneSizing {
-        PaneSizing::default()
+    fn tab_tooltip(&self, cx: &App) -> Option<SharedString> {
+        let panel = self.0.read(cx);
+        panel.icon().map(|_| panel.tip(cx))
+    }
+
+    fn sizing(&self, cx: &App) -> PaneSizing {
+        // 收起来只剩标题
+        let height = if self.0.read(cx).folded() == Some(true) { Some(0.) } else { None };
+        height.and_then(|height| PaneSizing::builder().fixed_height(height).build().ok()).unwrap_or_default()
     }
 
     // 拖动时只画一个名字，真的面板留在原处，松手才搬
@@ -281,6 +332,8 @@ fn rule(zone: Zone) -> ItemPolicyRule {
     let out = matches!(zone, Zone::Edit | Zone::Preview);
     ItemPolicyRule {
         floatable: Some(out),
+        // 侧栏和问题面板位置固定
+        draggable: Some(out),
         ..ItemPolicyRule::default().with_class(DockClassId::new(class)).with_close(close)
     }
 }
@@ -609,6 +662,27 @@ impl Dock {
         self.workspace.update(cx, |w, cx| check(w.set_edge_dock_open(MAIN_SURFACE, side(edge), open, cx)));
     }
 
+    /// 有一段收起或展开了，重新摆一次。
+    pub fn folds_changed(&mut self, cx: &mut Context<Self>) {
+        self.workspace.update(cx, |_, cx| cx.notify());
+    }
+
+    /// 可以收起来的一段的标题。
+    fn section_title(dock: &Entity<Self>, id: PanelId, cx: &App) -> Option<AnyElement> {
+        let hooks = dock.read(cx).panels.get(&id)?.hooks.clone();
+        let icon = if hooks.folded(cx)? { IconName::ChevronRight } else { IconName::ChevronDown };
+        let (title, dock) = (hooks.title(cx), dock.clone());
+        let row =
+            h_flex().id("section-title").size_full().gap_1p5().px_2().border_t_1().border_color(cx.theme().border);
+        let row =
+            row.text_sm().font_weight(FontWeight::SEMIBOLD).cursor_pointer().hover(|s| s.bg(cx.theme().list_hover));
+        let row = row.child(Icon::new(icon).xsmall()).child(title).on_click(move |_, _, cx| {
+            hooks.toggle_fold(cx);
+            dock.update(cx, |dock, cx| dock.folds_changed(cx));
+        });
+        Some(row.into_any_element())
+    }
+
     /// 标签在窗口里的位置，画过才有。
     pub fn tab_bounds(&self, id: PanelId, cx: &App) -> Option<Bounds<Pixels>> {
         let w = self.workspace.read(cx);
@@ -678,6 +752,12 @@ impl DockChromeSkin for Skin {
 
     /// 侧栏窄，标签又少，不放按钮。
     fn render_tab_bar(&self, ctx: TabBarRenderContext<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+        if let Some(TabKey::Item(shown)) = ctx.tabs.selected
+            && let Some(dock) = self.dock.upgrade()
+            && let Some(title) = Dock::section_title(&dock, panel_id(shown), cx)
+        {
+            return title;
+        }
         let mut style = self.resolve_style(cx);
         let side = ctx.collapsible_edge_dock.is_some_and(|(side, _)| side == DockSide::Left);
         style.metrics.show_tab_list_button = !side;

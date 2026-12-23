@@ -194,6 +194,7 @@ pub(super) fn commands(element: Div, workspace: WeakEntity<Workspace>, main: Any
         .on(|this, _: &ShowInPdf, window, cx| this.show_in_pdf(window, cx))
         .on(|this, _: &FindInFiles, window, cx| this.find_in_files(window, cx))
         .on(|this, _: &ShowGit, window, cx| this.show_git(window, cx))
+        .on(|this, _: &ShowFiles, _, cx| this.show_files(cx))
         .on(|this, _: &ToggleLive, window, cx| this.toggle_live(window, cx))
         .on(|this, _: &ToggleWeb, window, cx| this.toggle_web(window, cx))
         .on(|this, _: &ToggleMarkdown, window, cx| this.toggle_markdown(window, cx))

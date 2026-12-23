@@ -166,8 +166,8 @@ impl App0 {
     }
 
     fn click(&self, cx: &mut TestAppContext, event: FilesEvent) {
-        let references = self.workspace.read_with(cx, |w, _| w.references().clone());
-        references.update(cx, |_, cx| cx.emit(event));
+        let files = self.workspace.read_with(cx, |w, _| w.files().clone());
+        files.update(cx, |_, cx| cx.emit(event));
         cx.run_until_parked();
     }
 
@@ -180,7 +180,7 @@ impl App0 {
     }
 
     fn references(&self, cx: &mut TestAppContext) -> Vec<PathBuf> {
-        self.workspace.read_with(cx, |w, cx| w.references().read(cx).roots().to_vec())
+        self.workspace.read_with(cx, |w, cx| w.files().read(cx).references().to_vec())
     }
 }
 
@@ -581,6 +581,33 @@ async fn projects_remember_what_was_open(cx: &mut TestAppContext) {
     let state = host::state::State::load(app.dir.path().join("state.json")).unwrap().state;
     let session = Session::new(Some(state), None);
     assert_eq!(session.project(&p.a).unwrap().files.len(), 2);
+}
+
+#[gpui_kit::test]
+async fn side_sections_stay_folded(cx: &mut TestAppContext) {
+    use overglyph_core::project::Section;
+    let app = App0::new(cx);
+    let p = app.projects();
+    let folded = |cx: &mut TestAppContext| {
+        app.workspace
+            .read_with(cx, |w, cx| (w.files().read(cx).folded().collect::<Vec<_>>(), w.outline().read(cx).is_folded()))
+    };
+    app.open(cx, &[&p.a]);
+    assert_eq!(folded(cx), (vec![], false));
+    app.update(cx, |w, _, cx| {
+        w.files().clone().update(cx, |files, cx| {
+            files.fold(Section::References, true, cx);
+            cx.emit(FilesEvent::Folded);
+        });
+        w.outline().clone().update(cx, overglyph::dock::Panel::toggle_fold);
+    });
+    app.open(cx, &[&p.b]);
+    assert_eq!(folded(cx), (vec![], false), "每个项目各记各的");
+    app.open(cx, &[&p.a]);
+    assert_eq!(folded(cx), (vec![Section::References], true));
+    // 加了参考就展开给人看
+    app.click(cx, FilesEvent::AddReferences(vec![p.notes.clone()]));
+    assert_eq!(folded(cx), (vec![], true));
 }
 
 #[gpui_kit::test]

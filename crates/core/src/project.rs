@@ -121,12 +121,28 @@ pub struct Project {
     /// 上次打开着的文件。
     #[serde(default)]
     pub files: Vec<PathBuf>,
+    /// 侧栏里收起来的几段。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folded: Vec<Section>,
+}
+
+/// 侧栏里可以收起来的一段。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Section {
+    /// 项目的文件。
+    Project,
+    /// 参考。
+    References,
+    /// 大纲。
+    Outline,
 }
 
 impl Project {
     /// 第一次打开的项目。
     pub fn new(path: PathBuf) -> Project {
-        Project { path, kind: None, engine: None, entry: None, main: None, references: vec![], files: vec![] }
+        let (references, files, folded) = (vec![], vec![], vec![]);
+        Project { path, kind: None, engine: None, entry: None, main: None, references, files, folded }
     }
 }
 

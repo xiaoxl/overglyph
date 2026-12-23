@@ -33,7 +33,7 @@ impl Workspace {
     /// 换成盯着现在显示的文件夹和打开的文件。
     pub(super) fn update_watch(&mut self, cx: &App) {
         let Some(watch) = &mut self.watch else { return };
-        let mut dirs: HashSet<PathBuf> = self.files.read(cx).shown().chain(self.references.read(cx).shown()).collect();
+        let mut dirs: HashSet<PathBuf> = self.files.read(cx).shown().collect();
         dirs.extend(self.tabs.iter().filter_map(|tab| Some(tab.read(cx).path.as_ref()?.parent()?.to_owned())));
         watch.set(dirs);
     }

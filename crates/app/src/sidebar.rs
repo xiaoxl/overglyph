@@ -1,4 +1,4 @@
-//! 侧栏：文件树和大纲。
+//! 侧栏：文件树和大纲。文件树分两段，上面是项目，下面是参考，一起滚动。
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -14,24 +14,49 @@ use gpui_kit::*;
 use i18n::{Msg, t};
 use overglyph_core::folder::{self, Entry};
 use overglyph_core::outline::Heading;
+use overglyph_core::project::Section;
 
+use crate::actions::{ShowFiles, with_keys};
 use crate::dock::{Panel, Zone};
 
-/// 文件树：当前项目，或者参考。
+/// 文件树。
 pub struct Files {
     focus: FocusHandle,
-    /// 是不是参考。参考可以有几个文件夹，每个是一个可以折叠的节点。
-    references: bool,
-    roots: Vec<PathBuf>,
+    /// 当前项目。
+    root: Option<PathBuf>,
+    /// 参考的文件夹，每个是一个可以折叠的节点。
+    references: Vec<PathBuf>,
+    folded: Vec<Section>,
     tree: Entity<TreeState>,
     /// 读过的文件夹。
     listed: HashMap<PathBuf, Vec<Entry>>,
     expanded: HashSet<PathBuf>,
     /// 树上的编号对应的路径：文件名不一定是 UTF-8，不能从编号变回来。
-    paths: HashMap<SharedString, PathBuf>,
+    rows: HashMap<SharedString, Row>,
     /// 正在输入名字的那一行。
     editing: Option<Editing>,
     _subscription: Subscription,
+}
+
+/// 树里的一行。
+#[derive(Clone)]
+struct Row {
+    path: PathBuf,
+    is_dir: bool,
+    /// 是不是在参考那一段。
+    reference: bool,
+}
+
+/// 两段标题在树上的编号。
+const PROJECT: &str = "project";
+const REFERENCES: &str = "references";
+
+fn section(id: &str) -> Option<Section> {
+    match id {
+        PROJECT => Some(Section::Project),
+        REFERENCES => Some(Section::References),
+        _ => None,
+    }
 }
 
 /// 新建或改名：在树里直接输入名字。
@@ -82,6 +107,8 @@ pub enum FilesEvent {
     AddReferences(Vec<PathBuf>),
     /// 不再参考这个文件夹。
     RemoveReference(PathBuf),
+    /// 收起或展开了一段。
+    Folded,
 }
 
 /// 点菜单时才造出事件。
@@ -91,49 +118,70 @@ impl EventEmitter<FilesEvent> for Files {}
 
 impl Files {
     /// 还没有文件夹的文件树。
-    pub fn new(references: bool, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let tree = cx.new(|cx| TreeState::new(cx));
-        let subscription = cx.subscribe(&tree, |this, _, event, cx| match event {
-            TreeEvent::Expanded(id) => {
-                if let Some(path) = this.paths.get(id).cloned() {
-                    this.expanded.insert(path.clone());
-                    this.list(vec![path], cx);
-                }
+        let subscription = cx.subscribe(&tree, |this, _, event, cx| {
+            let (TreeEvent::Expanded(id) | TreeEvent::Collapsed(id)) = event;
+            let open = matches!(event, TreeEvent::Expanded(_));
+            if let Some(section) = section(id) {
+                this.fold(section, !open, cx);
+                return cx.emit(FilesEvent::Folded);
             }
-            TreeEvent::Collapsed(id) => {
-                if let Some(path) = this.paths.get(id) {
-                    this.expanded.remove(path);
-                }
+            let Some(row) = this.rows.get(id).cloned() else { return };
+            if open {
+                this.expanded.insert(row.path.clone());
+                this.list(vec![row.path], cx);
+            } else {
+                this.expanded.remove(&row.path);
             }
         });
         Files {
             focus: cx.focus_handle(),
-            references,
-            roots: vec![],
+            root: None,
+            references: vec![],
+            folded: vec![],
             tree,
             listed: HashMap::new(),
             expanded: HashSet::new(),
-            paths: HashMap::new(),
+            rows: HashMap::new(),
             editing: None,
             _subscription: subscription,
         }
     }
 
-    /// 打开着的文件夹。
-    pub fn roots(&self) -> &[PathBuf] {
-        &self.roots
+    /// 当前项目的文件夹。
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
     }
 
-    /// 正在显示内容的文件夹。
+    /// 参考的文件夹。
+    pub fn references(&self) -> &[PathBuf] {
+        &self.references
+    }
+
+    /// 收起来了的几段。
+    pub fn folded(&self) -> impl Iterator<Item = Section> {
+        self.folded.iter().copied()
+    }
+
+    /// 收起或展开一段。
+    pub fn fold(&mut self, section: Section, folded: bool, cx: &mut Context<Self>) {
+        if self.folded.contains(&section) != folded {
+            self.folded.retain(|other| *other != section);
+            self.folded.extend(folded.then_some(section));
+            self.rebuild(cx);
+        }
+    }
+
+    /// 正在显示内容的文件夹。参考的展开了才读。
     pub fn shown(&self) -> impl Iterator<Item = PathBuf> {
-        // 参考的文件夹展开了才读
-        let roots = if self.references { &[][..] } else { &self.roots[..] };
-        roots.iter().chain(&self.expanded).cloned().collect::<Vec<_>>().into_iter()
+        self.root.iter().chain(&self.expanded).cloned().collect::<Vec<_>>().into_iter()
     }
 
     /// 在 `dir` 里新建，让用户输入名字。
     pub fn edit_new(&mut self, dir: PathBuf, is_dir: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.roots.contains(&dir) && self.expanded.insert(dir.clone()) {
+        self.fold(Section::Project, false, cx);
+        if self.root.as_ref() != Some(&dir) && self.expanded.insert(dir.clone()) {
             self.list(vec![dir.clone()], cx);
         }
         self.edit(dir, None, is_dir, window, cx);
@@ -186,14 +234,28 @@ impl Files {
         self.refresh(cx);
     }
 
-    /// 换成另一些文件夹。
-    pub fn set_roots(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let kept = |path: &PathBuf| roots.iter().any(|r| path.starts_with(r));
-        self.listed.retain(|path, _| kept(path));
-        self.expanded.retain(kept);
-        self.roots = roots;
+    /// 换成另一个项目。
+    pub fn enter(&mut self, root: PathBuf, references: Vec<PathBuf>, folded: &[Section], cx: &mut Context<Self>) {
+        self.root = Some(root);
+        self.folded = folded.iter().copied().filter(|section| *section != Section::Outline).collect();
+        self.set_references(references, cx);
+    }
+
+    /// 换成参考这些文件夹。
+    pub fn set_references(&mut self, references: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.references = references;
+        let mut listed = std::mem::take(&mut self.listed);
+        listed.retain(|path, _| self.contains(path));
+        self.listed = listed;
+        let mut expanded = std::mem::take(&mut self.expanded);
+        expanded.retain(|path| self.contains(path));
+        self.expanded = expanded;
         self.rebuild(cx);
         self.refresh(cx);
+    }
+
+    fn contains(&self, path: &Path) -> bool {
+        self.root.iter().chain(&self.references).any(|root| path.starts_with(root))
     }
 
     /// 重新读展开着的文件夹。
@@ -213,7 +275,7 @@ impl Files {
                 let mut changed = false;
                 for (entries, dir) in found {
                     // 等的时候可能已经换了文件夹
-                    if this.roots.iter().any(|r| dir.starts_with(r)) && this.listed.get(&dir) != Some(&entries) {
+                    if this.contains(&dir) && this.listed.get(&dir) != Some(&entries) {
                         this.listed.insert(dir, entries);
                         changed = true;
                     }
@@ -227,35 +289,40 @@ impl Files {
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        self.paths.clear();
-        let items = if self.references {
+        self.rows.clear();
+        let mut sections = vec![];
+        if let Some(root) = self.root.clone() {
+            sections.push((PROJECT, display_name(&root), Section::Project, self.items(&root, false)));
             let entry = |path: &PathBuf| Entry { name: display_name(path), path: path.clone(), is_dir: true };
-            let roots = self.roots.iter().map(entry).collect();
-            self.nodes(roots)
-        } else {
-            self.roots.clone().iter().flat_map(|root| self.items(root)).collect()
-        };
+            let folders = self.references.iter().map(entry).collect();
+            let name = t(Msg::PanelReferences).to_owned();
+            sections.push((REFERENCES, name, Section::References, self.nodes(folders, true)));
+        }
+        let items = sections.into_iter().map(|(id, name, section, children)| {
+            TreeItem::new(id, name).folder(true).expanded(!self.folded.contains(&section)).children(children)
+        });
+        let items: Vec<_> = items.collect();
         self.tree.update(cx, |tree, cx| tree.set_items(items, cx));
         cx.notify();
     }
 
-    fn items(&mut self, dir: &Path) -> Vec<TreeItem> {
-        let nodes = self.nodes(self.listed.get(dir).cloned().unwrap_or_default());
-        let Some(edit) = self.editing.as_mut().filter(|edit| edit.old.is_none() && edit.dir == dir) else {
-            return nodes;
-        };
+    fn items(&mut self, dir: &Path, reference: bool) -> Vec<TreeItem> {
+        let nodes = self.nodes(self.listed.get(dir).cloned().unwrap_or_default(), reference);
+        let editing = self.editing.as_mut().filter(|edit| !reference && edit.old.is_none() && edit.dir == dir);
+        let Some(edit) = editing else { return nodes };
         let id = SharedString::from("new");
         edit.id = Some(id.clone());
         std::iter::once(TreeItem::new(id, "")).chain(nodes).collect()
     }
 
-    fn nodes(&mut self, entries: Vec<Entry>) -> Vec<TreeItem> {
+    fn nodes(&mut self, entries: Vec<Entry>, reference: bool) -> Vec<TreeItem> {
         entries
             .into_iter()
             .map(|e| {
-                let id = SharedString::from(format!("{}", self.paths.len()));
-                self.paths.insert(id.clone(), e.path.clone());
-                if let Some(edit) = self.editing.as_mut().filter(|edit| edit.old.as_ref() == Some(&e.path)) {
+                let id = SharedString::from(self.rows.len().to_string());
+                self.rows.insert(id.clone(), Row { path: e.path.clone(), is_dir: e.is_dir, reference });
+                let renaming = |edit: &&mut Editing| !reference && edit.old.as_ref() == Some(&e.path);
+                if let Some(edit) = self.editing.as_mut().filter(renaming) {
                     edit.id = Some(id.clone());
                 }
                 let item = TreeItem::new(id, e.name);
@@ -263,14 +330,26 @@ impl Files {
                     return item;
                 }
                 let open = self.expanded.contains(&e.path);
-                let children = if open { self.items(&e.path) } else { vec![] };
+                let children = if open { self.items(&e.path, reference) } else { vec![] };
                 item.folder(true).expanded(open).children(children)
             })
             .collect()
     }
 
     /// 右键菜单里的命令。
-    fn commands(&self, path: &Path, is_dir: bool) -> Vec<(Msg, MakeEvent)> {
+    fn commands(&self, id: &str) -> Vec<(Msg, MakeEvent)> {
+        let on_root = id == PROJECT;
+        let row = match (section(id), &self.root) {
+            (Some(Section::References), _) => {
+                return vec![(Msg::CommandAddReference, Box::new(|| FilesEvent::AskReference))];
+            }
+            (Some(_), Some(root)) => Row { path: root.clone(), is_dir: true, reference: false },
+            _ => match self.rows.get(id) {
+                Some(row) => row.clone(),
+                None => return vec![],
+            },
+        };
+        let (path, is_dir) = (&*row.path, row.is_dir);
         let command = |msg: Msg, make: fn(PathBuf) -> FilesEvent| -> (Msg, MakeEvent) {
             let path = path.to_owned();
             (msg, Box::new(move || make(path.clone())))
@@ -280,13 +359,13 @@ impl Files {
             found.push(command(Msg::FilesOpen, FilesEvent::Open));
             found.push(command(Msg::FilesOpenBeside, FilesEvent::OpenBeside));
         }
-        if self.references {
+        if row.reference {
             if is_dir {
                 found.push(command(Msg::FilesOpenAsProject, FilesEvent::OpenAsProject));
             } else {
                 found.push(command(Msg::FilesCopyToProject, FilesEvent::CopyToProject));
             }
-            if self.roots.iter().any(|r| r == path) {
+            if self.references.iter().any(|r| r == path) {
                 found.push(command(Msg::FilesRemoveReference, FilesEvent::RemoveReference));
             }
         } else {
@@ -298,33 +377,51 @@ impl Files {
                 let dir = dir.clone();
                 found.push((msg, Box::new(move || FilesEvent::AskCreate(dir.clone(), new_dir))));
             }
-            found.push(command(Msg::FilesRename, FilesEvent::AskRename));
-            found.push(command(Msg::FilesDelete, FilesEvent::Delete));
+            if !on_root {
+                found.push(command(Msg::FilesRename, FilesEvent::AskRename));
+                found.push(command(Msg::FilesDelete, FilesEvent::Delete));
+            }
         }
         found.push(command(Msg::FilesReveal, FilesEvent::Reveal));
         found.push(command(Msg::FilesCopyPath, FilesEvent::CopyPath));
         found
     }
 
-    /// 在项目文件夹里新建的按钮。
-    fn new_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let buttons = [
-            ("new-file", "icons/file-plus.svg", Msg::FilesNewFile, false),
-            ("new-folder", "icons/folder-plus.svg", Msg::FilesNewFolder, true),
-        ];
-        h_flex().flex_none().justify_end().px_1().pt_1().children(buttons.map(|(id, icon, tip, is_dir)| {
+    /// 一段的标题右边的按钮。
+    fn buttons(this: &WeakEntity<Self>, section: Section) -> impl IntoElement {
+        type Press = fn(&mut Files, &mut Window, &mut Context<Files>);
+        fn create(files: &mut Files, is_dir: bool, window: &mut Window, cx: &mut Context<Files>) {
+            if let Some(root) = files.root.clone() {
+                files.edit_new(root, is_dir, window, cx);
+            }
+        }
+        let buttons: Vec<(&str, &str, Msg, Press)> = if section == Section::Project {
+            vec![
+                ("new-file", "icons/file-plus.svg", Msg::FilesNewFile, |files, window, cx| {
+                    create(files, false, window, cx);
+                }),
+                ("new-folder", "icons/folder-plus.svg", Msg::FilesNewFolder, |files, window, cx| {
+                    create(files, true, window, cx);
+                }),
+            ]
+        } else {
+            let ask: Press = |_, _, cx| cx.emit(FilesEvent::AskReference);
+            vec![("add-reference", "icons/plus.svg", Msg::CommandAddReference, ask)]
+        };
+        h_flex().flex_none().children(buttons.into_iter().map(|(id, icon, tip, press)| {
             let button = Button::new(id).ghost().xsmall().icon(Icon::empty().path(icon)).tooltip(t(tip));
-            button.on_click(cx.listener(move |this, _, window, cx| {
-                if let Some(root) = this.roots.first().cloned() {
-                    this.edit_new(root, is_dir, window, cx);
-                }
-            }))
+            let this = this.clone();
+            button.on_click(move |_, window, cx| {
+                // 不要同时收起这一段
+                cx.stop_propagation();
+                let _ = this.update(cx, |files, cx| press(files, window, cx));
+            })
         }))
     }
 
     fn open(&mut self, id: &SharedString, cx: &mut Context<Self>) {
-        if let Some(path) = self.paths.get(id) {
-            cx.emit(FilesEvent::Open(path.clone()));
+        if let Some(row) = self.rows.get(id) {
+            cx.emit(FilesEvent::Open(row.path.clone()));
         }
     }
 }
@@ -345,63 +442,91 @@ impl Focusable for Files {
     }
 }
 
-/// 侧栏的面板都不能关。
-macro_rules! side_panel {
-    ($panel:ty, $title:expr) => {
-        impl Panel for $panel {
-            const ZONE: Zone = Zone::Side;
+impl Panel for Files {
+    const ZONE: Zone = Zone::Side;
 
-            fn title(&self) -> SharedString {
-                $title(self)
-            }
+    fn title(&self) -> SharedString {
+        t(Msg::PanelFiles).into()
+    }
 
-            fn closable(&self) -> bool {
-                false
-            }
-        }
-    };
+    fn icon(&self) -> Option<Icon> {
+        Some(Icon::empty().path("icons/files.svg"))
+    }
+
+    fn tip(&self, cx: &App) -> SharedString {
+        with_keys(t(Msg::PanelFiles), &ShowFiles, cx)
+    }
+
+    fn closable(&self) -> bool {
+        false
+    }
 }
 
-side_panel!(Files, |this: &Files| {
-    match &this.roots[..] {
-        _ if this.references => SharedString::from(t(Msg::PanelReferences)),
-        [root, ..] => display_name(root).into(),
-        [] => t(Msg::PanelFiles).into(),
+impl Panel for Outline {
+    const ZONE: Zone = Zone::Side;
+
+    fn title(&self) -> SharedString {
+        t(Msg::PanelOutline).into()
     }
-});
-side_panel!(Outline, |_: &Outline| t(Msg::PanelOutline).into());
+
+    fn folded(&self) -> Option<bool> {
+        Some(self.folded)
+    }
+
+    fn toggle_fold(&mut self, cx: &mut Context<Self>) {
+        self.fold(!self.folded, cx);
+        cx.emit(Folded);
+    }
+
+    fn closable(&self) -> bool {
+        false
+    }
+}
 
 impl Render for Files {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
         let base = v_flex().size_full().track_focus(&self.focus);
-        let base = if self.references {
-            // 拖到这里的文件夹是参考，拖到别处的才是换项目
-            base.on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| {
-                cx.emit(FilesEvent::AddReferences(paths.paths().to_vec()));
-            }))
-        } else {
-            base
-        };
-        if self.roots.is_empty() {
-            if !self.references {
-                return base.child(hint(t(Msg::FilesEmpty), cx));
-            }
-            let add = Button::new("add-reference").small().label(t(Msg::CommandAddReference));
-            let add = add.on_click(cx.listener(|_, _, _, cx| cx.emit(FilesEvent::AskReference)));
-            return base.child(hint(t(Msg::FilesNoReferences), cx)).child(h_flex().px_3().child(add));
+        if self.root.is_none() {
+            return base.child(hint(t(Msg::FilesEmpty), cx));
         }
         let menu_owner = this.clone();
         let editing = self.editing.as_ref().and_then(|edit| Some((edit.id.clone()?, edit.input.clone(), edit.is_dir)));
-        let base = if self.references { base } else { base.child(self.new_buttons(cx)) };
+        let references: HashSet<_> =
+            self.rows.iter().filter(|(_, row)| row.reference).map(|(id, _)| id.clone()).collect();
         let base = base.on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == "escape" && this.editing.take().is_some() {
                 this.rebuild(cx);
             }
         }));
         base.child(
-            tree(&self.tree, move |ix, entry, _, _, _| {
+            tree(&self.tree, move |ix, entry, _, _, cx| {
                 let item = entry.item().clone();
+                // 拖到参考那一段的文件夹是参考，拖到别处的才是换项目
+                let droppable = |row: ListItem| {
+                    let this = this.clone();
+                    let over = cx.theme().drop_target;
+                    row.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(over)).on_drop(
+                        move |paths: &ExternalPaths, _, cx| {
+                            cx.stop_propagation();
+                            let paths = paths.paths().to_vec();
+                            let _ = this.update(cx, |_, cx| cx.emit(FilesEvent::AddReferences(paths)));
+                        },
+                    )
+                };
+                if let Some(section) = section(&item.id) {
+                    let icon = if entry.is_expanded() { IconName::ChevronDown } else { IconName::ChevronRight };
+                    let name = div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD);
+                    let title = h_flex().gap_1p5().child(Icon::new(icon).xsmall()).child(name.child(match section {
+                        Section::References => t(Msg::PanelReferences).into(),
+                        _ => item.label.clone(),
+                    }));
+                    let title = title.child(Self::buttons(&this, section));
+                    let row = ListItem::new(ix).py_0p5().pl_2().pr_1().text_sm().child(title);
+                    return if section == Section::References { droppable(row) } else { row };
+                }
+                // 两段里面的不算标题那一层
+                let indent = px(16. + 14. * (entry.depth() - 1) as f32);
                 let icon = match (entry.is_folder(), entry.is_expanded()) {
                     (true, true) => IconName::FolderOpen,
                     (true, false) => IconName::Folder,
@@ -411,30 +536,22 @@ impl Render for Files {
                 if let Some((_, input, is_dir)) = editing.as_ref().filter(|(id, ..)| *id == item.id) {
                     let icon = Icon::new(if *is_dir { IconName::Folder } else { IconName::File }).small();
                     let name = div().flex_1().min_w_0().child(Input::new(input).xsmall());
-                    let row = ListItem::new(ix).py_0p5().pl(px(8. + 14. * entry.depth() as f32)).pr_1();
+                    let row = ListItem::new(ix).py_0p5().pl(indent).pr_1();
                     return row.child(h_flex().gap_1p5().child(icon).child(name));
                 }
-                ListItem::new(ix)
-                    .py_0p5()
-                    .pl(px(8. + 14. * entry.depth() as f32))
-                    .text_sm()
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .child(Icon::new(icon).small())
-                            .child(div().truncate().child(item.label.clone())),
-                    )
-                    .when(!entry.is_folder(), |row| {
-                        row.on_click(move |_, _, cx| {
-                            let _ = this.update(cx, |this, cx| this.open(&item.id, cx));
-                        })
+                let row = ListItem::new(ix).py_0p5().pl(indent).text_sm().child(
+                    h_flex().gap_1p5().child(Icon::new(icon).small()).child(div().truncate().child(item.label.clone())),
+                );
+                let row = if references.contains(&item.id) { droppable(row) } else { row };
+                row.when(!entry.is_folder(), |row| {
+                    row.on_click(move |_, _, cx| {
+                        let _ = this.update(cx, |this, cx| this.open(&item.id, cx));
                     })
+                })
             })
             .context_menu(move |_, entry, menu, _, cx| {
                 let Some(files) = menu_owner.upgrade() else { return menu };
-                let this = files.read(cx);
-                let Some(path) = this.paths.get(&entry.item().id) else { return menu };
-                this.commands(path, entry.is_folder()).into_iter().fold(menu, |menu, (msg, event)| {
+                files.read(cx).commands(&entry.item().id).into_iter().fold(menu, |menu, (msg, event)| {
                     let files = menu_owner.clone();
                     menu.item(PopupMenuItem::new(t(msg)).on_click(move |_, _, cx| {
                         let _ = files.update(cx, |_, cx| cx.emit(event()));
@@ -451,7 +568,13 @@ impl Render for Files {
 pub struct Outline {
     focus: FocusHandle,
     headings: Vec<Heading>,
+    folded: bool,
 }
+
+/// 大纲收起或展开了。
+pub struct Folded;
+
+impl EventEmitter<Folded> for Outline {}
 
 /// 用户点了一个标题，要跳到这一行。
 pub struct GoToLine(pub usize);
@@ -461,7 +584,18 @@ impl EventEmitter<GoToLine> for Outline {}
 impl Outline {
     /// 空的大纲。
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Outline { focus: cx.focus_handle(), headings: vec![] }
+        Outline { focus: cx.focus_handle(), headings: vec![], folded: false }
+    }
+
+    /// 收起来了没有。
+    pub fn is_folded(&self) -> bool {
+        self.folded
+    }
+
+    /// 收起或展开。
+    pub fn fold(&mut self, folded: bool, cx: &mut Context<Self>) {
+        self.folded = folded;
+        cx.notify();
     }
 
     /// 现在的标题。
