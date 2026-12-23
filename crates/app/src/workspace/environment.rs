@@ -32,6 +32,12 @@ impl Workspace {
         let wanted = Wanted { r: settings.r.clone(), python: settings.python.clone() };
         let folder = self.console_folder(cx);
         cx.background_spawn(async move {
+            // 记下的都还在时，这里只看一眼
+            let known = host::tools::known();
+            let tools = overglyph_terminal::tools::refresh(&known);
+            if tools != known {
+                host::tools::remember(tools);
+            }
             let folder = folder.as_deref();
             let (config, bad) = match folder.map_or(Ok(Config::default()), config::read) {
                 Ok(config) => (config, None),
@@ -60,6 +66,7 @@ impl Workspace {
         let same_folder = self.found.environment.folder == found.environment.folder;
         let changed = self.found.environment.vars != found.environment.vars;
         self.found = found;
+        self.keep_tools(window, cx);
         cx.notify();
         if !changed || !same_folder {
             return;
@@ -246,6 +253,11 @@ impl Workspace {
                 let _ = this.update(cx, |this, cx| this.go_to(file.clone(), None, window, cx));
             }))
         }))
+    }
+
+    /// 能在终端里用的程序，按这个项目的环境。
+    pub fn programs(&self) -> &[Program] {
+        &self.found.programs
     }
 
     /// 这个项目现在用的环境。

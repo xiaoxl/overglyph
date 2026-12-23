@@ -7,10 +7,10 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use host::process::{self, Cancel, Failure};
+use host::tools;
 
 use crate::{Job, OUT};
 
@@ -44,7 +44,7 @@ impl Tool {
     fn run(self, job: &Job, cancel: &Cancel) -> Result<bool, Failure> {
         let dir = std::path::absolute(job.main.parent().unwrap_or(Path::new(""))).map_err(Failure::Io)?;
         let stem = job.main.file_stem().unwrap_or_default().to_string_lossy();
-        let mut command = Command::new(self.program());
+        let mut command = tools::command(self.program());
         match self {
             // 它自己找得到输出文件夹里的东西
             Tool::Biber => {

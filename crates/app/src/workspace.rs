@@ -61,6 +61,7 @@ mod numbers;
 mod out;
 mod pictures;
 mod settings;
+pub mod tools;
 
 /// 编译到了哪一步。
 #[derive(Clone, Copy, PartialEq)]

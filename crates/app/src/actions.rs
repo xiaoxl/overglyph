@@ -95,6 +95,8 @@ actions!(
         ToggleDark,
         /// 打开设置文件。
         OpenSettings,
+        /// 看看各种工具在哪里，重新找，或者指定。
+        CheckTools,
         /// 正文的字大一点。
         FontLarger,
         /// 正文的字小一点。
@@ -218,6 +220,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandSaveAs, &SaveAs),
                 item(Msg::CommandAutoSave, &ToggleAutoSave).checked(auto_save),
                 item(Msg::CommandSettings, &OpenSettings),
+                item(Msg::CommandCheckTools, &CheckTools),
                 sep(),
                 item(Msg::CommandCloseTab, &CloseTab),
                 item(Msg::CommandQuit, &Quit),

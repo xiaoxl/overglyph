@@ -3,9 +3,9 @@
 use std::collections::HashSet;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
 use host::process::{self, Cancel};
+use host::tools;
 
 use crate::log::{self, Level, Problem};
 use crate::{Engine, Job, OUT, Output};
@@ -29,7 +29,7 @@ pub fn run(job: &Job, cancel: &Cancel) -> Result<Output, Failure> {
     let (Some(dir), Some(name)) = (main.parent(), main.file_name()) else {
         return Err(Failure::Io(io::ErrorKind::InvalidInput.into()));
     };
-    let mut command = Command::new("latexmk");
+    let mut command = tools::command("latexmk");
     command.args(job.engine.map(|engine| match engine {
         Engine::LuaLatex => "-lualatex",
         Engine::XeLatex => "-xelatex",

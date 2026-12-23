@@ -2383,3 +2383,32 @@ async fn builds_unsaved_text_after_a_pause(cx: &mut TestAppContext) {
     replace("Three!", "Three.\\newpage Four.", cx);
     assert_eq!(state(cx), (0, 3));
 }
+
+/// 工具的位置记下来，指定了就用指定的。
+#[gpui_kit::test]
+async fn remembers_where_tools_are(cx: &mut TestAppContext) {
+    use host::tools::{self, Tool};
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    let view = cx
+        .update_window(app.window, |_, window, cx| app.workspace.update(cx, |w, cx| w.check_tools(window, cx).1))
+        .unwrap();
+    settle(cx);
+    assert!(!view.read_with(cx, |view, _| view.checking()));
+    let known = tools::known();
+    let spot = &known.0[&Tool::Latexmk];
+    assert!(spot.path.is_file() && !spot.version.is_empty() && !spot.chosen, "{spot:?}");
+    // 画得出来
+    cx.update_window(app.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+    let mut mine = spot.clone();
+    mine.chosen = true;
+    cx.update_window(app.window, |_, window, cx| {
+        view.update(cx, |view, cx| view.chosen(Tool::Latexmk, mine.clone(), window, cx));
+    })
+    .unwrap();
+    view.update(cx, |view, cx| view.check(cx));
+    settle(cx);
+    assert_eq!(tools::known().0[&Tool::Latexmk], mine, "指定的不换掉");
+}

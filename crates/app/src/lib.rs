@@ -184,6 +184,9 @@ pub fn load_session() -> (Session, Vec<Orphan>, Vec<String>, Vec<Problem>) {
             if let Some(path) = loaded.damaged {
                 errors.push(path.display().to_string());
             }
+            if let Some(tools) = loaded.state.get(workspace::tools::STATE) {
+                host::tools::remember(host::tools::Tools::from_json(tools));
+            }
             Some(loaded.state)
         }
         Err(e) => {

@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime};
@@ -21,6 +20,7 @@ use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use host::process::{self, Cancel, Failure, Held};
+use host::tools;
 
 use crate::numbers::{Changes, Guess, State};
 use crate::outside::{self, Others, Tool};
@@ -344,7 +344,7 @@ impl Standby {
             copied.push(name.clone());
         }
 
-        let mut command = Command::new(engine.program());
+        let mut command = tools::command(engine.program());
         command
             .args(["-recorder", "-synctex=1", "-interaction=nonstopmode", "-file-line-error"])
             .args([format!("-jobname={stem}"), format!("-output-directory={folder}"), format!("{folder}/{COPY}")])

@@ -385,6 +385,8 @@ RaTeX 0.1.16，云端 Linux，26 个常见公式：
 - 还没有：表格显示在预览区、鼠标给全屏程序用、点击里面的网址
 
 ### 项目的 Python 和 R 环境
+- **工具的位置只有一份**（`crates/host/src/tools.rs`）：Python、R、`latexmk`、`q2`、`quarto`、`git` 找到以后记在 `state.json` 里，以后只看还在不在；不在了，或者用户在“检查工具”里点了重新检查才再找。启动所有程序都从这里取，办法是调整 `PATH`：本来就先找到的不动，没有的加在最后，先找到另一个的才放到前面。怎么找在 `crates/terminal/src/tools.rs`
+- **打开终端不先找一遍**：用已经找到的直接启动，后台再看有没有变。`PATH` 里有很慢的位置（例如断开的网络盘）时，差别很大。`cargo run -p overglyph-terminal --example slow` 可以分段量
 - 一个项目一套，终端、运行代码和 Quarto 都用它，只在 `crates/terminal/src/environment.rs` 判断一次。只看文件，不运行程序
 - 顺序：`.overglyph.toml` 指定的；项目里的 `.venv`、`venv`、`env`、`.conda`、`.pixi/envs/default`；设置里的 `python`；启动时已经激活的；`PATH` 里的；常见位置装着的
 - 右下角的“环境”可以选，记在项目的 `.overglyph.toml`：`python = "conda:名字"`、文件夹或程序，`r = "4.6.2"`、安装文件夹或 `radian`。指定的找不到时说明，**不悄悄换成别的**
