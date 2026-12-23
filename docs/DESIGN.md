@@ -236,7 +236,7 @@ RaTeX 0.1.16，云端 Linux，26 个常见公式：
 
 ### 编译
 - 默认运行 `latexmk -lualatex -synctex=1 -interaction=nonstopmode -file-line-error`，引擎默认 LuaLaTeX，也可以在项目设置里选 XeLaTeX 或 pdfLaTeX；文件里的 `% !TEX program` 优先，项目自己的 `.latexmkrc` 也照常生效
-- 主文件依次由用户指定的（右下角菜单，或文件树右键）、`% !TEX root`、正在写的（有 `\documentclass` 时）、上次编译的、项目里有 `\documentclass` 的文件确定
+- 主文件依次由用户指定的（右下角菜单，或文件树右键）、`% !TEX root`、正在写的（有 `\documentclass` 时）、读了正在写的那个文件的、上次编译的、项目里有 `\documentclass` 的文件确定
 - 保存时自动编译可以关闭；编译中再次保存时不打断，编译完再来一次
 - 不自动开启 `-shell-escape`
 - Windows：`latexmk` 需要 Perl。找不到或启动失败时给出安装说明；启动子进程时不弹出命令行窗口，取消编译时结束整个进程树
