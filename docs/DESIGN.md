@@ -347,13 +347,24 @@ RaTeX 0.1.16，云端 Linux，26 个常见公式：
 
 ### 终端
 - 在底部，和“问题”并排。标签后面的加号列出**本机有的**程序：R、Python、各种命令行；没有的不列，也不安装
-- R 依次找 `arf`、`radian`、`R`；Python 先用项目里的 `.venv`，装了 IPython 就用 IPython，不需要 Jupyter。找得不对时在设置里用 `r`、`python` 指定
+- R 依次找 `arf`、`radian`、`R`；Python 用项目的环境（见下面），装了 IPython 就用 IPython，不需要 Jupyter
 - 控制台在项目文件夹里启动，会运行里面的 `.Rprofile` 这些，所以信任的文件夹才能开
 - `Ctrl+Enter` 运行选中的代码；没有选中就是光标所在的**整条语句**，然后光标移到下一条，焦点留在正文。`Ctrl+Shift+Enter` 运行整个代码块，在 `.R`、`.py` 里是整个文件。语句用 tree-sitter 认，写到一半认不出来时只送这一行
 - 代码当作“贴进来的”送过去（bracketed paste），所以函数里有空行也不会提前执行。认得它的程序只在等输入时才打开它，正好用来判断忙不忙，忙的时候排队。不认得的程序，安静一会儿就当它准备好了
 - 在终端里，`Ctrl` 加字母归终端；`Ctrl+Shift`、缩放和切换标签还是界面的。有选中时 `Ctrl+C` 是复制，没有时是停止
 - 程序正常退出，标签自己关掉；出错的留着给用户看。屏幕解析和各系统的伪终端用 `alacritty_terminal`，只有 `crates/terminal` 用到它
 - 还没有：图和表格显示在预览区、鼠标给全屏程序用、点击里面的网址
+
+### 项目的 Python 和 R 环境
+- 一个项目一套，终端、运行代码和 Quarto 都用它，只在 `crates/terminal/src/environment.rs` 判断一次。只看文件，不运行程序
+- 顺序：`.overglyph.toml` 指定的；项目里的 `.venv`、`venv`、`env`、`.conda`、`.pixi/envs/default`；设置里的 `python`；启动时已经激活的；`PATH` 里的；常见位置装着的
+- 右下角的“环境”可以选，记在项目的 `.overglyph.toml`：`python = "conda:名字"`、文件夹或程序，`r = "4.6.2"`、安装文件夹或 `radian`。指定的找不到时说明，**不悄悄换成别的**
+- 传给程序的是和激活环境一样的变量：`PATH`、`VIRTUAL_ENV` 或 `CONDA_PREFIX`，加上 `QUARTO_PYTHON`、`QUARTO_R`、`RETICULATE_PYTHON`。实测 q2 2.0.54 只看 `PATH`，不看 `QUARTO_PYTHON`；Quarto 1 在 Windows 上默认用 `py`，要靠 `QUARTO_PYTHON`
+- 没有环境、用的就是 `PATH` 里的 Python 时，什么也不改
+- `renv` 靠项目的 `.Rprofile` 启动，而 R 只读启动文件夹里的。文档在子文件夹里、又没有 `_quarto.yml` 时，用 `R_PROFILE_USER` 指过去
+- Quarto 运行 Python 要 Jupyter。没有时文字照样渲染，并问要不要装：conda 环境用 `conda`，有 `uv.lock` 的用 `uv add --dev`（不然 `uv sync` 会删掉），其他用 `uv pip` 或 `pip`。没有环境时不往系统里装
+- 换了环境不打断正在运行的控制台，只提示要重新启动；实时预览自动重新启动
+- 命令行自己的启动文件（例如 `.bashrc` 里的 `conda activate`）在这之后运行，会盖过项目的环境
 
 ### 编辑区和预览区
 - 正文的标签只在编辑区，PDF、网页、Markdown 预览和 Git 对比只在预览区，一组标签里不混着放。两区里面都可以再拆分；另一区不接受拖来的标签

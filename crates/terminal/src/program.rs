@@ -8,6 +8,8 @@ use std::process::Command;
 
 use host::process::{Cancel, output};
 
+use crate::environment::Environment;
+
 /// 终端里是哪一种程序。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -39,29 +41,29 @@ pub struct Program {
 pub struct Wanted {
     /// R 的控制台。
     pub r: String,
-    /// Python 的控制台。
+    /// 项目没有自己的环境时用的 Python。
     pub python: String,
 }
 
 impl Program {
-    fn new(kind: Kind, name: &str, path: PathBuf, args: &[&str]) -> Program {
+    pub(crate) fn new(kind: Kind, name: &str, path: PathBuf, args: &[&str]) -> Program {
         let args = args.iter().map(|arg| (*arg).to_owned()).collect();
         Program { kind, name: name.to_owned(), path, args, env: HashMap::new() }
     }
 }
 
 /// 去哪些地方找。
-struct Places {
+pub(crate) struct Places {
     /// `PATH` 里的，和常见的安装位置。
-    folders: Vec<PathBuf>,
+    pub(crate) folders: Vec<PathBuf>,
 }
 
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).filter(|home| home.is_absolute())
 }
 
 /// 这个文件夹里名字符合的子文件夹，新的版本在前。
-fn versions(folder: &Path, prefix: &str) -> Vec<PathBuf> {
+pub(crate) fn versions(folder: &Path, prefix: &str) -> Vec<PathBuf> {
     let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let mut found: Vec<_> = entries
         .filter_map(|entry| {
@@ -76,7 +78,7 @@ fn versions(folder: &Path, prefix: &str) -> Vec<PathBuf> {
 }
 
 impl Places {
-    fn new() -> Places {
+    pub(crate) fn new() -> Places {
         let path = env::var_os("PATH").unwrap_or_default();
         let mut folders: Vec<_> = env::split_paths(&path).filter(|folder| folder.is_absolute()).collect();
         // 从图标启动的程序，`PATH` 常常比命令行里的少
@@ -87,7 +89,7 @@ impl Places {
         Places { folders }
     }
 
-    fn find(&self, name: &str) -> Option<PathBuf> {
+    pub(crate) fn find(&self, name: &str) -> Option<PathBuf> {
         self.folders.iter().find_map(|folder| program_in(folder, name))
     }
 }
@@ -105,7 +107,7 @@ fn runs(path: &Path) -> bool {
 }
 
 /// 文件夹里叫这个名字的程序。
-fn program_in(folder: &Path, name: &str) -> Option<PathBuf> {
+pub(crate) fn program_in(folder: &Path, name: &str) -> Option<PathBuf> {
     let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
     let path = endings.iter().map(|ending| folder.join(format!("{name}{ending}"))).find(|path| runs(path))?;
     (!is_store_link(&path)).then_some(path)
@@ -122,12 +124,12 @@ fn is_store_link(path: &Path) -> bool {
 }
 
 /// 用户写的可能是路径，也可能只是名字。
-fn named(places: &Places, wanted: &str) -> Option<PathBuf> {
+pub(crate) fn named(places: &Places, wanted: &str) -> Option<PathBuf> {
     let path = Path::new(wanted);
     if path.components().count() > 1 { runs(path).then(|| path.to_owned()) } else { places.find(wanted) }
 }
 
-fn stem(path: &Path) -> String {
+pub(crate) fn stem(path: &Path) -> String {
     path.file_stem().unwrap_or_default().to_string_lossy().to_lowercase()
 }
 
@@ -141,80 +143,26 @@ fn r_from(path: PathBuf) -> Program {
     }
 }
 
-fn find_r(places: &Places, wanted: &str) -> Option<Program> {
-    let installed = || if places.find("R").is_some() { None } else { installed_r() };
-    let mut program = if wanted.is_empty() {
-        let found = ["arf", "radian", "R"].into_iter().find_map(|name| places.find(name));
-        r_from(found.or_else(installed)?)
+fn find_r(places: &Places, wanted: &str, environment: &Environment) -> Option<Program> {
+    if let Some(path) = environment.r_console() {
+        return Some(r_from(path.to_owned()));
+    }
+    let own = || environment.r.as_deref().and_then(|bin| program_in(bin, "R"));
+    let path = if wanted.is_empty() {
+        ["arf", "radian"].into_iter().find_map(|name| places.find(name)).or_else(own).or_else(|| places.find("R"))
     } else {
-        r_from(named(places, wanted)?)
+        named(places, wanted)
     };
-    // arf 和 radian 自己到 `PATH` 里找 R
-    if let Some(bin) = installed().as_deref().and_then(Path::parent) {
-        let old = env::var_os("PATH").unwrap_or_default();
-        set_path(&mut program, env::split_paths(&old).chain([bin.to_owned()]));
-    }
-    Some(program)
+    path.map(r_from)
 }
 
-fn set_path(program: &mut Program, folders: impl Iterator<Item = PathBuf>) {
-    if let Ok(path) = env::join_paths(folders) {
-        program.env.insert("PATH".into(), path.to_string_lossy().into_owned());
-    }
-}
-
-/// Windows 上的 R 默认不在 `PATH` 里。
-fn installed_r() -> Option<PathBuf> {
-    let program_files = env::var_os("ProgramFiles").map(|folder| PathBuf::from(folder).join("R"));
-    let own = env::var_os("LOCALAPPDATA").map(|folder| PathBuf::from(folder).join("Programs/R"));
-    let folders = [program_files, own].into_iter().flatten().flat_map(|folder| versions(&folder, "R-"));
-    folders.map(|folder| folder.join("bin")).find_map(|bin| program_in(&bin, "R"))
-}
-
-/// 项目自己的 Python 环境。
-fn own_python(folder: &Path) -> Option<PathBuf> {
-    [".venv", "venv"].into_iter().find_map(|name| python_in(&folder.join(name)))
-}
-
-/// 一套 Python 里的 `python`。
-fn python_in(prefix: &Path) -> Option<PathBuf> {
-    [prefix.join("bin"), prefix.join("Scripts"), prefix.to_owned()].iter().find_map(|bin| program_in(bin, "python"))
-}
-
-/// 没有放进 `PATH` 的 Python。
-fn installed_python() -> Option<PathBuf> {
-    let home = home()?;
-    let conda = ["miniforge3", "miniconda3", "anaconda3"];
-    let mut folders: Vec<PathBuf> = conda.iter().map(|name| home.join(name)).collect();
-    if let Some(all) = env::var_os("ProgramData").map(PathBuf::from) {
-        folders.extend(conda.iter().map(|name| all.join(name)));
-    }
-    if let Some(own) = env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        folders.extend(versions(&own.join("Programs/Python"), "Python"));
-    }
-    folders.iter().find_map(|prefix| python_in(prefix))
-}
-
-fn python_from(path: PathBuf) -> Program {
-    let mut program = Program::new(Kind::Python, "Python", path, &[]);
-    if let Some(prefix) = program.path.parent().filter(|prefix| cfg!(windows) && prefix.join("conda-meta").is_dir()) {
-        // conda 的包要从这些地方加载，平时由 `conda activate` 设置
-        let own = ["", "Library/mingw-w64/bin", "Library/usr/bin", "Library/bin", "Scripts"].map(|p| prefix.join(p));
-        let old = env::var_os("PATH").unwrap_or_default();
-        set_path(&mut program, own.into_iter().chain(env::split_paths(&old)));
-    }
-    program
-}
-
-fn find_python(places: &Places, folder: Option<&Path>, wanted: &str) -> Option<Program> {
-    if !wanted.is_empty() {
-        return named(places, wanted).map(python_from);
-    }
-    let active = ["VIRTUAL_ENV", "CONDA_PREFIX"].into_iter().filter_map(env::var_os).map(PathBuf::from);
-    let found = folder.and_then(own_python).or_else(|| active.into_iter().find_map(|prefix| python_in(&prefix)));
-    let names = if cfg!(windows) { ["python", "py"] } else { ["python3", "python"] };
-    let found = found.or_else(|| names.into_iter().find_map(|name| places.find(name)));
-    found.or_else(installed_python).map(python_from)
+/// 装在常见位置的 R，新的在前。Windows 上的默认不在 `PATH` 里；`/opt/R` 是 rig 和 Posit 用的。
+pub(crate) fn installed_r() -> Vec<PathBuf> {
+    let folder = |name, inside| env::var_os(name).map(|folder| PathBuf::from(folder).join(inside));
+    let folders = [folder("ProgramFiles", "R"), folder("LOCALAPPDATA", "Programs/R")];
+    let windows = folders.into_iter().flatten().flat_map(|folder| versions(&folder, "R-"));
+    let found = windows.chain(versions(Path::new("/opt/R"), ""));
+    found.filter(|home| program_in(&home.join("bin"), "R").is_some()).collect()
 }
 
 fn shells(places: &Places) -> Vec<Program> {
@@ -240,12 +188,15 @@ fn shells(places: &Places) -> Vec<Program> {
     found
 }
 
-/// 本机能用的程序：R、Python，然后是各种命令行，常用的在前。`folder` 是项目，它自己的 Python 环境优先。
-pub fn find(folder: Option<&Path>, wanted: &Wanted) -> Vec<Program> {
+/// 能在终端里用的程序：R、Python，然后是各种命令行，常用的在前。都用 `environment` 这一套。
+pub fn find(environment: &Environment, wanted: &Wanted) -> Vec<Program> {
     let places = Places::new();
-    let mut found: Vec<_> =
-        [find_r(&places, &wanted.r), find_python(&places, folder, &wanted.python)].into_iter().flatten().collect();
+    let python = environment.python.as_ref().map(|own| Program::new(Kind::Python, "Python", own.path.clone(), &[]));
+    let mut found: Vec<_> = [find_r(&places, &wanted.r, environment), python].into_iter().flatten().collect();
     found.extend(shells(&places));
+    for program in &mut found {
+        program.env.clone_from(&environment.vars);
+    }
     found
 }
 
@@ -272,10 +223,10 @@ pub fn prepare(mut program: Program) -> Program {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn put(path: &Path) {
+    pub(crate) fn put(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "").unwrap();
         #[cfg(unix)]
@@ -288,25 +239,17 @@ mod tests {
     const END: &str = if cfg!(windows) { ".exe" } else { "" };
 
     #[test]
-    fn prefers_arf_and_the_projects_own_python() {
+    fn prefers_arf() {
         let dir = tempfile::tempdir().unwrap();
-        let (bin, project) = (dir.path().join("bin"), dir.path().join("project"));
-        for name in ["R", "python", "python3"] {
-            put(&bin.join(format!("{name}{END}")));
-        }
+        let bin = dir.path().join("bin");
+        put(&bin.join(format!("R{END}")));
         let places = Places { folders: vec![bin.clone()] };
-        assert_eq!(find_r(&places, "").unwrap().name, "R");
+        let find = |wanted| find_r(&places, wanted, &Environment::default());
+        assert_eq!(find("").unwrap().name, "R");
         put(&bin.join(format!("arf{END}")));
-        assert_eq!(find_r(&places, "").unwrap().path, bin.join(format!("arf{END}")));
-        assert_eq!(find_r(&places, "R").unwrap().name, "R");
-        assert_eq!(find_r(&places, "nothing"), None);
-
-        let own =
-            project.join(".venv").join(if cfg!(windows) { "Scripts" } else { "bin" }).join(format!("python{END}"));
-        put(&own);
-        assert_eq!(find_python(&places, Some(&project), "").unwrap().path, own);
-        let chosen = bin.join(format!("python{END}"));
-        assert_eq!(find_python(&places, Some(&project), chosen.to_str().unwrap()).unwrap().path, chosen);
+        assert_eq!(find("").unwrap().path, bin.join(format!("arf{END}")));
+        assert_eq!(find("R").unwrap().name, "R");
+        assert_eq!(find("nothing"), None);
     }
 
     #[test]
@@ -321,6 +264,6 @@ mod tests {
 
     #[test]
     fn there_is_a_shell() {
-        assert!(find(None, &Wanted::default()).iter().any(|program| program.kind == Kind::Shell));
+        assert!(find(&Environment::default(), &Wanted::default()).iter().any(|program| program.kind == Kind::Shell));
     }
 }

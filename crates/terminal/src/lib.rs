@@ -2,6 +2,7 @@
 //!
 //! 屏幕内容由 `alacritty_terminal` 解析，它也负责各系统的伪终端。只有这里直接用它。
 
+pub mod environment;
 pub mod keys;
 pub mod program;
 mod screen;

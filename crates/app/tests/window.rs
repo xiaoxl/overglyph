@@ -1896,8 +1896,7 @@ async fn previews_can_have_their_own_window(cx: &mut TestAppContext) {
 /// 真的启动 Python：运行正文里的代码，变量留着，光标往下走，焦点不离开正文。
 #[gpui_kit::test]
 async fn runs_code_in_a_console(cx: &mut TestAppContext) {
-    use overglyph_terminal::program::{Kind, Wanted, find};
-    if !find(None, &Wanted::default()).iter().any(|program| program.kind == Kind::Python) {
+    if usual_python().is_none() {
         return;
     }
     let app = App0::new(cx);
@@ -1966,4 +1965,73 @@ async fn runs_code_in_a_console(cx: &mut TestAppContext) {
     assert!(front(cx, problems) && open(cx));
     app.act(cx, ToggleProblems);
     assert!(!open(cx));
+}
+
+/// 本机平时用的 Python。
+fn usual_python() -> Option<PathBuf> {
+    use overglyph_terminal::environment::{Chosen, Environment};
+    let found = Environment::find(None, &Chosen::default(), &overglyph_terminal::program::Wanted::default());
+    found.python.map(|python| python.path)
+}
+
+/// 项目里建了环境就用它；改了 `.overglyph.toml` 换成指定的，打开着的控制台说一声要重新启动。
+#[gpui_kit::test]
+async fn follows_the_projects_environment(cx: &mut TestAppContext) {
+    let Some(python) = usual_python() else { return };
+    let app = App0::new(cx);
+    let root = app.dir.path().join("项目 one");
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("a.py");
+    std::fs::write(&path, "import sys\nprint(sys.prefix)\n").unwrap();
+    let make = |name: &str| {
+        let made =
+            std::process::Command::new(&python).args(["-m", "venv", "--without-pip"]).arg(root.join(name)).status();
+        made.is_ok_and(|status| status.success())
+    };
+    if !make(".venv") || !make("other") {
+        return;
+    }
+    cx.update(|cx| cx.global_mut::<Session>().trust(&root)).unwrap();
+    app.open(cx, &[&root, &path]);
+    let end = std::time::Instant::now() + Duration::from_secs(40);
+    let until = |cx: &mut TestAppContext, what: &str, done: &dyn Fn(&mut TestAppContext) -> bool| {
+        while !done(cx) {
+            assert!(std::time::Instant::now() < end, "没有等到：{what}");
+            std::thread::sleep(Duration::from_millis(50));
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.update_window(app.window, |_, window, _| window.refresh()).unwrap();
+            cx.run_until_parked();
+        }
+    };
+    let used = |cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, _| w.environment().python.as_ref().map(|python| python.choice.clone()))
+    };
+    until(cx, "用 .venv", &|cx| used(cx).as_deref() == Some(".venv"));
+    app.act(cx, RunAll);
+    let shown = |cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, cx| w.consoles().first().map(|c| c.read(cx).text())).unwrap_or_default()
+    };
+    until(cx, "运行的是 .venv", &|cx| shown(cx).lines().any(|line| line.trim_end().ends_with(".venv")));
+
+    let stale = |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, cx| w.consoles()[0].read(cx).stale());
+    assert!(!stale(cx));
+    let choose = |cx: &mut TestAppContext, text: &str| {
+        std::fs::write(root.join(".overglyph.toml"), text).unwrap();
+        app.act(cx, Save);
+    };
+    let edit = |cx: &mut TestAppContext| {
+        let editor = app.active(cx).read_with(cx, |tab, _| tab.editor.clone());
+        cx.update_window(app.window, |_, window, cx| editor.update(cx, |e, cx| e.insert("#", window, cx))).unwrap();
+    };
+    edit(cx);
+    choose(cx, "python = \"other\"\n");
+    until(cx, "换成 other", &|cx| used(cx).as_deref() == Some("other"));
+    assert!(stale(cx), "运行着的不打断，但是要告诉用户");
+    edit(cx);
+    choose(cx, "python = \".venv\"\n");
+    until(cx, "换回来", &|cx| used(cx).as_deref() == Some(".venv"));
+    assert!(!stale(cx));
+    edit(cx);
+    choose(cx, "python = \"conda:没有这个\"\n");
+    until(cx, "找不到时不用别的", &|cx| used(cx).is_none());
 }

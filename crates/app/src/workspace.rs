@@ -48,6 +48,7 @@ const OUTLINE_DELAY: Duration = Duration::from_millis(200);
 mod aside;
 mod build;
 mod console;
+mod environment;
 mod files;
 mod follow;
 
@@ -106,8 +107,11 @@ pub struct Workspace {
     consoles: Vec<Entity<Console>>,
     /// 正在打开的控制台，和打开以后要运行的代码。
     opening: Vec<(overglyph_terminal::program::Kind, Vec<String>)>,
-    /// 本机能在终端里用的程序。
-    programs: Vec<overglyph_terminal::program::Program>,
+    /// 项目用的 Python 和 R，和能在终端里用的程序。
+    found: environment::Found,
+    finding: Task<()>,
+    /// 正在装 Jupyter 的终端。
+    installing: Option<EntityId>,
     /// 打开着的 PDF。
     pdfs: Vec<Entity<PdfView>>,
     markdown: Option<Entity<MarkdownView>>,
@@ -251,7 +255,9 @@ impl Workspace {
             problems,
             consoles: vec![],
             opening: vec![],
-            programs: vec![],
+            found: environment::Found::default(),
+            finding: Task::ready(()),
+            installing: None,
             pdfs: vec![],
             markdown: None,
             web: None,
@@ -300,7 +306,7 @@ impl Workspace {
         if cx.global::<Session>().watch {
             this.start_watching(window, cx);
         }
-        this.find_programs(cx);
+        this.find_programs(window, cx);
         this
     }
 
@@ -431,7 +437,7 @@ impl Workspace {
         self.detect(cx);
         self.update_library(cx);
         self.refresh_git(cx);
-        self.find_programs(cx);
+        self.find_programs(window, cx);
         let files = project.files.clone();
         let result = cx.global_mut::<Session>().remember_project(project, true);
         self.report_state(result, window, cx);
@@ -1244,6 +1250,7 @@ impl Workspace {
                         this.update_library(cx);
                         this.refresh_git(cx);
                     }
+                    this.find_programs(window, cx);
                     let settings = cx.global::<Session>().settings_file() == Some(&*path);
                     if settings {
                         this.reload_settings(window, cx);
@@ -1307,6 +1314,8 @@ impl Workspace {
 
     /// 看看打开着的文件有没有被别的程序改过。`tell` 是重新读取以后要不要告诉用户。
     fn check_disk(&mut self, tell: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // 可能刚建好 `.venv`，或者改了 `.overglyph.toml`
+        self.find_programs(window, cx);
         let watched: Vec<_> = self
             .tabs
             .iter()
@@ -1611,6 +1620,10 @@ impl Workspace {
         let bar = self.build_status(bar, cx);
         let bar = match self.live_button(cx) {
             Some(button) => bar.left(button),
+            None => bar,
+        };
+        let bar = match self.environment_button(cx) {
+            Some(button) => bar.right(button),
             None => bar,
         };
         bar.when(self.root(cx).is_some(), |bar| bar.right(self.kind_button(cx)))

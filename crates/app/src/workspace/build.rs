@@ -30,6 +30,7 @@ struct Built {
     problems: Vec<Problem>,
     /// 从 `.qmd` 做成的 PDF 和它的对应关系；LaTeX 的在 PDF 旁边。
     sync: Option<SyncTex>,
+    no_jupyter: bool,
 }
 
 /// 没能开始，或者被取消。
@@ -45,11 +46,18 @@ fn latex(main: &Path, engine: Option<Engine>, usual: Engine, cancel: &Cancel) ->
         build::Failure::Cancelled => Stopped::Cancelled,
         build::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
     })?;
-    Ok(Built { ok: output.ok, result: output.pdf, log: output.log, problems: output.problems, sync: None })
+    Ok(Built {
+        ok: output.ok,
+        result: output.pdf,
+        log: output.log,
+        problems: output.problems,
+        sync: None,
+        no_jupyter: false,
+    })
 }
 
-fn render(input: &Path, to: Option<&str>, cancel: &Cancel) -> Result<Built, Stopped> {
-    let output = quarto::run(input, to, true, cancel).map_err(|e| match e {
+fn render(input: &Path, to: Option<&str>, vars: &quarto::Vars, cancel: &Cancel) -> Result<Built, Stopped> {
+    let output = quarto::run(input, to, true, vars, cancel).map_err(|e| match e {
         quarto::Failure::NoQuarto => Stopped::Because(t(Msg::NoticeNoQuarto).to_owned()),
         quarto::Failure::Cancelled => Stopped::Cancelled,
         quarto::Failure::Overwrites(tex) => {
@@ -57,7 +65,8 @@ fn render(input: &Path, to: Option<&str>, cancel: &Cancel) -> Result<Built, Stop
         }
         quarto::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
     })?;
-    Ok(Built { ok: output.ok, result: output.result, log: None, problems: output.problems, sync: output.sync })
+    let quarto::Output { ok, result, problems, sync, no_jupyter, .. } = output;
+    Ok(Built { ok, result, log: None, problems, sync, no_jupyter })
 }
 
 /// 渲染比这个快，保存时就自动再跑一遍文档里的代码。
@@ -191,10 +200,20 @@ impl Workspace {
                 }
                 return;
             }
+            if matches!(job, Job::Quarto { .. }) {
+                let _ = Self::look_again(&this, cx).await;
+            }
+            let mut vars = quarto::Vars::new();
             let started = this.update_in(cx, |this, window, cx| {
                 match &job {
                     Job::Latex => this.main = Some(main.clone()),
-                    Job::Quarto { path, .. } => this.rendered = Some(path.clone()),
+                    Job::Quarto { path, .. } => {
+                        this.rendered = Some(path.clone());
+                        vars = this.quarto_vars(path);
+                        if asked {
+                            this.explain_missing(window, cx);
+                        }
+                    }
                     Job::Page(path) => {
                         this.rendered = Some(path.clone());
                         this.show_page(path, window, cx);
@@ -214,7 +233,7 @@ impl Workspace {
                 async move {
                     match job {
                         Job::Latex => latex(&main, chosen, usual, &cancel),
-                        Job::Quarto { to, .. } => render(&main, to.as_deref(), &cancel),
+                        Job::Quarto { to, .. } => render(&main, to.as_deref(), &vars, &cancel),
                         Job::Page(_) => Err(Stopped::Cancelled),
                     }
                 }
@@ -313,6 +332,9 @@ impl Workspace {
             }
         };
         let latex = output.log.is_some();
+        if asked && output.no_jupyter && self.found.environment.missing.is_empty() {
+            self.offer_jupyter(window, cx);
+        }
         self.build = if output.ok { BuildState::Done } else { BuildState::Failed };
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));

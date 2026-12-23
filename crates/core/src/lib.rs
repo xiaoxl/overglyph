@@ -2,6 +2,7 @@
 
 pub mod comment;
 pub mod complete;
+pub mod config;
 pub mod file;
 pub mod folder;
 pub mod language;

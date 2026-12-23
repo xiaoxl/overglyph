@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use host::process::{self, Cancel};
 
-use crate::{Failure, Tool, io_failure, plain, programs};
+use crate::{Failure, Tool, Vars, io_failure, plain, programs};
 
 /// 不是网页的格式，预览每次都要重新做一份文件。
 const FILES: [&str; 17] = [
@@ -138,8 +138,8 @@ impl Default for Preview {
 
 impl Preview {
     /// 准备好在另一个线程里运行的那一部分。`folder` 是项目文件夹，没有项目时是文件所在的文件夹。
-    pub fn runner(&self, file: PathBuf, folder: PathBuf, to: Option<String>) -> Runner {
-        Runner { cancel: self.cancel.clone(), data: self.data.clone(), file, folder, to }
+    pub fn runner(&self, file: PathBuf, folder: PathBuf, to: Option<String>, vars: Vars) -> Runner {
+        Runner { cancel: self.cancel.clone(), data: self.data.clone(), file, folder, to, vars }
     }
 
     /// 结束它和它启动的程序。
@@ -162,6 +162,7 @@ pub struct Runner {
     file: PathBuf,
     folder: PathBuf,
     to: Option<String>,
+    vars: Vars,
 }
 
 impl Runner {
@@ -183,7 +184,7 @@ impl Runner {
             let mut command = Command::new(program);
             // 以 - 开头的文件名不能当成选项
             command.arg("preview").arg(Path::new(".").join(inside)).arg("--no-browser");
-            command.current_dir(&self.folder).env("NO_COLOR", "1");
+            command.current_dir(&self.folder).envs(&self.vars).env("NO_COLOR", "1");
             if tool == Tool::Q2 {
                 std::fs::create_dir_all(&self.data).map_err(Failure::Io)?;
                 command.arg("--data-dir").arg(&self.data);

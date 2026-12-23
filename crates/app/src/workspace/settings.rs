@@ -85,6 +85,9 @@ impl Workspace {
         if new.sync != old.sync {
             self.sync_changed(new.sync, window, cx);
         }
+        if (&new.python, &new.r) != (&old.python, &old.r) {
+            self.find_programs(window, cx);
+        }
         self.reload_menu(cx);
         cx.notify();
     }

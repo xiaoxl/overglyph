@@ -58,6 +58,8 @@ pub struct Console {
     state: State,
     /// 启动以前就要运行的代码。
     early: Vec<String>,
+    /// 项目换了环境，重新启动以后用这个。
+    next: Option<Program>,
     cells: Option<Cells>,
     grid: Option<Grid>,
     /// 输入法正在拼的字。
@@ -82,6 +84,16 @@ const LIGHT: [u32; 16] = [
     0x000000, 0xcd3131, 0x107c10, 0x949800, 0x0451a5, 0xbc05bc, 0x0598bc, 0x555555, 0x666666, 0xcd3131, 0x14ce14,
     0xb5ba00, 0x0451a5, 0xbc05bc, 0x0598bc, 0xa5a5a5,
 ];
+
+/// 环境换了以后，哪些不一样才算换了：R 的控制台不管 Python 换成了什么。
+fn identity(program: &Program) -> (Option<&std::path::Path>, Option<&String>, Option<&String>) {
+    let var = |name| program.env.get(name);
+    match program.kind {
+        Kind::Python => (Some(&program.path), None, None),
+        Kind::R => (Some(&program.path), None, var("QUARTO_R")),
+        Kind::Shell => (None, var("QUARTO_PYTHON"), var("QUARTO_R")),
+    }
+}
 
 fn hsla(color: Color, cx: &App) -> Hsla {
     let hex = match color {
@@ -134,6 +146,7 @@ impl Console {
             folder,
             state: State::Starting,
             early: vec![],
+            next: None,
             cells: None,
             grid: None,
             marked: String::new(),
@@ -159,6 +172,11 @@ impl Console {
     /// 还能用，没有结束也没有启动失败。
     pub fn alive(&self) -> bool {
         matches!(self.state, State::Starting | State::Running(_))
+    }
+
+    /// 项目换了环境，这里还在用旧的。
+    pub fn stale(&self) -> bool {
+        self.next.is_some()
     }
 
     /// 屏幕上的文字。
@@ -389,7 +407,18 @@ impl Console {
         }
     }
 
+    /// 项目的环境可能换了，`programs` 是现在应该用的。不打断正在运行的，等用户重新启动。
+    pub fn offer(&mut self, programs: &[Program], cx: &mut Context<Self>) {
+        let own = &self.program;
+        let same = |other: &&Program| other.kind == own.kind && (own.kind != Kind::Shell || other.path == own.path);
+        self.next = programs.iter().find(same).filter(|other| identity(other) != identity(own)).cloned();
+        cx.notify();
+    }
+
     fn restart(&mut self, cx: &mut Context<Self>) {
+        if let Some(next) = self.next.take() {
+            self.program = next;
+        }
         self.state = State::Starting;
         self.settled = false;
         if let Some(cells) = self.cells {
@@ -622,7 +651,7 @@ impl Render for Console {
             },
         );
         let note = match &self.state {
-            State::Starting | State::Running(_) => None,
+            State::Starting | State::Running(_) => self.next.as_ref().map(|_| t(Msg::TerminalStale).to_owned()),
             State::Failed(e) => Some(fill_error(&self.program.name, e)),
             State::Ended(_) => Some(t(Msg::TerminalEnded).to_owned()),
         };
