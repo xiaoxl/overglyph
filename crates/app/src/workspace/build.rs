@@ -293,11 +293,17 @@ impl Workspace {
             async move {
                 let session = session.filter(|session| *session.job() == job);
                 let mut session = session.unwrap_or_else(|| quicktex::Session::new(job));
-                let mut each = |output| drop(sender.try_send(Ok(output)));
+                let mut ok = false;
+                let mut each = |output: quicktex::Output| {
+                    ok = output.ok;
+                    let _ = sender.try_send(Ok(output));
+                };
                 if let Err(e) = session.build(mode, keep, &cancel, &mut each) {
+                    ok = false;
                     let _ = sender.try_send(Err(stopped(e)));
                 }
-                session
+                let evidence = session.evidence().filter(|_| ok);
+                (session, evidence)
             }
         });
         while let Ok(result) = results.recv().await {
@@ -315,9 +321,14 @@ impl Workspace {
                 }
             });
         }
-        let session = work.await;
+        let (session, evidence) = work.await;
         // 编译时可能关掉了加速
-        let _ = this.update(cx, |this, cx| this.latex = Self::speeds_latex(cx).then_some(session));
+        let _ = this.update(cx, |this, cx| {
+            if let Some(evidence) = evidence {
+                this.numbers_built(session.job().main.clone(), evidence, cx);
+            }
+            this.latex = Self::speeds_latex(cx).then_some(session);
+        });
     }
 
     /// 能不能编译这个文件；没有信任过的，用户主动编译时才问。

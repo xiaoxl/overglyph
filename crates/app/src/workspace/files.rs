@@ -45,11 +45,14 @@ impl Workspace {
         let work = cx.background_spawn(async move {
             let index = root.as_ref().map(|root| old.refresh(root)).unwrap_or_default();
             let main = main.or_else(|| project::main_files(root.as_ref()?).into_iter().next());
-            Library { index: index.into(), base: main.and_then(|main| Some(main.parent()?.to_owned())).or(root) }
+            (index.into(), main.and_then(|main| Some(main.parent()?.to_owned())).or(root))
         });
         self.indexing = cx.spawn(async move |this, cx| {
-            let library = work.await;
-            let _ = this.update(cx, |this, _| *this.library.borrow_mut() = library);
+            let (index, base) = work.await;
+            let _ = this.update(cx, |this, _| {
+                let mut library = this.library.borrow_mut();
+                (library.index, library.base) = (index, base);
+            });
         });
     }
 

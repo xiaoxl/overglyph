@@ -34,6 +34,26 @@ pub(crate) struct Scan {
     pub headings: Vec<Heading>,
 }
 
+/// 扫出来的东西在哪里，和 [`Scan`] 里的一一对应。
+#[derive(Debug, Default)]
+pub(crate) struct Places {
+    /// 读过的文件，第一个是主文件。
+    pub files: Vec<PathBuf>,
+    /// 每个标题在第几个文件的第几行，从 0 开始。
+    pub headings: Vec<(usize, usize)>,
+    /// 每个标签所在的定理环境叫什么。
+    pub theorems: Vec<Option<String>>,
+}
+
+/// 正在看的命令在哪里。
+#[derive(Clone, Default)]
+struct Here {
+    file: usize,
+    /// 去掉注释以后，每一行从哪里开始。
+    lines: Vec<usize>,
+    at: usize,
+}
+
 pub(crate) const LEVELS: [&str; 7] =
     ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"];
 const SECTION: usize = 2;
@@ -78,6 +98,8 @@ struct Scanner {
     counters: HashMap<String, Counter>,
     /// 定理一类的环境用哪个计数器。
     theorems: HashMap<String, String>,
+    /// 定理一类的环境印出来的名字。
+    titles: HashMap<String, String>,
     /// 用户给 `\begin{…}`、`\end{…}` 起的短名字。
     short: HashMap<String, String>,
     open: Vec<Open>,
@@ -89,13 +111,24 @@ struct Scanner {
     reading: HashSet<PathBuf>,
     in_body: bool,
     done: bool,
+    /// 还没有保存的文字，代替磁盘上的。
+    unsaved: HashMap<PathBuf, String>,
+    here: Here,
+    /// 正在展开一个短名字，位置还算外面的。
+    expanding: bool,
     found: Scan,
+    places: Places,
 }
 
 /// 扫 `main` 和它包含的文件。
 pub(crate) fn scan(main: &Path) -> Option<Scan> {
-    let text = std::fs::read(main).ok()?;
-    let mut scanner = Scanner { dir: main.parent()?.to_owned(), depth: 3, ..Scanner::default() };
+    Some(scan_unsaved(main, HashMap::new())?.0)
+}
+
+/// 扫 `main` 和它包含的文件；`unsaved` 里有的不读磁盘。
+pub(crate) fn scan_unsaved(main: &Path, unsaved: HashMap<PathBuf, String>) -> Option<(Scan, Places)> {
+    let mut scanner = Scanner { dir: main.parent()?.to_owned(), depth: 3, unsaved, ..Scanner::default() };
+    let text = scanner.load(main)?;
     for (name, within) in [
         ("part", None),
         ("section", None),
@@ -109,15 +142,17 @@ pub(crate) fn scan(main: &Path) -> Option<Scan> {
     ] {
         scanner.counter(name, within);
     }
-    scanner.text(&uncomment(&String::from_utf8_lossy(&text)));
-    Some(scanner.found)
+    scanner.file(main, &text);
+    Some((scanner.found, scanner.places))
 }
 
-/// 去掉注释，保留换行。
-fn uncomment(text: &str) -> String {
+/// 去掉注释，和剩下的每一行从哪里开始。
+fn uncomment(text: &str) -> (String, Vec<usize>) {
+    let mut lines = vec![];
     let mut out = String::with_capacity(text.len());
     let mut raw: Option<String> = None;
     for line in text.split_inclusive('\n') {
+        lines.push(out.len());
         if let Some(end) = &raw {
             out.push_str(line);
             if line.contains(end.as_str()) {
@@ -142,7 +177,7 @@ fn uncomment(text: &str) -> String {
         let begins = RAW.iter().find(|name| line[..end].contains(&format!("\\begin{{{name}}}")));
         raw = begins.map(|name| format!("\\end{{{name}}}")).filter(|end| !line.contains(end.as_str()));
     }
-    out
+    (out, lines)
 }
 
 /// 从 `at` 开始的一个参数（跳过前面的空白）和它后面的位置。
@@ -214,6 +249,26 @@ impl Scanner {
         number
     }
 
+    fn load(&self, path: &Path) -> Option<String> {
+        let unsaved = self.unsaved.get(path).cloned();
+        unsaved.or_else(|| Some(String::from_utf8_lossy(&std::fs::read(path).ok()?).into_owned()))
+    }
+
+    fn file(&mut self, path: &Path, text: &str) {
+        let (text, lines) = uncomment(text);
+        let here = Here { file: self.places.files.len(), lines, at: 0 };
+        self.places.files.push(path.to_owned());
+        let outside = (std::mem::replace(&mut self.here, here), std::mem::take(&mut self.expanding));
+        self.text(&text);
+        (self.here, self.expanding) = outside;
+    }
+
+    /// 现在所在的定理环境叫什么；`kind` 是编号用的计数器。
+    fn theorem_title(&self, kind: &str) -> Option<String> {
+        let theorem = self.theorems.values().any(|counter| counter == kind);
+        self.open.iter().rev().filter(|_| theorem).find_map(|open| self.titles.get(&open.name)).cloned()
+    }
+
     fn read(&mut self, name: &str, extension: &str) {
         let name = name.trim().trim_matches('"');
         let mut path = self.dir.join(name);
@@ -221,11 +276,11 @@ impl Scanner {
             path = self.dir.join(format!("{name}.{extension}"));
         }
         if self.files < MAX_FILES
-            && let Ok(text) = std::fs::read(&path)
+            && let Some(text) = self.load(&path)
             && self.reading.insert(path.clone())
         {
             self.files += 1;
-            self.text(&uncomment(&String::from_utf8_lossy(&text)));
+            self.file(&path, &text);
             self.reading.remove(&path);
         }
     }
@@ -236,6 +291,7 @@ impl Scanner {
         }
         let env = self.open.last().map_or("", |open| &open.name).to_owned();
         let (kind, number) = self.current.clone().map_or((String::new(), None), |(kind, number)| (kind, Some(number)));
+        self.places.theorems.push(self.theorem_title(&kind));
         self.found.labels.push(Label {
             key: key.to_owned(),
             kind: (kind, env),
@@ -268,6 +324,7 @@ impl Scanner {
         let (place, under) = (self.number("section"), self.found.headings.len());
         for key in row.labels {
             let (kind, number, place) = ((kind.to_owned(), name.clone()), number.clone(), place.clone());
+            self.places.theorems.push(None);
             self.found.labels.push(Label { key, kind, number, place, under });
         }
     }
@@ -368,6 +425,8 @@ impl Scanner {
         let short = group(text, at, b'[', b']').map(|(short, _)| short);
         if let Some(title) = short.or_else(|| Some(group(text, at, b'{', b'}')?.0)) {
             self.found.headings.push(Heading { level, title: without_label(title), number });
+            let line = self.here.lines.partition_point(|start| *start <= self.here.at).saturating_sub(1);
+            self.places.headings.push((self.here.file, line));
         }
     }
 
@@ -376,7 +435,8 @@ impl Scanner {
         let Some((name, at)) = group(text, at, b'{', b'}') else { return };
         let shared = group(text, at, b'[', b']');
         let after = shared.map_or(at, |(_, at)| at);
-        let Some((_, after)) = group(text, after, b'{', b'}') else { return };
+        let Some((title, after)) = group(text, after, b'{', b'}') else { return };
+        self.titles.insert(name.to_owned(), title.trim().to_owned());
         let counter = shared.map_or(name, |(shared, _)| shared);
         // 标题后面另起一行的 [ 不一定是参数，但导言区里没有别的可能
         if shared.is_none() {
@@ -393,6 +453,9 @@ impl Scanner {
         while !self.done {
             let Some(found) = bytes[at..].iter().position(|b| *b == b'\\') else { return };
             let start = at + found + 1;
+            if !self.expanding {
+                self.here.at = start - 1;
+            }
             let end = start + bytes[start..].iter().take_while(|b| b.is_ascii_alphabetic()).count();
             if end == start {
                 // `\\` 是一行公式结束
@@ -529,7 +592,9 @@ impl Scanner {
                 if let Some(level) = LEVELS.iter().position(|level| *level == name) {
                     self.heading(level, text, at);
                 } else if let Some(meaning) = self.short.get(name).cloned() {
+                    let outside = std::mem::replace(&mut self.expanding, true);
                     self.text(&meaning);
+                    self.expanding = outside;
                 }
             }
         }

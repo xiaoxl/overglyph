@@ -358,6 +358,8 @@ pub struct Document<'a> {
     pub base: Option<&'a Path>,
     /// 一层缩进。
     pub unit: &'a str,
+    /// LaTeX 的标签指的是什么，例如“公式 (2.4)”。
+    pub numbers: &'a HashMap<String, String>,
 }
 
 /// 菜单里的一条。
@@ -442,7 +444,7 @@ pub fn worth_asking(line: &str, language: Language) -> bool {
 
 /// 光标处可以补全什么，合适的在前。
 pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
-    let Document { text, cursor, language, path, base, unit } = *document;
+    let Document { text, cursor, language, path, base, unit, numbers } = *document;
     let line_start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
     let Some((want, start)) = want(&text[line_start..cursor], language) else { return vec![] };
     let start = line_start + start;
@@ -496,7 +498,11 @@ pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
             }
         }
         Want::Label => {
-            for (name, detail) in known.labels {
+            for (name, near) in known.labels {
+                let number = numbers.get(&name).map_or("", String::as_str);
+                let near = if number.is_empty() { &near } else { content(&near, text) };
+                let parts: Vec<_> = [number, near].into_iter().filter(|part| !part.is_empty()).collect();
+                let detail = parts.join(" · ");
                 add(name.clone(), detail, name, close.to_owned(), start..cursor);
             }
         }
@@ -537,6 +543,14 @@ pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
         }
     }
     rank(found, typed)
+}
+
+/// 标签附近的文字里，除了环境和命令的名字还说了什么。
+fn content<'a>(near: &'a str, text: &str) -> &'a str {
+    let rest = near.strip_prefix("\\begin{").and_then(|rest| Some(rest.split_once('}')?.1));
+    let rest = rest.or(near.strip_prefix("\\item")).unwrap_or(near).trim();
+    let rest = rest.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).unwrap_or(rest);
+    if text.contains(&format!("\\begin{{{rest}}}")) { "" } else { rest }
 }
 
 /// 环境里第一行的开头。
@@ -651,6 +665,7 @@ mod tests {
         let text = text.replacen('|', "", 1);
         let document = Document {
             unit: "  ",
+            numbers: &HashMap::new(),
             text: &text,
             cursor,
             language,
@@ -705,13 +720,26 @@ mod tests {
         );
         let index = Index::default().refresh(dir.path());
         let path = dir.path().join("main.tex");
+        let numbers = HashMap::from([("sec:one".to_owned(), "第 2 节".to_owned())]);
         let ask = |text: &str, language| {
-            let document =
-                Document { text, cursor: text.len(), language, path: Some(&path), base: Some(dir.path()), unit: "  " };
+            let document = Document {
+                text,
+                cursor: text.len(),
+                language,
+                path: Some(&path),
+                base: Some(dir.path()),
+                unit: "  ",
+                numbers: &numbers,
+            };
             complete(&document, &index)
         };
         let label = &ask("\\label{eq:x} \\cref{eq:x, se", Language::Latex)[0];
-        assert_eq!((&*label.label, &*label.detail, &*label.after), ("sec:one", "开头", "}"));
+        assert_eq!((&*label.label, &*label.detail, &*label.after), ("sec:one", "第 2 节 · 开头", "}"));
+        let near = |text| content(text, "\\begin{equation}");
+        assert_eq!(
+            ["equation", "\\begin{thm}[Error bound]", "\\item", "\\item a", "x"].map(near),
+            ["", "Error bound", "", "a", "x"]
+        );
         let cite = &ask("\\citep[p. 1]{b,literate", Language::Latex)[0];
         assert_eq!((&*cite.label, &*cite.detail), ("knuth84", "Knuth et al. 1984 Literate Programming"));
         let names = |text, language| ask(text, language).into_iter().map(|s| s.label).collect::<Vec<_>>();

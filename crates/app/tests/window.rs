@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::{
-    Action, AnyWindowHandle, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths,
+    Action, AnyWindowHandle, App, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths,
     Focusable as _, Image, ImageFormat, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window, point, px,
     size,
 };
-use i18n::{Lang, Msg, t};
+use i18n::{Lang, Msg, fill, t};
 use overglyph::actions::*;
 use overglyph::dock::{Beside, Edge, PanelId};
 use overglyph::editor::Tab;
@@ -1074,6 +1074,63 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     editor.update(cx, |e, cx| e.set_selected_range(0..e.value().len(), cx));
     app.type_text(cx, "One.\\newpage Two.\\newpage Three.\\end{document}");
     assert_eq!(state(cx), (0, 3));
+}
+
+/// 大纲和补全里的编号：没有编译、没有保存也有；编译以后和真的对照。
+#[gpui_kit::test]
+async fn numbers_show_before_building(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let main = app.file(
+        "p/main.tex",
+        "\\documentclass{article}\n\\begin{document}\n\\section{One}\\label{one}\n\\input{two}\n\\end{document}\n",
+    );
+    let two = app.file("p/two.tex", "\\section{Two}\\label{two}\n\\begin{equation}\\label{e}x\\end{equation}\n");
+    app.open(cx, &[main.parent().unwrap(), &main, &two]);
+    let outline = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        let read = |w: &Workspace, cx: &App| {
+            let outline = w.outline().read(cx);
+            outline.headings().iter().map(|h| format!("{} {}", h.number, h.title)).collect::<Vec<_>>()
+        };
+        app.workspace.read_with(cx, read)
+    };
+    let label = |key: &str, cx: &mut TestAppContext| {
+        app.workspace.read_with(cx, |w, _| w.label_meaning(key)).unwrap_or_default()
+    };
+    assert_eq!(outline(cx), ["2 Two"]);
+    assert_eq!(
+        (label("one", cx), label("e", cx)),
+        (fill(t(Msg::NumberSection), &[("number", &1)]), fill(t(Msg::NumberEquation), &[("number", &1)]))
+    );
+
+    // 前面的文件里加一节，还没有保存
+    app.act(cx, NextTab);
+    assert_eq!(outline(cx), ["1 One"]);
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    let at = app.text(cx).find("\\section").unwrap();
+    editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
+    app.type_text(cx, "\\section*{No}\n\\section{Zero}\n");
+    assert_eq!(outline(cx), [" No", "1 Zero", "2 One"]);
+    app.act(cx, NextTab);
+    assert_eq!(outline(cx), ["3 Two"]);
+
+    if !has_tex() {
+        return;
+    }
+    // 编号的样子改过的，编译以后就只用真的
+    app.act(cx, NextTab);
+    let at = app.text(cx).find("\\begin{document}").unwrap();
+    editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
+    app.type_text(cx, "\\renewcommand{\\thesection}{\\Roman{section}}\n");
+    app.act(cx, Build);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    cx.run_until_parked();
+    settle(cx);
+    assert_eq!(outline(cx), [" No", " Zero", " One"]);
+    assert_eq!(label("one", cx), fill(t(Msg::NumberSection), &[("number", &"II")]));
+    assert_eq!(label("e", cx), fill(t(Msg::NumberEquation), &[("number", &1)]));
 }
 
 #[gpui_kit::test]

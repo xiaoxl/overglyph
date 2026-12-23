@@ -5,6 +5,7 @@
 
 pub mod latexmk;
 pub mod log;
+mod naming;
 mod numbers;
 mod scan;
 mod session;
@@ -14,6 +15,7 @@ mod stops;
 use std::path::{Component, Path, PathBuf};
 
 pub use latexmk::Failure;
+pub use naming::{Evidence, Kind, Named, NumberedHeading, Numbers};
 pub use session::{Mode, Session};
 
 /// 编译产生的文件都放在主文件旁边的这个文件夹里。

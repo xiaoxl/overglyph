@@ -6,7 +6,7 @@ A fast, lightweight desktop editor for LaTeX, Markdown and Quarto, written in Ru
 
 ## Features
 
-- **LaTeX** – builds on save, lists errors, and completes commands, environments, references, citations and file names
+- **LaTeX** – builds on save, lists errors, and completes commands, environments, references (with their numbers), citations and file names
 - **Opens what you already built** – open a source file and its existing PDF or web page shows up next to it
 - **PDF preview** – select text in the source or the PDF and the matching lines light up on the other side; search, copy, links and table of contents
 - **Markdown** – instant preview with math

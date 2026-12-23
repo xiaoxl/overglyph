@@ -369,3 +369,13 @@ copy = "复制"
 save = "另存为…"
 remove = "删除"
 not_saved = "图没有存下来：{error}"
+
+[number]
+part = "第 {number} 部分"
+chapter = "第 {number} 章"
+section = "第 {number} 节"
+appendix = "附录 {number}"
+equation = "公式 ({number})"
+figure = "图 {number}"
+table = "表 {number}"
+item = "第 {number} 项"

@@ -21,6 +21,7 @@ use overglyph_core::project::{self, Engine, Kind, Project, Section};
 use overglyph_core::settings::{Interface, Key, Look};
 use overglyph_core::{comment, complete, folder, outline};
 use overglyph_tex::log::Level;
+use overglyph_tex::quicktex::Evidence;
 use overglyph_tex::synctex::SyncTex;
 use overglyph_tex::target;
 
@@ -55,6 +56,7 @@ mod follow;
 
 mod git;
 mod live;
+mod numbers;
 mod out;
 mod pictures;
 mod settings;
@@ -185,6 +187,8 @@ pub struct Workspace {
     /// 正在问要不要保存，不要再问一遍。
     closing: bool,
     outline_task: Option<Task<()>>,
+    /// 哪个主文件，和它编译出来的编号；没有编译过就是 `None`。
+    evidence: Option<(PathBuf, Option<Evidence>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -307,6 +311,7 @@ impl Workspace {
             asked_to_close: vec![],
             closing: false,
             outline_task: None,
+            evidence: None,
             _subscriptions: subscriptions,
         };
         if cx.global::<Session>().watch {
@@ -422,6 +427,8 @@ impl Workspace {
         self.cancel.cancel();
         self.build = BuildState::Idle;
         self.trust_explained = false;
+        self.evidence = None;
+        self.library.borrow_mut().numbers = std::sync::Arc::default();
         self.problems.update(cx, |problems, cx| problems.set(vec![], None, cx));
         self.rendered = None;
         self.rendered_pdfs.clear();
@@ -1097,10 +1104,7 @@ impl Workspace {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
-            let (text, language) = tab.read_with(cx, |tab, cx| (tab.text(cx), tab.language));
-            let headings =
-                cx.background_executor().spawn(async move { outline::outline(&text.to_string(), language) }).await;
-            let _ = this.update(cx, |this, cx| this.outline.update(cx, |o, cx| o.set(headings, cx)));
+            let _ = Self::outline_now(&this, tab, cx).await;
         }));
     }
 

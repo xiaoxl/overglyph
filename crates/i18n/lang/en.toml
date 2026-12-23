@@ -369,3 +369,13 @@ copy = "Copy"
 save = "Save As…"
 remove = "Delete"
 not_saved = "The plot was not saved: {error}"
+
+[number]
+part = "Part {number}"
+chapter = "Chapter {number}"
+section = "Section {number}"
+appendix = "Appendix {number}"
+equation = "Equation ({number})"
+figure = "Figure {number}"
+table = "Table {number}"
+item = "Item {number}"

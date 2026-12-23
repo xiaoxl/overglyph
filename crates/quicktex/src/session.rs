@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use host::process::Cancel;
 
+use crate::naming::Evidence;
 use crate::numbers::Known;
 use crate::scan::{self, Scan};
 use crate::standby::{self, Now, Seen, Source, Standby};
@@ -136,6 +137,12 @@ impl Session {
     /// 编译的是什么。
     pub fn job(&self) -> &Job {
         &self.job
+    }
+
+    /// 刚编译成功时调用：真的编号是什么，给 [`Numbers::read`](crate::Numbers::read) 用。
+    pub fn evidence(&self) -> Option<Evidence> {
+        let files = standby::carried(&self.job.main.with_file_name(OUT)).ok()?;
+        Some(Evidence::new(self.scan.as_ref()?, self.job.main.file_stem()?.to_str()?, &files))
     }
 
     /// 等到提前要准备的都准备好，给测试和测速度用。

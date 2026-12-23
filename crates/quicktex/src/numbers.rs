@@ -46,7 +46,7 @@ pub(crate) struct Guess {
 }
 
 /// 开头是 `{…}` 时，拆成里面的和后面的。
-fn braced(text: &str) -> Option<(&str, &str)> {
+pub(crate) fn braced(text: &str) -> Option<(&str, &str)> {
     let mut deep = 0;
     let mut escaped = false;
     for (i, b) in text.bytes().enumerate() {
@@ -79,6 +79,12 @@ fn join(fields: &[String]) -> String {
 }
 
 impl State {
+    /// 真的编号，不含页码这些。
+    pub fn numbers(&self) -> HashMap<String, String> {
+        let number = |value: &String| Some(fields(value)?.first()?.clone());
+        self.labels.iter().filter_map(|(key, value)| Some((key.clone(), number(value)?))).collect()
+    }
+
     /// 从主文件的 `.aux` 开始，读 `files` 里所有用到的。
     pub fn read(job: &str, files: &HashMap<PathBuf, Vec<u8>>) -> Self {
         let (mut state, mut seen) = (Self::default(), HashSet::new());
