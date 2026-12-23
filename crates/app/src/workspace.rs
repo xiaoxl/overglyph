@@ -681,9 +681,13 @@ impl Workspace {
                 if this.active.as_ref() == Some(tab) {
                     this.update_outline(OUTLINE_DELAY, cx);
                     this.update_markdown(window, cx);
-                    this.build_after_pause(window, cx);
                 }
                 cx.notify();
+            }
+            TabEvent::Typed => {
+                if this.active.as_ref() == Some(tab) {
+                    this.build_after_pause(window, cx);
+                }
             }
             TabEvent::Close => {
                 if this.asked_to_close.is_empty() {

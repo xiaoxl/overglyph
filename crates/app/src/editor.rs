@@ -94,6 +94,8 @@ pub enum TabEvent {
     Shown,
     /// 内容、名字或保存状态变了。
     Changed,
+    /// 内容变了。
+    Typed,
     /// 用户点了关闭。
     Close,
     /// 粘贴了图片。
@@ -321,6 +323,7 @@ impl Tab {
 
     fn edited(&mut self, cx: &mut Context<Self>) {
         self.refresh_dirty(cx);
+        cx.emit(TabEvent::Typed);
         if self.dirty {
             self.draft_timer = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(DRAFT_DELAY).await;
