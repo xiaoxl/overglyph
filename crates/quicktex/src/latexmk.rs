@@ -24,7 +24,9 @@ pub enum Failure {
 }
 
 /// 完整地编译，直到完成。
-pub fn run(job: &Job, cancel: &Cancel) -> Result<Output, Failure> {
+///
+/// `again`：上次出了错。`latexmk` 只按秒看修改时间，马上改好而且长短一样时，它会以为没有变，所以让它一定再排。
+pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
     let main = job.main.as_path();
     let (Some(dir), Some(name)) = (main.parent(), main.file_name()) else {
         return Err(Failure::Io(io::ErrorKind::InvalidInput.into()));
@@ -35,6 +37,9 @@ pub fn run(job: &Job, cancel: &Cancel) -> Result<Output, Failure> {
         Engine::XeLatex => "-xelatex",
         Engine::PdfLatex => "-pdf",
     }));
+    if again {
+        command.arg("-g");
+    }
     // 项目自己规定了放在哪里，就照它的
     let own = settings(main).lines().any(|l| ["$out_dir", "$aux_dir"].iter().any(|v| l.trim_start().starts_with(v)));
     if !own {

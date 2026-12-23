@@ -202,7 +202,7 @@ impl Workspace {
         let view = cx.new(|cx| ToolsView::new(workspace, handle, cx));
         let shown = view.clone();
         let id = window.open_dialog(cx, move |dialog, _, _| {
-            dialog.w(px(680.)).title(t(Msg::CommandCheckTools)).child(shown.clone())
+            dialog.w(px(680.)).title(t(Msg::CommandCheckTools).trim_end_matches('…')).child(shown.clone())
         });
         (id, view)
     }

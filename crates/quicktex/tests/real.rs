@@ -65,7 +65,7 @@ fn same_as_latexmk(main: &Path, engine: Engine) {
     for entry in std::fs::read_dir(&out).unwrap().flatten().filter(|e| e.path().is_file()) {
         std::fs::remove_file(entry.path()).unwrap();
     }
-    quicktex::latexmk::run(&Job { main: main.to_owned(), engine: Some(engine) }, &Cancel::default()).unwrap();
+    quicktex::latexmk::run(&Job { main: main.to_owned(), engine: Some(engine) }, false, &Cancel::default()).unwrap();
     assert_eq!(files(), ours.0);
     if pages(main) != ours.1 {
         let d = std::path::Path::new("/tmp/claude-0/s/263541142203/scratchpad/dif");
@@ -390,7 +390,7 @@ fn unsaved(engine: Engine, program: &str) {
     std::fs::create_dir(dir.path().join("ch")).unwrap();
     let (one, two) = (dir.path().join("ch/one.tex"), dir.path().join("two.tex"));
     let mut text = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n".to_owned();
-    for i in 0..500 {
+    for i in 0..1000 {
         text += &format!("\\section{{S {i}}}\\label{{s{i}}}\nSome words $x^{{{i}}}$, see \\ref{{s{i}}}.\n\n");
     }
     // Windows 上的换行

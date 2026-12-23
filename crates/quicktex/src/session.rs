@@ -172,6 +172,8 @@ pub struct Session {
     owed: Vec<Tool>,
     /// 上次出了错，或者有我们处理不了的，存盘后要由 `latexmk` 来编译。
     full: bool,
+    /// 上次 `latexmk` 出了错。
+    failed: bool,
     /// 没存盘就排好了的。
     live: Option<Live>,
     /// 这次编译的源码。
@@ -196,6 +198,7 @@ impl Session {
             others: None,
             owed: vec![],
             full: false,
+            failed: false,
             live: None,
             walk: None,
             texts: HashMap::new(),
@@ -263,7 +266,8 @@ impl Session {
         if !done {
             // 中途取消的话，下次还是要由它来完成
             self.full = true;
-            let output = latexmk::run(&self.job, cancel)?;
+            let output = latexmk::run(&self.job, self.failed, cancel)?;
+            self.failed = !output.ok;
             standby::sweep(&self.job);
             if output.ok {
                 self.others = Others::after_latexmk(&self.job);
