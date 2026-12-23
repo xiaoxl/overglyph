@@ -154,9 +154,11 @@ fn folders_in(folder: &Path) -> Vec<PathBuf> {
 fn conda(places: &Places) -> Vec<PathBuf> {
     let var = |name| env::var_os(name).map(PathBuf::from).filter(|path: &PathBuf| path.is_absolute());
     let own = home();
-    let mut bases: Vec<PathBuf> = ["CONDA_ROOT", "CONDA", "MAMBA_ROOT_PREFIX"].into_iter().filter_map(var).collect();
-    let programs = [var("CONDA_EXE"), places.find("conda")];
-    bases.extend(programs.into_iter().flatten().filter_map(|path| Some(path.parent()?.parent()?.to_owned())));
+    // 装了几套时，用户平时用的那一套在前
+    let programs = [places.find("conda"), var("CONDA_EXE")];
+    let mut bases: Vec<PathBuf> =
+        programs.into_iter().flatten().filter_map(|path| Some(path.parent()?.parent()?.to_owned())).collect();
+    bases.extend(["CONDA_ROOT", "CONDA", "MAMBA_ROOT_PREFIX"].into_iter().filter_map(var));
     let above = [own.clone(), var("ProgramData"), var("LOCALAPPDATA"), Some("/opt".into())];
     bases.extend(above.iter().flatten().flat_map(|above| CONDA.map(|name| above.join(name))));
     bases.push("/opt/conda".into());
@@ -469,7 +471,7 @@ mod tests {
     #[test]
     fn the_project_comes_before_the_usual_one() {
         let dir = tempfile::tempdir().unwrap();
-        let (project, usual) = (dir.path().join("project"), dir.path().join(format!("usual/python{END}")));
+        let (project, usual) = (dir.path().join("project"), dir.path().join("usual").join(format!("python{END}")));
         put(&usual);
         let places = Places { folders: vec![usual.parent().unwrap().to_owned()] };
         let find = |chosen: &Chosen, wanted: &str| {

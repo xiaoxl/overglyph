@@ -57,9 +57,14 @@ pub enum Failure {
 
 /// 程序说缺少 Jupyter。
 pub fn needs_jupyter(console: &str) -> bool {
-    ["Engine 'jupyter' is registered but its runtime is not available", "Jupyter is not available in this Python"]
-        .iter()
-        .any(|text| console.contains(text))
+    [
+        "Engine 'jupyter' is registered but its runtime is not available",
+        "Jupyter is not available in this Python",
+        // Quarto 1 在 Windows 上这样说，其实找到了 Python，只是里面没有 Jupyter
+        "Unable to locate an installed version of Python 3",
+    ]
+    .iter()
+    .any(|text| console.contains(text))
 }
 
 /// 启动 Quarto 时另外设置的环境变量，让它用项目的 Python 和 R。

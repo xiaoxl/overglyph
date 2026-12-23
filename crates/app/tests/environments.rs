@@ -13,17 +13,23 @@ fn wanted(name: &str) -> bool {
     std::env::var("OVERGLYPH_ENVIRONMENTS").is_ok_and(|all| all.split(',').any(|other| other == name))
 }
 
+/// 输出接到管道里时，Windows 上的 Python 打不出中文路径，所以要设 `PYTHONUTF8`；在终端里没有这个问题。
 fn call(folder: &Path, name: &str, args: &[&str]) {
     // Windows 上的 `conda` 可能是 `.bat`
     let name = if cfg!(windows) && name == "conda" { "conda.bat" } else { name };
-    let output = Command::new(name).args(args).current_dir(folder).output().unwrap_or_else(|e| panic!("{name}：{e}"));
+    let output = Command::new(name)
+        .args(args)
+        .env("PYTHONUTF8", "1")
+        .current_dir(folder)
+        .output()
+        .unwrap_or_else(|e| panic!("{name}：{e}"));
     let text = [output.stdout, output.stderr].concat();
     assert!(output.status.success(), "{name} {args:?}\n{}", String::from_utf8_lossy(&text));
 }
 
 fn start(program: &Program, folder: &Path) {
     let mut command = Command::new(&program.path);
-    command.args(&program.args).envs(&program.env).current_dir(folder);
+    command.args(&program.args).envs(&program.env).env("PYTHONUTF8", "1").current_dir(folder);
     let output = command.output().unwrap();
     let text = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
     assert!(output.status.success(), "{program:?}\n{text}");
@@ -69,7 +75,8 @@ impl Project {
         let programs = program::find(found, &Wanted::default());
         let console = programs.into_iter().find(|program| program.kind == Kind::Python).unwrap();
         let console = Program { args: vec!["-c".into(), SAY.into()], ..console };
-        let output = Command::new(&console.path).args(&console.args).envs(&console.env).output().unwrap();
+        let output =
+            Command::new(&console.path).args(&console.args).envs(&console.env).env("PYTHONUTF8", "1").output().unwrap();
         self.same(name, &String::from_utf8_lossy(&output.stdout), prefix);
         // 在终端里打字时用的
         for shell in program::find(found, &Wanted::default()).iter().filter(|program| program.kind == Kind::Shell) {
