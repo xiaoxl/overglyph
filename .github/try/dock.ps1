@@ -38,7 +38,7 @@ function Tab($n) {
   $line = Get-Content $log -Encoding utf8 | Where-Object { $_ -like "tabs*" } | Select-Object -Last 1
   if ($line -match " ${n}:(-?\d+),(-?\d+)") { @([int]$matches[1], [int]$matches[2]) } else { "没有标签 $n"; @(0, 0) }
 }
-function Move($n, $tx, $ty, $name) { $a = Tab $n; Drag $a[0] $a[1] $tx $ty $name }
+function Haul($n, $tx, $ty, $name) { $a = Tab $n; Drag $a[0] $a[1] $tx $ty $name }
 
 # 内存和空闲时的处理器占用，不算网页自己的进程
 function Cost($what) { $p = Get-Process -Id $app.Id; $t = $p.TotalProcessorTime; Start-Sleep 4; $p = Get-Process -Id $app.Id; "费用 ${what}：私有内存 {0:N0} MB，工作集 {1:N0} MB，空闲处理器 {2:N1}%，句柄 {3}" -f ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB), (($p.TotalProcessorTime - $t).TotalSeconds / 4 * 100), $p.HandleCount }
