@@ -1104,6 +1104,7 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     write(cx, "One.\\newpage Two.\\newpage Three.\\newpage Four.\n\n\\oops\n\n\\end{document}\n");
     app.act(cx, Save);
     assert_eq!(state(cx), (1, 4));
+    assert!(!notes(cx).0.contains(t(Msg::StatusBuildFailed)), "PDF 是新的：{}", notes(cx).0);
     write(cx, "One.\n\n\\oops\n\n\\end{document}\n");
     assert_eq!(state(cx), (1, 1));
 }

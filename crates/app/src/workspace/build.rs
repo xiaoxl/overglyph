@@ -401,7 +401,7 @@ impl Workspace {
                 match result {
                     Some(Unsaved::Made(output)) => {
                         this.build = if output.ok { BuildState::Done } else { BuildState::Failed };
-                        this.spent = Some(Spent { time: started.elapsed(), saved: false, why: None });
+                        this.spent = Some(Spent { time: started.elapsed(), saved: false, old: false, why: None });
                         this.problems.update(cx, |list, cx| list.set(output.problems, output.log, cx));
                         if let Some(pdf) = output.pdf {
                             this.show_pdf(pdf, false, None, window, cx);
@@ -561,7 +561,7 @@ impl Workspace {
             self.offer_jupyter(window, cx);
         }
         self.build = if output.ok { BuildState::Done } else { BuildState::Failed };
-        self.spent = Some(Spent { time, saved: true, why: output.why });
+        self.spent = Some(Spent { time, saved: true, old: output.old, why: output.why });
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
         // 用户要编译时，出错就打开问题面板，改好了再收起来。自动编译常常是写到一半，只在状态栏里说

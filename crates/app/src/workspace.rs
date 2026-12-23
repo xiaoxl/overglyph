@@ -89,6 +89,8 @@ struct Spent {
     time: Duration,
     /// 编译的是存了盘的。
     saved: bool,
+    /// 没有排出新的 PDF。有错误也常常排得出来。
+    old: bool,
     /// 为什么完整地编译。
     why: Option<overglyph_tex::quicktex::Why>,
 }
@@ -1748,7 +1750,7 @@ impl Workspace {
 
     /// 用了多久、为什么完整地编译、有几个问题。
     fn build_label(&self, plain: &str, cx: &App) -> String {
-        let label = self.spent.as_ref().map_or_else(|| plain.to_owned(), |spent| spent.label(self.build));
+        let label = self.spent.as_ref().map_or_else(|| plain.to_owned(), Spent::label);
         let problems = self.problems.read(cx);
         let counts = [(Level::Error, "✕"), (Level::Warning, "⚠")].map(|(level, sign)| (problems.count(level), sign));
         counts.iter().filter(|(n, _)| *n > 0).fold(label, |l, (n, sign)| format!("{l}  {sign} {n}"))
@@ -1856,11 +1858,11 @@ fn held_label(held: &overglyph_tex::quicktex::Held) -> String {
 
 impl Spent {
     /// 状态栏里写什么。
-    fn label(&self, state: BuildState) -> String {
+    fn label(&self) -> String {
         use overglyph_tex::quicktex::Why;
         let time = self.time.as_secs_f64();
-        let what = match state {
-            BuildState::Failed => Msg::StatusBuildFailed,
+        let what = match () {
+            _ if self.old => Msg::StatusBuildFailed,
             _ if !self.saved => Msg::StatusUpdated,
             // 边写边编译已经排好了，直接拿来用的
             _ if time < 0.1 => return t(Msg::StatusUpToDate).to_owned(),
