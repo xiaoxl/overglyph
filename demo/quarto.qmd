@@ -1,0 +1,125 @@
+---
+title: "The Trapezoidal Rule: A Quarto Demo"
+author: Overglyph
+date: today
+abstract: |
+  This short document exists to try out an editor. It uses the trapezoidal rule as an excuse to show
+  equations, theorems, lists, a table, a figure, code, callouts and citations.
+number-sections: true
+bibliography: refs.bib
+format:
+  html:
+    toc: true
+  pdf:
+    documentclass: article
+    fontsize: 10pt
+    pdf-engine: lualatex
+    geometry:
+      - margin=1.9cm
+---
+
+<!-- A two-page sample that uses the common parts of Quarto. The code is only shown, never run. -->
+
+# Text and lists {#sec-text}
+
+Words can be *emphasised*, **bold**, `code`, ~~deleted~~, or have super^script^ and sub~script~.
+A footnote sits at the bottom.[^note] See @knuth1984 and [@lamport1994, chap. 3], or visit
+[the Quarto site](https://quarto.org).
+
+[^note]: Like this one, with a formula: $e^{i\pi} + 1 = 0$.
+
+- A bullet list,
+    - with a second level.
+
+1. A numbered list,
+2. with two items: the step $h$ and the nodes $x_i = a + ih$.
+
+> A quotation is set apart from the text around it.
+
+::: {.callout-note}
+## A callout
+There are five kinds: note, tip, warning, important and caution.
+:::
+
+::: {.callout-tip collapse="true"}
+## Folded on the web page
+The PDF always shows the whole text.
+:::
+
+# Mathematics {#sec-math}
+
+::: {#def-rule}
+## Trapezoidal rule
+Let $f\colon [a,b] \to \mathbb{R}$ and $h = (b-a)/n$. The *trapezoidal rule* is
+
+$$
+T_n(f) = h \left( \frac{f(a) + f(b)}{2} + \sum_{i=1}^{n-1} f(a + ih) \right).
+$$ {#eq-rule}
+:::
+
+::: {#thm-error}
+## Error bound
+If $f$ is twice continuously differentiable, then
+
+$$
+\left| \int_a^b f(x) \, dx - T_n(f) \right| \le \frac{(b-a)\,h^2}{12} \max_{x \in [a,b]} |f''(x)|.
+$$
+:::
+
+::: {.proof}
+On one interval of length $h$, integrating by parts twice gives
+
+$$
+\begin{aligned}
+\int_0^h f(x) \, dx - \frac{h}{2} \bigl( f(0) + f(h) \bigr)
+  &= -\int_0^h \Bigl( x - \frac{h}{2} \Bigr) f'(x) \, dx \\
+  &= -\frac{1}{2} \int_0^h x (h - x) f''(x) \, dx.
+\end{aligned}
+$$
+
+Since $\int_0^h x(h-x) \, dx = h^3/6$, summing over the $n$ intervals finishes the proof.
+:::
+
+@thm-error says that halving $h$ in @eq-rule divides the error by about four. Matrices and cases work too:
+
+$$
+A = \begin{pmatrix} 2 & -1 & 0 \\ -1 & 2 & -1 \\ 0 & -1 & 2 \end{pmatrix},
+\qquad
+|x| = \begin{cases} x, & x \ge 0, \\ -x, & x < 0. \end{cases}
+$$
+
+# Table, figure and code {#sec-floats}
+
+@tbl-errors lists the error for $\int_0^1 e^x \, dx = e - 1$, and @fig-rule shows the idea.
+The definitions are in @sec-math.
+
+| $n$ | $T_n$ | Error | Error divided by $h^2$ |
+|----:|:-----:|:-----:|:----------------------:|
+| 4 | 1.727222 | 0.008940 | 0.1430 |
+| 8 | 1.720519 | 0.002237 | 0.1432 |
+| 16 | 1.718841 | 0.000559 | 0.1432 |
+| 32 | 1.718422 | 0.000140 | 0.1432 |
+
+: Error of the trapezoidal rule. {#tbl-errors}
+
+![The rule with $n = 4$.](images/trapezoid.png){#fig-rule width=36%}
+
+```python
+def trapezoid(f, a, b, n):
+    h = (b - a) / n                 # step
+    inner = sum(f(a + i * h) for i in range(1, n))
+    return h * ((f(a) + f(b)) / 2 + inner)
+```
+
+::: {.content-visible when-format="html"}
+This sentence appears only on the web page.
+:::
+
+::: {.content-visible when-format="pdf"}
+This sentence appears only in the PDF.
+:::
+
+# References {.unnumbered}
+
+::: {#refs}
+:::

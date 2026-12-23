@@ -96,12 +96,14 @@ pub fn output(mut command: Command, input: &[u8], cancel: &Cancel) -> Result<Out
     Ok(Output { ok, out, err })
 }
 
-/// 运行一个常驻的程序，直到它结束或被取消。每说一行就调用 `each`。
+/// 运行一个常驻的程序，直到它结束或被取消。每说一行就调用 `each`。在 Windows 上，我们崩溃时它也会结束。
 pub fn serve(mut command: Command, cancel: &Cancel, mut each: impl FnMut(&str)) -> Result<bool, Failure> {
     own_group(&mut command);
     let (from, to) = io::pipe().map_err(Failure::Io)?;
     command.stdin(Stdio::null()).stdout(to.try_clone().map_err(Failure::Io)?).stderr(to);
     let mut child = start(&mut command, cancel)?;
+    #[cfg(windows)]
+    let _tied = tie(&child);
     // 我们手里的写端要关掉，否则永远读不完
     drop(command);
     let (mut from, mut line) = (io::BufReader::new(from), vec![]);
@@ -135,6 +137,17 @@ pub fn run(mut command: Command, cancel: &Cancel) -> Result<(bool, Vec<u8>), Fai
 
 #[cfg(windows)]
 const NO_WINDOW: u32 = 0x0800_0000;
+
+/// 返回的东西没了，程序和它启动的程序就一起结束；我们崩溃时由系统来收。
+#[cfg(windows)]
+fn tie(child: &Child) -> Option<win32job::Job> {
+    use std::os::windows::io::AsRawHandle as _;
+    let mut limits = win32job::ExtendedLimitInfo::new();
+    limits.limit_kill_on_job_close();
+    let job = win32job::Job::create_with_limit_info(&limits).ok()?;
+    job.assign_process(child.as_raw_handle() as isize).ok()?;
+    Some(job)
+}
 
 #[cfg(windows)]
 fn own_group(command: &mut Command) {

@@ -1,0 +1,160 @@
+% !TEX program = lualatex
+% A two-page sample that uses the common parts of LaTeX.
+\documentclass[10pt]{article}
+
+\usepackage[margin=1.9cm]{geometry}
+\usepackage{amsmath, amssymb, amsthm, mathtools}
+\usepackage{graphicx, booktabs, enumitem, subcaption}
+\usepackage{xcolor, listings, tikz}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cleveref}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\dd}{\mathop{}\!\mathrm{d}}
+\DeclarePairedDelimiter{\abs}{\lvert}{\rvert}
+
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+\lstset{language=Python, basicstyle=\ttfamily\small, keywordstyle=\color{blue!60!black},
+  commentstyle=\color{gray}, frame=single, columns=fullflexible, showstringspaces=false}
+
+\title{The Trapezoidal Rule: A LaTeX Demo}
+\author{Overglyph}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+  This short document exists to try out an editor. It uses the trapezoidal rule as an excuse to show
+  equations, theorems, lists, a table, figures, code and citations.
+\end{abstract}
+
+\tableofcontents
+
+\section{Text and lists}\label{sec:text}
+
+Words can be \emph{emphasised}, \textbf{bold}, \texttt{typewriter} or \textcolor{red!70!black}{coloured}.
+Quotes look ``like this'', ranges use an en dash (1--10), and a footnote sits at the bottom.\footnote{Like
+this one, with a formula: $e^{i\pi} + 1 = 0$.} Special characters need a backslash: 100\%, \$5, A\&B.
+See \cite{knuth1984} and \cite[Chapter~3]{lamport1994}, or visit \url{https://www.latex-project.org}.
+
+\begin{itemize}
+  \item A bullet list,
+        \begin{itemize}
+          \item with a second level.
+        \end{itemize}
+\end{itemize}
+
+\begin{enumerate}[label=(\alph*)]
+  \item A numbered list,
+  \item\label{item:second} whose items can be cited, such as \ref{item:second}.
+\end{enumerate}
+
+\begin{description}
+  \item[Step] the distance $h$ between two points.
+  \item[Node] a point $x_i = a + ih$.
+\end{description}
+
+\begin{quote}
+  A quotation is set apart from the text around it.
+\end{quote}
+
+\section{Mathematics}\label{sec:math}
+
+\begin{definition}\label{def:rule}
+  Let $f\colon [a,b] \to \R$ and $h = (b-a)/n$. The \emph{trapezoidal rule} is
+  \begin{equation}\label{eq:rule}
+    T_n(f) = h \left( \frac{f(a) + f(b)}{2} + \sum_{i=1}^{n-1} f(a + ih) \right).
+  \end{equation}
+\end{definition}
+
+\begin{theorem}[Error bound]\label{thm:error}
+  If $f$ is twice continuously differentiable, then
+  \[
+    \abs*{\int_a^b f(x) \dd x - T_n(f)} \le \frac{(b-a)\,h^2}{12} \max_{x \in [a,b]} \abs{f''(x)}.
+  \]
+\end{theorem}
+
+\begin{proof}
+  On one interval of length $h$, integrating by parts twice gives
+  \begin{align}
+    \int_0^h f(x) \dd x - \frac{h}{2} \bigl( f(0) + f(h) \bigr)
+      &= -\int_0^h \Bigl( x - \frac{h}{2} \Bigr) f'(x) \dd x \label{eq:parts} \\
+      &= -\frac{1}{2} \int_0^h x (h - x) f''(x) \dd x. \notag
+  \end{align}
+  Since $\int_0^h x(h-x) \dd x = h^3/6$, summing over the $n$ intervals finishes the proof.
+\end{proof}
+
+\begin{remark}
+  \Cref{thm:error} says that halving $h$ in \cref{eq:rule} divides the error by about four.
+\end{remark}
+
+Matrices and cases work too:
+\begin{equation*}
+  A = \begin{pmatrix} 2 & -1 & 0 \\ -1 & 2 & -1 \\ 0 & -1 & 2 \end{pmatrix},
+  \qquad
+  \abs{x} = \begin{cases} x, & x \ge 0, \\ -x, & x < 0. \end{cases}
+\end{equation*}
+
+\section{Table, figures and code}\label{sec:floats}
+
+\Cref{tab:errors} lists the error for $\int_0^1 e^x \dd x = e - 1$, and \cref{fig:both} shows the idea.
+In \cref{fig:rule} the picture comes from a file, while \cref{fig:tikz} is drawn with Ti\emph{k}Z.
+
+\begin{table}[ht]
+  \centering
+  \caption{Error of the trapezoidal rule.}\label{tab:errors}
+  \begin{tabular}{@{}rccc@{}}
+    \toprule
+    $n$ & $T_n$ & \multicolumn{2}{c}{Error} \\
+    \cmidrule(l){3-4}
+        &       & absolute & divided by $h^2$ \\
+    \midrule
+    4 & 1.727222 & 0.008940 & 0.1430 \\
+    8 & 1.720519 & 0.002237 & 0.1432 \\
+    16 & 1.718841 & 0.000559 & 0.1432 \\
+    32 & 1.718422 & 0.000140 & 0.1432 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+  \centering
+  \begin{subfigure}{0.48\textwidth}
+    \centering
+    \includegraphics[width=0.6\textwidth]{images/trapezoid.png}
+    \caption{The rule with $n = 4$.}\label{fig:rule}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.48\textwidth}
+    \centering
+    \begin{tikzpicture}[every node/.style={draw, rounded corners, minimum width=2.6cm}, ->]
+      \node (f) at (0, 0) {function $f$};
+      \node (h) at (0, -0.9) {choose $h$};
+      \node (t) at (0, -1.8) {sum $T_n(f)$};
+      \draw (f) -- (h);
+      \draw (h) -- (t);
+      \draw (t.east) to[bend right=50] (h.east);
+    \end{tikzpicture}
+    \caption{The steps.}\label{fig:tikz}
+  \end{subfigure}
+  \caption{A picture from a file and a drawing.}\label{fig:both}
+\end{figure}
+
+\begin{lstlisting}
+def trapezoid(f, a, b, n):
+    h = (b - a) / n                 # step
+    inner = sum(f(a + i * h) for i in range(1, n))
+    return h * ((f(a) + f(b)) / 2 + inner)
+\end{lstlisting}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+
+\end{document}

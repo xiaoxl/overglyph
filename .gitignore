@@ -1,2 +1,6 @@
 /target
 /phase0-report/
+/demo/out/
+/demo/*_files/
+/demo/*.html
+/demo/*.pdf

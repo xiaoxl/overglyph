@@ -256,6 +256,9 @@ impl Workspace {
             WebEvent::Jump(line) => {
                 let Some(path) = tab.read(cx).path.clone() else { return };
                 follow(self);
+                if let Some(web) = &self.web {
+                    web.read(cx).release_keys(cx);
+                }
                 self.go_to(path, Some(line - 1), window, cx);
             }
             WebEvent::Scrolled(line) if sync => {

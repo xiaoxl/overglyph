@@ -103,6 +103,13 @@ impl WebPanel {
         }
     }
 
+    /// 键盘从网页还给程序。网页是系统的另一个控件，点过以后按键都归它。
+    pub fn release_keys(&self, cx: &App) {
+        if let Ok(view) = &self.view {
+            let _ = view.read(cx).raw().focus_parent();
+        }
+    }
+
     /// 显示的是哪个本地文件；普通网页是 `None`。
     pub fn file(&self) -> Option<PathBuf> {
         let path = self.url.strip_prefix(LOCAL)?.split(['?', '#']).next()?;
