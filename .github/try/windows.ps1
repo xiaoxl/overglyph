@@ -84,7 +84,7 @@ Set-Location C:/work/demo
 function Mk { $t = Measure-Command { latexmk -lualatex -synctex=1 -interaction=nonstopmode -file-line-error -outdir=out latex.tex *> mk.txt }; "费用 latexmk $($t.TotalSeconds) 秒，返回 $LASTEXITCODE" }
 $src = [IO.File]::ReadAllText("C:/work/demo/latex.tex")
 function Edit($k) { [IO.File]::WriteAllText("C:/work/demo/latex.tex", $src.Replace("\end{document}", "Edited $k.`n\end{document}")) }
-Mk; if ($LASTEXITCODE) { Get-Content mk.txt -Tail 40 }
+Mk; if ($LASTEXITCODE) { Select-String -Path mk.txt -Pattern "not found|^!|:\d+: " | Select-Object -First 8 | ForEach-Object { "Problem $($_.Line)" } }
 Edit "a"; Mk; Edit "b"; Mk
 $exe = (Get-ChildItem $env:GITHUB_WORKSPACE/target/release/examples/watch.exe).FullName
 $p = Start-Process $exe -ArgumentList "lualatex", "latex.tex" -PassThru -NoNewWindow -RedirectStandardOutput w.txt
