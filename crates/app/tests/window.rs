@@ -1286,7 +1286,7 @@ async fn follows_the_settings_file(cx: &mut TestAppContext) {
 
     app.act(cx, FontLarger);
     assert_eq!(font(cx).1, px(21.));
-    let text = std::fs::read_to_string(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
     assert!(text.starts_with("editor_font_size = 21\ntheme = \"light\"\n"), "{text}");
     assert!(app.text(cx).starts_with("editor_font_size = 21\n"), "打开着的设置文件跟上");
     app.act(cx, FontReset);
