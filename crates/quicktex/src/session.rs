@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -247,6 +248,8 @@ pub struct Session {
     scan: Option<Arc<Scan>>,
     /// 从头排正文要多久。
     took: Option<Duration>,
+    /// 准备一个引擎最快用了多少毫秒。
+    ready: Arc<AtomicU64>,
 }
 
 impl Session {
@@ -269,6 +272,7 @@ impl Session {
             edited: None,
             scan: None,
             took: None,
+            ready: Arc::new(AtomicU64::new(u64::MAX)),
         }
     }
 
@@ -323,6 +327,11 @@ impl Session {
     /// 能不能加速；有 `latexmkrc` 就不行。
     pub fn is_plain(&self) -> bool {
         latexmk::is_plain(&self.job)
+    }
+
+    /// 准备一个引擎要多久，按最快的一次算。
+    pub fn ready_time(&self) -> Option<Duration> {
+        Some(self.ready.load(Relaxed)).filter(|ms| *ms != u64::MAX).map(Duration::from_millis)
     }
 
     /// 提前要准备的都准备好了。
@@ -749,6 +758,7 @@ impl Session {
         let (job, seen) = (self.job.clone(), seen.clone());
         let state = numbers::State::read(job.main.file_stem()?.to_str()?, &given);
         let list = self.list(&given).cloned();
+        let ready = self.ready.clone();
         Some(Slot::new(state, list, move |cancel| {
             let (begun, place) = (Instant::now(), if deep.is_some() { "in the text" } else { "at the start" });
             let made = Standby::prepare(&job, &seen, deep, given, cancel);
@@ -757,6 +767,9 @@ impl Session {
                 Ok(None) => "not possible".to_owned(),
                 Err(e) => format!("{e:?}"),
             };
+            if matches!(made, Ok(Some(_))) {
+                ready.fetch_min(u64::try_from(begun.elapsed().as_millis()).unwrap_or(u64::MAX), Relaxed);
+            }
             note(format!("engine {place}: {result}, {}", seconds(begun.elapsed())));
             made.ok().flatten()
         }))

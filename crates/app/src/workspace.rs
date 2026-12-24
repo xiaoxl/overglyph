@@ -62,6 +62,7 @@ mod out;
 mod pictures;
 mod settings;
 pub mod tools;
+mod wait;
 
 /// 编译到了哪一步。
 #[derive(Clone, Copy, PartialEq)]
@@ -93,6 +94,8 @@ struct Spent {
     old: bool,
     /// 为什么完整地编译。
     why: Option<overglyph_tex::quicktex::Why>,
+    /// 机器忙，比平时慢得多。
+    slow: Option<wait::Slow>,
 }
 
 /// 怎么保存。
@@ -182,6 +185,12 @@ pub struct Workspace {
     blocked: Option<build::Blocked>,
     /// 替用户先编译过一次的主文件。
     begun: HashSet<PathBuf>,
+    /// 用户在等结果，编译的优先级高一点。
+    hurry: Option<host::urgency::Hurry>,
+    /// 现在这件事做了多久、机器忙不忙。
+    wait: wait::Wait,
+    /// 每个主文件平时更新一次要多久。
+    usual: HashMap<PathBuf, Duration>,
     /// 等打字停下来。
     pause: Task<()>,
     /// 上次编译的 LaTeX 文档，里面有等着下一次的引擎。
@@ -336,6 +345,9 @@ impl Workspace {
             held: None,
             blocked: None,
             begun: HashSet::new(),
+            hurry: None,
+            wait: wait::Wait::default(),
+            usual: HashMap::new(),
             pause: Task::ready(()),
             latex: None,
             closing_brace: false,
@@ -696,6 +708,7 @@ impl Workspace {
                 cx.notify();
             }
             TabEvent::Typed => {
+                host::urgency::typed();
                 // 停下来会重新看
                 this.held = None;
                 if this.active.as_ref() == Some(tab) {
@@ -1375,6 +1388,7 @@ impl Workspace {
                         if how == Saving::Auto && is_tex_source(&path) {
                             this.build_after_pause(window, cx);
                         } else {
+                            this.hurry_latex(&path);
                             this.build(false, window, cx);
                         }
                     }
@@ -1758,11 +1772,20 @@ impl Workspace {
             }
             _ => bar,
         };
+        let bar = match self.wait_label() {
+            Some(label) => {
+                let tip = fill(t(Msg::StatusWaitTip), &[("cpu", &format!("{:.0}", self.wait.cpu))]);
+                let tip = if cfg!(windows) { format!("{tip}\n{}", t(Msg::StatusBusyAdvice)) } else { tip };
+                let label = Button::new("latex-wait").ghost().xsmall().label(label).tooltip(tip);
+                bar.left(label.on_click(|_, window, cx| window.dispatch_action(Box::new(Save), cx)))
+            }
+            None => bar,
+        };
         let button = |label: String| Button::new("build-status").ghost().xsmall().label(label);
         let label = match self.build {
             BuildState::Idle => return bar,
             BuildState::Running => {
-                let stop = button(t(Msg::StatusBuilding).to_owned()).tooltip(t(Msg::CommandCancelBuild));
+                let stop = button(self.building_label()).tooltip(t(Msg::CommandCancelBuild));
                 return bar.left(stop.on_click(|_, window, cx| window.dispatch_action(Box::new(CancelBuild), cx)));
             }
             BuildState::Done => t(Msg::StatusBuilt),
@@ -1771,7 +1794,9 @@ impl Workspace {
         let label = self.build_label(label, cx);
         let show =
             |_: &ClickEvent, window: &mut Window, cx: &mut App| window.dispatch_action(Box::new(ToggleProblems), cx);
-        let bar = bar.left(button(label).on_click(show));
+        let slow = cfg!(windows) && self.spent.as_ref().is_some_and(|spent| spent.slow.is_some());
+        let result = button(label).on_click(show).when(slow, |b| b.tooltip(t(Msg::StatusBusyAdvice)));
+        let bar = bar.left(result);
         let Some(held) = self.held.as_ref().filter(|held| !self.is_writing_at(held, cx)) else { return bar };
         let label = held_label(held);
         let (path, line) = (held.file.clone(), held.line - 1);
@@ -1908,6 +1933,13 @@ impl Spent {
             _ => Msg::StatusBuilt,
         };
         let label = fill(t(Msg::StatusSpent), &[("what", &t(what)), ("time", &format!("{time:.1}"))]);
+        let label = match &self.slow {
+            Some(slow) => {
+                let usual = format!("{:.1}", slow.usual.as_secs_f64());
+                fill(t(Msg::StatusSlow), &[("label", &label), ("usual", &usual)])
+            }
+            None => label,
+        };
         let why = match self.why {
             None | Some(Why::Asked | Why::Unfinished) => return label,
             Some(Why::First) => Msg::StatusWhyFirst,

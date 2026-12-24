@@ -62,7 +62,7 @@ impl Tool {
                 command.env("INDEXSTYLE", search(&dir, env::var_os("INDEXSTYLE")));
             }
         }
-        Ok(process::run(command, cancel)?.0)
+        Ok(process::run_paced(command, cancel)?.0)
     }
 }
 

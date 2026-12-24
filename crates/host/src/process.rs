@@ -5,6 +5,9 @@ use std::io::{self, BufRead as _, Read as _, Write as _};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+#[cfg(windows)]
+use crate::urgency::{Paced, tie};
+
 /// 没能运行到结束。
 #[derive(Debug)]
 pub enum Failure {
@@ -128,30 +131,20 @@ pub struct Held {
     from: io::BufReader<io::PipeReader>,
     done: bool,
     #[cfg(windows)]
-    _tied: Option<win32job::Job>,
+    _tied: Option<Paced>,
 }
 
 #[cfg(windows)]
 const NO_WINDOW: u32 = 0x0800_0000;
 
-#[cfg(windows)]
-const BELOW_NORMAL: u32 = 0x0000_4000;
-
 /// 启动程序，直到它说出 `mark`，然后让它等着。还没说就结束了，里面是它最后说的几行。
 ///
-/// 它常常在用户打字时运行，所以优先级低一点，不跟界面抢处理器。
+/// 优先级跟着 [`urgency`](crate::urgency) 变。
 pub fn hold(mut command: Command, mark: &str, cancel: &Cancel) -> Result<Result<Held, String>, Failure> {
     own_group(&mut command);
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, NO_WINDOW | BELOW_NORMAL);
     let (from, to) = io::pipe().map_err(Failure::Io)?;
     command.stdin(Stdio::piped()).stdout(to.try_clone().map_err(Failure::Io)?).stderr(to);
     let mut child = start(&mut command, cancel)?;
-    #[cfg(unix)]
-    if let Some(id) = rustix::process::Pid::from_raw(child.id().cast_signed()) {
-        // 降不了也照样能用
-        let _ = rustix::process::setpriority_process(Some(id), 10);
-    }
     // 我们手里的写端要关掉，否则永远读不完
     drop(command);
     let stdin = child.stdin.take();
@@ -222,11 +215,24 @@ impl Drop for Held {
 }
 
 /// 运行到结束，返回是否成功和所有输出。
-pub fn run(mut command: Command, cancel: &Cancel) -> Result<(bool, Vec<u8>), Failure> {
+pub fn run(command: Command, cancel: &Cancel) -> Result<(bool, Vec<u8>), Failure> {
+    run_to_end(command, false, cancel)
+}
+
+/// 和 [`run`] 一样，优先级跟着 [`urgency`](crate::urgency) 变，它启动的程序也是。
+pub fn run_paced(command: Command, cancel: &Cancel) -> Result<(bool, Vec<u8>), Failure> {
+    run_to_end(command, true, cancel)
+}
+
+fn run_to_end(mut command: Command, paced: bool, cancel: &Cancel) -> Result<(bool, Vec<u8>), Failure> {
     own_group(&mut command);
     let (mut from, to) = io::pipe().map_err(Failure::Io)?;
     command.stdin(Stdio::null()).stdout(to.try_clone().map_err(Failure::Io)?).stderr(to);
     let mut child = start(&mut command, cancel)?;
+    #[cfg(windows)]
+    let _tied = paced.then(|| tie(&child));
+    #[cfg(not(windows))]
+    let _ = paced;
     // 我们手里的写端要关掉，否则永远读不完
     drop(command);
     let mut output = vec![];
@@ -234,19 +240,6 @@ pub fn run(mut command: Command, cancel: &Cancel) -> Result<(bool, Vec<u8>), Fai
     let ok = finish(&mut child, cancel)?;
     read.map_err(Failure::Io)?;
     Ok((ok, output))
-}
-
-#[cfg(windows)]
-
-/// 返回的东西没了，程序和它启动的程序就一起结束；我们崩溃时由系统来收。
-#[cfg(windows)]
-fn tie(child: &Child) -> Option<win32job::Job> {
-    use std::os::windows::io::AsRawHandle as _;
-    let mut limits = win32job::ExtendedLimitInfo::new();
-    limits.limit_kill_on_job_close();
-    let job = win32job::Job::create_with_limit_info(&limits).ok()?;
-    job.assign_process(child.as_raw_handle() as isize).ok()?;
-    Some(job)
 }
 
 #[cfg(windows)]
