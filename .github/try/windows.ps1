@@ -89,31 +89,50 @@ function Wait-Pdf($what, $before) {
   "==== $name ${what}：30 秒没有更新，out 里有 $((Get-ChildItem "$dir\out" -Filter *.pdf -ErrorAction Ignore).Name)"
 }
 
+
 $cores = [Environment]::ProcessorCount
-foreach ($case in @("旧版空闲", "old", 0), @("新版空闲", "app", 0), @("旧版满载", "old", $cores), @("新版满载", "app", $cores), @("新版两倍满载", "app", (2 * $cores))) {
-  $name, $exe, $many = $case; $dir = "C:\work\two"
+function Burn($n) { $b = 1..$n | ForEach-Object { Start-Process powershell -ArgumentList '-NoProfile -Command "while(1){}"' -WindowStyle Hidden -PassThru }; Start-Sleep 6; $b }
+function Guard($on) { Set-MpPreference -DisableRealtimeMonitoring (-not $on) -ErrorAction Continue; Start-Sleep 6; "==== 杀毒：$((Get-MpComputerStatus).RealTimeProtectionEnabled)" }
+# 读写文件要多久：写新的、改名、马上读回来、读很多旧的
+function Files($what) {
+  $d = "C:\work\io"; Remove-Item -Recurse -Force $d -ErrorAction Ignore; New-Item -ItemType Directory $d | Out-Null
+  $r = New-Object Random; $w = @(); $m = @(); $o = @()
+  foreach ($i in 1..6) {
+    $bytes = New-Object byte[] 150000; $r.NextBytes($bytes)
+    $c = [Diagnostics.Stopwatch]::StartNew(); [IO.File]::WriteAllBytes("$d\$i.pdf", $bytes); $w += $c.ElapsedMilliseconds
+    $c.Restart(); [IO.File]::Move("$d\$i.pdf", "$d\m$i.pdf"); $m += $c.ElapsedMilliseconds
+    $c.Restart(); [void][IO.File]::ReadAllBytes("$d\m$i.pdf"); $o += $c.ElapsedMilliseconds
+  }
+  $c = [Diagnostics.Stopwatch]::StartNew(); $n = 0
+  Get-ChildItem C:\tex\TinyTeX\texmf-dist\tex\latex -Recurse -Filter *.sty | Select-Object -First 150 | ForEach-Object { [void][IO.File]::ReadAllBytes($_.FullName); $n++ }
+  "==== 文件 ${what}：写 $($w -join ',')；改名 $($m -join ',')；读回 $($o -join ',')；读 $n 个旧的 $($c.ElapsedMilliseconds) 毫秒"
+  $c.Restart(); $p = Start-Process lualatex -ArgumentList '--version' -WindowStyle Hidden -PassThru; $p.WaitForExit(40000) | Out-Null
+  "==== 启动 lualatex --version ${what}：$($c.ElapsedMilliseconds) 毫秒"
+}
+function Threads {
+  foreach ($name in "MsMpEng", "Overglyph") {
+    $p = Get-Process $name -ErrorAction Ignore | Select-Object -First 1; if (-not $p) { continue }
+    $g = Get-CimInstance Win32_Thread -Filter "ProcessHandle='$($p.Id)'" | Group-Object Priority | Sort-Object { [int]$_.Name }
+    "==== 线程优先级 ${name}：" + (($g | ForEach-Object { "$($_.Name)×$($_.Count)" }) -join '，')
+  }
+}
+Files "空闲"
+foreach ($case in @("开杀毒", $true), @("关杀毒", $false)) {
+  $name, $on = $case; $exe = "app"; $dir = "C:\work\two"; Guard $on
   Remove-Item -Recurse -Force $dir -ErrorAction Ignore; New-Item -ItemType Directory -Force $dir | Out-Null
   [IO.File]::WriteAllText("$dir\main.tex", $pre + "\input{body.tex}`n\end{document}`n", $utf)
   [IO.File]::WriteAllText("$dir\main_v2.tex", $pre + "\input{body_v2.tex}`n\end{document}`n", $utf)
   [IO.File]::WriteAllText("$dir\body.tex", "Old text.`n", $utf); [IO.File]::WriteAllText("$dir\body_v2.tex", $text, $utf)
   [IO.File]::WriteAllText("$config\settings.toml", "", $utf)
   [IO.File]::WriteAllText("$data\state.json", (@{ lang = "zh"; trusted = @($dir) } | ConvertTo-Json -Depth 9), $utf)
-  $env:OVERGLYPH_PACE = "$env:RUNNER_TEMP\pace-$name"; [IO.File]::WriteAllText($env:OVERGLYPH_PACE, "")
+  $env:OVERGLYPH_PACE = "$env:RUNNER_TEMP\pace-$on"; [IO.File]::WriteAllText($env:OVERGLYPH_PACE, "")
   Launch "$exe/Overglyph.exe"
   Click 400 300; Keys "^{HOME}" 300; Keys "{DOWN 1}{END}" 300
   $t = (Get-Date).ToUniversalTime(); Keys " first words" 100; Wait-Pdf "直接写" $t; Start-Sleep 6
-  $busy = @(); if ($many) { $busy = 1..$many | ForEach-Object { Start-Process powershell -ArgumentList '-NoProfile -Command "while(1){}"' -WindowStyle Hidden -PassThru }; Start-Sleep 5; Click 400 300; Keys "{END}" 300 }
-  "==== $name 处理器：{0:N0}%" -f (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
-  foreach ($n in 1..3) { $t = (Get-Date).ToUniversalTime(); Keys " typed$n" 100; Wait-Pdf "边写$n" $t; Start-Sleep 3 }
-  Peeked "停下"; if ($many) { Shot "live-$exe-$many" }
-  foreach ($n in 1..3) { $t = (Get-Date).ToUniversalTime(); Keys " saved$n" 100; Keys "^s" 10; Wait-Pdf "保存$n" $t; Start-Sleep 3 }
-  Peeked "保存"
-  "==== $name 程序：" + ((Get-Process | Where-Object { $_.Name -match 'overglyph|tex' } | ForEach-Object { "{0} {1:N0} MB {2}" -f $_.Name, ($_.WorkingSet64 / 1MB), $_.PriorityClass }) -join "；")
-  Start-Sleep 1; [IO.File]::WriteAllText($env:OVERGLYPH_PACE, "")
-  foreach ($r in 1..12) { foreach ($c in "quick words ".ToCharArray()) { Keys "$c" 60 }; Peek; if ($many -and $r -eq 8) { Shot "type-$exe-$many" }; Start-Sleep -Milliseconds 500 }
-  Peeked "打字"
-  Start-Sleep 2; Stats $name
+  $busy = Burn $cores; Files $name; Threads; Click 400 300; Keys "{END}" 300
+  foreach ($n in 1..2) { $t = (Get-Date).ToUniversalTime(); Keys " typed$n" 100; Wait-Pdf "边写$n" $t; Start-Sleep 5 }
+  foreach ($n in 1..3) { $t = (Get-Date).ToUniversalTime(); Keys " saved$n" 100; Keys "^s" 10; Wait-Pdf "保存$n" $t; Start-Sleep 5 }
   $busy | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction Ignore }
-  Click 118 16; Start-Sleep 1; Keys "{UP}" 300; Keys "{ENTER}" 1500; "==== 记录"; Get-Clipboard; "==== 记录完"
+  Start-Sleep 3; Click 118 16; Start-Sleep 1; Keys "{UP}" 300; Keys "{ENTER}" 1500; "==== 记录"; Get-Clipboard; "==== 记录完"
   Stop-Process -Id $app.Id; Start-Sleep 2
 }
