@@ -27,13 +27,15 @@ pub(super) struct Wait {
     pub(super) preparing: bool,
     /// 忙的时候两次更新之间歇一歇，到这时为止。
     rest: Option<Instant>,
+    /// 测试里装作在不在打字。
+    typing: Option<bool>,
     _task: Task<()>,
 }
 
 impl Default for Wait {
     fn default() -> Self {
         let begun = Instant::now();
-        Self { begun, cpu: 0.0, was_busy: false, preparing: false, rest: None, _task: Task::ready(()) }
+        Self { begun, cpu: 0.0, was_busy: false, preparing: false, rest: None, typing: None, _task: Task::ready(()) }
     }
 }
 
@@ -142,7 +144,8 @@ impl Workspace {
     }
 
     /// 装作机器这么忙、这件事已经做了这么久，给测试用。
-    pub fn pretend_wait(&mut self, cpu: f32, time: Duration, live: bool) {
+    pub fn pretend_wait(&mut self, cpu: f32, time: Duration, live: bool, typing: bool) {
+        self.wait.typing = Some(typing);
         self.wait.cpu = cpu;
         self.wait.was_busy = cpu >= BUSY;
         self.wait.begun = Instant::now().checked_sub(time).unwrap();
@@ -172,7 +175,7 @@ impl Workspace {
             }
             Work::Live { .. } if time < Duration::from_millis(if busy { 1500 } else { 3000 }) => return None,
             Work::Live { .. } if self.hurry.is_some() => Msg::StatusWaitHurry,
-            Work::Live { .. } if busy && urgency::is_typing() => Msg::StatusWaitTyping,
+            Work::Live { .. } if busy && self.wait.typing.unwrap_or_else(urgency::is_typing) => Msg::StatusWaitTyping,
             Work::Live { .. } if self.wait.preparing => Msg::StatusWaitEngine,
             Work::Live { .. } => Msg::StatusWaitUpdate,
         };
