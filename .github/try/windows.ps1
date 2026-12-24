@@ -118,7 +118,7 @@ function Threads {
 }
 Files "空闲"
 Guard $true
-foreach ($case in @("新版，别的调低", "app", "BelowNormal", ""), @("旧版，别的调低", "old", "BelowNormal", ""), @("新版，跳过 out", "app", "Normal", "out"), @("新版，跳过 out 和 TeX", "app", "Normal", "all")) {
+foreach ($case in @("先热一遍", "old", "BelowNormal", ""), @("旧版，别的调低", "old", "BelowNormal", ""), @("新版，别的调低", "app", "BelowNormal", ""), @("新版，不调", "app", "Normal", "")) {
   $name, $exe, $class, $skip = $case; $dir = "C:\work\two"; $on = $name.Length
   if ($skip) { Add-MpPreference -ExclusionPath "$dir\out" }
   if ($skip -eq "all") { Add-MpPreference -ExclusionPath "C:\tex" }
