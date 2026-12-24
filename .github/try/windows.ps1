@@ -60,6 +60,12 @@ function Stats($name) {
 }
 
 "==== plain"
+"==== 本来的优先级：$((Get-Process -Id $PID).PriorityClass)"
+(Get-Process -Id $PID).PriorityClass = 'Normal'
+"==== 改成：$((Get-Process -Id $PID).PriorityClass)"
+$script:seen = @{}
+function Peek { Get-Process | Where-Object { $_.Name -match 'latex|luahb|perl' } | ForEach-Object { $script:seen["$($_.Name) $($_.PriorityClass)"] = 1 } }
+function Peeked($what) { "==== $name ${what}时的优先级：" + (($script:seen.Keys | Sort-Object) -join '，'); $script:seen = @{} }
 "==== 杀毒：$((Get-MpComputerStatus).RealTimeProtectionEnabled)"
 $utf = New-Object Text.UTF8Encoding $false
 $data = "$env:LOCALAPPDATA\overglyph\data"; $config = "$env:APPDATA\overglyph"
@@ -78,7 +84,7 @@ function Wait-Pdf($what, $before) {
       Start-Sleep -Milliseconds 700
       "==== $name ${what}：{0:N1} 秒，完整编译 {1}" -f (((Get-Date) - $begun).TotalSeconds - 0.7), (Test-Path "$dir\out\main_v2.fdb_latexmk"); return
     }
-    Start-Sleep -Milliseconds 50
+    Start-Sleep -Milliseconds 50; Peek
   }
   "==== $name ${what}：30 秒没有更新，out 里有 $((Get-ChildItem "$dir\out" -Filter *.pdf -ErrorAction Ignore).Name)"
 }
@@ -99,11 +105,15 @@ foreach ($case in @("旧版空闲", "old", 0), @("新版空闲", "app", 0), @("�
   $busy = @(); if ($many) { $busy = 1..$many | ForEach-Object { Start-Process powershell -ArgumentList '-NoProfile -Command "while(1){}"' -WindowStyle Hidden -PassThru }; Start-Sleep 5; Click 400 300; Keys "{END}" 300 }
   "==== $name 处理器：{0:N0}%" -f (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
   foreach ($n in 1..3) { $t = (Get-Date).ToUniversalTime(); Keys " typed$n" 100; Wait-Pdf "边写$n" $t; Start-Sleep 3 }
-  foreach ($n in 1..2) { $t = (Get-Date).ToUniversalTime(); Keys " saved$n" 100; Keys "^s" 10; Wait-Pdf "保存$n" $t; Start-Sleep 3 }
+  Peeked "停下"; if ($many) { Shot "live-$exe-$many" }
+  foreach ($n in 1..3) { $t = (Get-Date).ToUniversalTime(); Keys " saved$n" 100; Keys "^s" 10; Wait-Pdf "保存$n" $t; Start-Sleep 3 }
+  Peeked "保存"
   "==== $name 程序：" + ((Get-Process | Where-Object { $_.Name -match 'overglyph|tex' } | ForEach-Object { "{0} {1:N0} MB {2}" -f $_.Name, ($_.WorkingSet64 / 1MB), $_.PriorityClass }) -join "；")
   Start-Sleep 1; [IO.File]::WriteAllText($env:OVERGLYPH_PACE, "")
-  foreach ($r in 1..12) { foreach ($c in "quick words ".ToCharArray()) { Keys "$c" 60 }; Start-Sleep -Milliseconds 500 }
+  foreach ($r in 1..12) { foreach ($c in "quick words ".ToCharArray()) { Keys "$c" 60 }; Peek; if ($many -and $r -eq 8) { Shot "type-$exe-$many" }; Start-Sleep -Milliseconds 500 }
+  Peeked "打字"
   Start-Sleep 2; Stats $name
   $busy | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction Ignore }
+  Click 118 16; Start-Sleep 1; Keys "{UP}" 300; Keys "{ENTER}" 1500; "==== 记录"; Get-Clipboard; "==== 记录完"
   Stop-Process -Id $app.Id; Start-Sleep 2
 }
