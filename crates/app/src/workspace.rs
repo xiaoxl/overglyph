@@ -1775,6 +1775,7 @@ impl Workspace {
         let bar = match self.wait_label() {
             Some(label) => {
                 let tip = fill(t(Msg::StatusWaitTip), &[("cpu", &format!("{:.0}", self.wait.cpu))]);
+                let tip = if cfg!(windows) { format!("{tip}\n{}", t(Msg::StatusBusyAdvice)) } else { tip };
                 let label = Button::new("latex-wait").ghost().xsmall().label(label).tooltip(tip);
                 bar.left(label.on_click(|_, window, cx| window.dispatch_action(Box::new(Save), cx)))
             }
@@ -1793,7 +1794,9 @@ impl Workspace {
         let label = self.build_label(label, cx);
         let show =
             |_: &ClickEvent, window: &mut Window, cx: &mut App| window.dispatch_action(Box::new(ToggleProblems), cx);
-        let bar = bar.left(button(label).on_click(show));
+        let slow = cfg!(windows) && self.spent.as_ref().is_some_and(|spent| spent.slow.is_some());
+        let result = button(label).on_click(show).when(slow, |b| b.tooltip(t(Msg::StatusBusyAdvice)));
+        let bar = bar.left(result);
         let Some(held) = self.held.as_ref().filter(|held| !self.is_writing_at(held, cx)) else { return bar };
         let label = held_label(held);
         let (path, line) = (held.file.clone(), held.line - 1);

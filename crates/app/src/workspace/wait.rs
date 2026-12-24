@@ -13,8 +13,8 @@ const BUSY: f32 = 90.0;
 /// 多久看一次。
 const EACH: Duration = Duration::from_millis(400);
 
-/// 忙的时候边写边编译最多用几分之一个核。
-const SHARE: u32 = 4;
+/// 忙的时候两次更新之间最多歇多久。歇得跟做的一样长，平均最多用半个核；再长用户就觉得没在更新。
+const REST: Duration = Duration::from_secs(8);
 
 /// 现在这件事的情况。
 pub(super) struct Wait {
@@ -42,6 +42,10 @@ impl Default for Wait {
 /// 比平时慢了，平时要多久。
 pub(super) struct Slow {
     pub(super) usual: Duration,
+}
+
+fn rest(cost: Duration) -> Duration {
+    cost.clamp(Duration::from_secs(1), REST)
 }
 
 fn seconds(time: Duration) -> String {
@@ -110,8 +114,7 @@ impl Workspace {
     /// 刚边写边更新过一次。机器忙就歇一歇，`ready` 是准备一个引擎要多久。
     pub(super) fn rest_after(&mut self, main: &Path, ready: Option<Duration>) {
         let cost = self.usual.get(main).copied().unwrap_or_default() + ready.unwrap_or_default();
-        let rest = (cost * SHARE).clamp(Duration::from_secs(4), Duration::from_secs(30));
-        self.wait.rest = self.wait.was_busy.then(|| Instant::now() + rest);
+        self.wait.rest = self.wait.was_busy.then(|| Instant::now() + rest(cost));
     }
 
     /// 记住平时要多久；这次慢得多，就返回平时的。
@@ -187,7 +190,15 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, seconds};
+    use super::{Duration, rest, seconds};
+
+    #[test]
+    fn rests_no_longer_than_it_worked() {
+        let secs = Duration::from_secs_f64;
+        assert_eq!(rest(secs(0.3)), secs(1.0));
+        assert_eq!(rest(secs(5.2)), secs(5.2));
+        assert_eq!(rest(secs(90.0)), secs(8.0));
+    }
 
     #[test]
     fn times_are_never_zero() {
