@@ -73,31 +73,37 @@ foreach ($i in 0..7) {
 # 等到 PDF 换新，说用了多久、是不是完整编译
 function Wait-Pdf($what, $before) {
   $begun = Get-Date; $pdf = "$dir\out\main_v2.pdf"
-  while (((Get-Date) - $begun).TotalSeconds -lt 40) {
+  while (((Get-Date) - $begun).TotalSeconds -lt 30) {
     if ((Test-Path $pdf) -and (Get-Item $pdf).LastWriteTimeUtc -gt $before) {
       Start-Sleep -Milliseconds 700
       "==== $name ${what}：{0:N1} 秒，完整编译 {1}" -f (((Get-Date) - $begun).TotalSeconds - 0.7), (Test-Path "$dir\out\main_v2.fdb_latexmk"); return
     }
     Start-Sleep -Milliseconds 50
   }
-  "==== $name ${what}：40 秒没有更新，out 里有 $((Get-ChildItem "$dir\out" -Filter *.pdf -ErrorAction Ignore).Name)"
+  "==== $name ${what}：30 秒没有更新，out 里有 $((Get-ChildItem "$dir\out" -Filter *.pdf -ErrorAction Ignore).Name)"
 }
-foreach ($case in @("旧版", "old", "C:\work\two"), @("新版", "app", "C:\work\two"), @("新版中文", "app", "C:\work\我的 论文")) {
-  $name, $exe, $dir = $case
+
+$cores = [Environment]::ProcessorCount
+foreach ($case in @("旧版空闲", "old", 0), @("新版空闲", "app", 0), @("旧版满载", "old", $cores), @("新版满载", "app", $cores), @("新版两倍满载", "app", (2 * $cores))) {
+  $name, $exe, $many = $case; $dir = "C:\work\two"
   Remove-Item -Recurse -Force $dir -ErrorAction Ignore; New-Item -ItemType Directory -Force $dir | Out-Null
   [IO.File]::WriteAllText("$dir\main.tex", $pre + "\input{body.tex}`n\end{document}`n", $utf)
   [IO.File]::WriteAllText("$dir\main_v2.tex", $pre + "\input{body_v2.tex}`n\end{document}`n", $utf)
   [IO.File]::WriteAllText("$dir\body.tex", "Old text.`n", $utf); [IO.File]::WriteAllText("$dir\body_v2.tex", $text, $utf)
   [IO.File]::WriteAllText("$config\settings.toml", "", $utf)
   [IO.File]::WriteAllText("$data\state.json", (@{ lang = "zh"; trusted = @($dir) } | ConvertTo-Json -Depth 9), $utf)
-  $env:OVERGLYPH_PACE = "$env:RUNNER_TEMP\pace-$exe"; [IO.File]::WriteAllText($env:OVERGLYPH_PACE, "")
+  $env:OVERGLYPH_PACE = "$env:RUNNER_TEMP\pace-$name"; [IO.File]::WriteAllText($env:OVERGLYPH_PACE, "")
   Launch "$exe/Overglyph.exe"
   Click 400 300; Keys "^{HOME}" 300; Keys "{DOWN 1}{END}" 300
-  $t = (Get-Date).ToUniversalTime(); Keys " first words" 100; Wait-Pdf "直接写" $t; Start-Sleep 5
-  $t = (Get-Date).ToUniversalTime(); Keys " saved" 100; Keys "^s" 10; Wait-Pdf "第一次保存" $t; Start-Sleep 8
-  foreach ($n in 1..3) { $t = (Get-Date).ToUniversalTime(); Keys " typed$n" 100; Wait-Pdf "边写$n" $t; Start-Sleep 5 }
-  foreach ($n in 1..3) { $t = (Get-Date).ToUniversalTime(); Keys " saved$n" 100; Keys "^s" 10; Wait-Pdf "保存$n" $t; Start-Sleep 5 }
-  Shot "end-$exe-$($dir.Length)"
-  if ($exe -eq "app") { Click 118 16; Start-Sleep 1; Keys "{UP}" 300; Keys "{ENTER}" 1000; "==== 记录"; Get-Clipboard; "==== 记录完" }
+  $t = (Get-Date).ToUniversalTime(); Keys " first words" 100; Wait-Pdf "直接写" $t; Start-Sleep 6
+  $busy = @(); if ($many) { $busy = 1..$many | ForEach-Object { Start-Process powershell -ArgumentList '-NoProfile -Command "while(1){}"' -WindowStyle Hidden -PassThru }; Start-Sleep 5; Click 400 300; Keys "{END}" 300 }
+  "==== $name 处理器：{0:N0}%" -f (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
+  foreach ($n in 1..3) { $t = (Get-Date).ToUniversalTime(); Keys " typed$n" 100; Wait-Pdf "边写$n" $t; Start-Sleep 3 }
+  foreach ($n in 1..2) { $t = (Get-Date).ToUniversalTime(); Keys " saved$n" 100; Keys "^s" 10; Wait-Pdf "保存$n" $t; Start-Sleep 3 }
+  "==== $name 程序：" + ((Get-Process | Where-Object { $_.Name -match 'overglyph|tex' } | ForEach-Object { "{0} {1:N0} MB {2}" -f $_.Name, ($_.WorkingSet64 / 1MB), $_.PriorityClass }) -join "；")
+  Start-Sleep 1; [IO.File]::WriteAllText($env:OVERGLYPH_PACE, "")
+  foreach ($r in 1..12) { foreach ($c in "quick words ".ToCharArray()) { Keys "$c" 60 }; Start-Sleep -Milliseconds 500 }
+  Start-Sleep 2; Stats $name
+  $busy | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction Ignore }
   Stop-Process -Id $app.Id; Start-Sleep 2
 }
