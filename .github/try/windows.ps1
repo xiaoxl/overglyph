@@ -117,8 +117,12 @@ function Threads {
   }
 }
 Files "空闲"
-foreach ($case in @("开杀毒", $true), @("关杀毒", $false)) {
-  $name, $on = $case; $exe = "app"; $dir = "C:\work\two"; Guard $on
+Guard $true
+foreach ($case in @("新版，别的调低", "app", "BelowNormal", ""), @("旧版，别的调低", "old", "BelowNormal", ""), @("新版，跳过 out", "app", "Normal", "out"), @("新版，跳过 out 和 TeX", "app", "Normal", "all")) {
+  $name, $exe, $class, $skip = $case; $dir = "C:\work\two"; $on = $name.Length
+  if ($skip) { Add-MpPreference -ExclusionPath "$dir\out" }
+  if ($skip -eq "all") { Add-MpPreference -ExclusionPath "C:\tex" }
+  Start-Sleep 3; "==== $name 跳过：$((Get-MpPreference).ExclusionPath -join '，')"
   Remove-Item -Recurse -Force $dir -ErrorAction Ignore; New-Item -ItemType Directory -Force $dir | Out-Null
   [IO.File]::WriteAllText("$dir\main.tex", $pre + "\input{body.tex}`n\end{document}`n", $utf)
   [IO.File]::WriteAllText("$dir\main_v2.tex", $pre + "\input{body_v2.tex}`n\end{document}`n", $utf)
@@ -129,7 +133,7 @@ foreach ($case in @("开杀毒", $true), @("关杀毒", $false)) {
   Launch "$exe/Overglyph.exe"
   Click 400 300; Keys "^{HOME}" 300; Keys "{DOWN 1}{END}" 300
   $t = (Get-Date).ToUniversalTime(); Keys " first words" 100; Wait-Pdf "直接写" $t; Start-Sleep 6
-  $busy = Burn $cores; Files $name; Threads; Click 400 300; Keys "{END}" 300
+  $busy = Burn $cores; $busy | ForEach-Object { $_.PriorityClass = $class }; Start-Sleep 1; Files $name; Click 400 300; Keys "{END}" 300
   foreach ($n in 1..2) { $t = (Get-Date).ToUniversalTime(); Keys " typed$n" 100; Wait-Pdf "边写$n" $t; Start-Sleep 5 }
   foreach ($n in 1..3) { $t = (Get-Date).ToUniversalTime(); Keys " saved$n" 100; Keys "^s" 10; Wait-Pdf "保存$n" $t; Start-Sleep 5 }
   $busy | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction Ignore }
