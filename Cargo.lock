@@ -4163,6 +4163,7 @@ name = "host"
 version = "0.1.11"
 dependencies = [
  "serde_json",
+ "sysinfo 0.37.2",
  "tempfile",
  "win32job",
 ]

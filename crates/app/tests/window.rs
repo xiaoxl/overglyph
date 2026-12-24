@@ -1050,6 +1050,31 @@ async fn saves_after_a_pause(cx: &mut TestAppContext) {
     assert!(!cx.has_pending_prompt() && app.dirty(cx));
 }
 
+/// 机器忙、等得久的时候，状态栏说在等什么；平时不说。
+#[gpui_kit::test]
+async fn says_why_the_pdf_is_late(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let main = app.file("main.tex", "\\documentclass{article}\n");
+    app.open(cx, &[&main]);
+    // 别的测试可能刚打过字，等它不算在打字
+    std::thread::sleep(Duration::from_millis(1100));
+    let said = |cx: &mut TestAppContext, cpu, ms, live| {
+        app.workspace.update(cx, |w, _| {
+            w.pretend_wait(cpu, Duration::from_millis(ms), live);
+            w.wait_label()
+        })
+    };
+    let update = |time: &str| fill(t(Msg::StatusWaitUpdate), &[("time", &time)]);
+    assert_eq!(said(cx, 20.0, 2000, true), None);
+    assert_eq!(said(cx, 20.0, 3100, true), Some(update("4")));
+    assert_eq!(said(cx, 99.0, 1000, true), None);
+    assert_eq!(said(cx, 99.0, 2100, true), Some(fill(t(Msg::StatusWaitBusy), &[("what", &update("3"))])));
+    assert_eq!(said(cx, 99.0, 5900, false), Some(fill(t(Msg::StatusWaitRest), &[("time", &"6")])));
+    assert_eq!(said(cx, 20.0, 5900, false), None);
+    host::urgency::typed();
+    assert_eq!(said(cx, 99.0, 2100, true).as_deref(), Some(t(Msg::StatusWaitTyping)));
+}
+
 /// 几个主文件时，编译读了正在写的那个；从来没有编译过，也不用先按保存。
 #[gpui_kit::test]
 async fn writing_builds_the_right_document(cx: &mut TestAppContext) {

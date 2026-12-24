@@ -188,6 +188,9 @@ impl Workspace {
             return;
         }
         self.build_again = false;
+        if asked && matches!(job, Job::Latex) {
+            self.hurry = Some(host::urgency::hurry());
+        }
         // 代码可能要跑很久：用户渲染过一次，而且很快，保存时才再跑
         let has_code = |tab: &Entity<Tab>| {
             let text = tab.read(cx).text(cx).to_string();
@@ -313,6 +316,7 @@ impl Workspace {
         run: impl AsyncFnOnce(WeakEntity<Self>, &mut AsyncWindowContext) + 'static,
     ) {
         self.work = work;
+        self.watch_wait(cx);
         self.turn += 1;
         let turn = self.turn;
         let previous = std::mem::replace(&mut self.build_task, Task::ready(()));
@@ -324,6 +328,9 @@ impl Workspace {
                 // 后面已经排着新的了
                 if this.turn == turn {
                     this.work = Work::Idle;
+                    if !this.build_again {
+                        this.hurry = None;
+                    }
                     this.catch_up(window, cx);
                 }
             });
@@ -363,6 +370,16 @@ impl Workspace {
         }
         let latexmk = host::tools::known().0.get(&host::tools::Tool::Latexmk).cloned();
         lines.push(format!("latexmk {:?}", latexmk.map(|spot| (spot.path, spot.version))));
+        let mut load = host::urgency::Load::default();
+        load.look();
+        std::thread::sleep(Duration::from_millis(200));
+        lines.push(format!(
+            "cpu {:.0}% · priority {:?}{} · usual {:?}",
+            load.look(),
+            host::urgency::level(),
+            if host::urgency::refused() { " (refused)" } else { "" },
+            self.usual
+        ));
         lines.push(String::new());
         lines.extend(quicktex::notes::all());
         cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
@@ -393,14 +410,14 @@ impl Workspace {
     }
 
     /// 用等着的引擎排编辑器里的样子。没有引擎、排不出来，都不出声，等存盘以后正常编译。
-    fn build_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn build_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.active.as_ref().and_then(|tab| tab.read(cx).path.clone()) else { return };
         if self.work != Work::Idle {
             self.write_again = true;
             return;
         }
         self.write_again = false;
-        if !is_tex_source(&path) || !Self::speeds_latex(cx) {
+        if !is_tex_source(&path) || !Self::speeds_latex(cx) || self.must_rest(window, cx) {
             return;
         }
         let cancel = Cancel::default();
@@ -430,6 +447,7 @@ impl Workspace {
                 (trusted && shown && !cancel.cancelled()).then(|| (this.latex.take(), this.engine, usual))
             });
             let Ok(Some((session, chosen, usual))) = taken else { return };
+            let _ = this.update(cx, |this, _| this.wait.preparing = true);
             // 等引擎准备好再看文字，这期间写的也就一起排了
             let session = cx
                 .background_spawn({
@@ -465,6 +483,7 @@ impl Workspace {
             }
             let texts = this.update(cx, |this, cx| {
                 this.write_again = false;
+                this.wait.preparing = false;
                 if let Work::Live { fresh } = &mut this.work {
                     *fresh = true;
                 }
@@ -489,6 +508,7 @@ impl Workspace {
                 if let Some(evidence) = evidence {
                     this.numbers_built(session.job().main.clone(), evidence, cx);
                 }
+                let (main, ready) = (session.job().main.clone(), session.ready_time());
                 this.latex = Self::speeds_latex(cx).then_some(session);
                 if cancel.cancelled() {
                     return;
@@ -498,7 +518,10 @@ impl Workspace {
                 match result {
                     Some(Unsaved::Made(output)) => {
                         this.build = if output.ok { BuildState::Done } else { BuildState::Failed };
-                        this.spent = Some(Spent { time: started.elapsed(), saved: false, old: false, why: None });
+                        let time = started.elapsed();
+                        let slow = this.learn_time(&main, time);
+                        this.rest_after(&main, ready);
+                        this.spent = Some(Spent { time, saved: false, old: false, why: None, slow });
                         this.problems.update(cx, |list, cx| list.set(output.problems, output.log, cx));
                         this.mark_faults(&this.tabs, cx);
                         if let Some(pdf) = output.pdf {
@@ -662,7 +685,9 @@ impl Workspace {
             self.offer_jupyter(window, cx);
         }
         self.build = if output.ok { BuildState::Done } else { BuildState::Failed };
-        self.spent = Some(Spent { time, saved: true, old: output.old, why: output.why });
+        let main = self.main.clone().filter(|_| latex && output.why.is_none());
+        let slow = main.and_then(|main| self.learn_time(&main, time));
+        self.spent = Some(Spent { time, saved: true, old: output.old, why: output.why, slow });
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
         self.mark_faults(&self.tabs, cx);
@@ -744,7 +769,7 @@ impl Workspace {
 
     pub(super) fn cancel_build(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
-        (self.build_again, self.write_again) = (false, false);
+        (self.build_again, self.write_again, self.hurry) = (false, false, None);
         self.build = BuildState::Idle;
         cx.notify();
     }

@@ -53,7 +53,7 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
         .current_dir(dir)
         // 日志默认 79 列折行，会把路径和说明切断
         .env("max_print_line", "2000");
-    let console = process::run(command, cancel).map_err(|e| match e {
+    let console = process::run_paced(command, cancel).map_err(|e| match e {
         process::Failure::NotFound => Failure::NoLatexmk,
         process::Failure::Cancelled => Failure::Cancelled,
         process::Failure::Io(e) => Failure::Io(e),
