@@ -161,6 +161,8 @@ auto = "Auto-detect ({kind})"
 [pdf]
 outline = "Contents"
 find = "Find in PDF"
+previous_page = "Previous page"
+next_page = "Next page"
 sync = "Sync"
 fit_width = "Fit Width"
 outdated = "Build failed: this may be incomplete or out of date"

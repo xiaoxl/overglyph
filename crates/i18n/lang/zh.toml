@@ -161,6 +161,8 @@ auto = "自动检测（{kind}）"
 [pdf]
 outline = "目录"
 find = "在 PDF 里搜索"
+previous_page = "上一页"
+next_page = "下一页"
 sync = "同步"
 fit_width = "适合宽度"
 outdated = "编译出错，内容可能不完整或不是最新"

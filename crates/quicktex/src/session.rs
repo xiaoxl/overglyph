@@ -174,7 +174,14 @@ impl Live {
         self.main == main
             && self.texts.iter().all(|(name, text)| texts.text(name).as_ref() == Some(text))
             && self.inputs.iter().all(old)
+            // 宏包不在走过的里面；没存盘的改动不会出现在磁盘上
+            && !texts.unsaved.keys().any(|name| is_style(name) && !self.texts.contains_key(name))
     }
+}
+
+/// 导言区里读的宏包。
+fn is_style(name: &Path) -> bool {
+    name.extension().is_some_and(|x| ["sty", "cls", "def", "cfg", "clo"].iter().any(|end| x == *end))
 }
 
 /// 等着的引擎排得怎么样。
@@ -512,7 +519,7 @@ impl Session {
         }
         self.live = None;
         let mut live = self.look_at(&seen);
-        if let Some(held) = self.half_written() {
+        if let Some(held) = self.half_written(&seen.texts) {
             live.held = Some(held.clone());
             self.live = Some(live);
             return Ok(Unsaved::Held(Some(held)));
@@ -555,12 +562,23 @@ impl Session {
     }
 
     /// 比上次编译时多出来的、没有封口的。
-    fn half_written(&self) -> Option<Held> {
+    fn half_written(&self, texts: &Texts) -> Option<Held> {
         let dir = self.job.main.parent().unwrap_or(Path::new(""));
-        self.texts.iter().find_map(|(name, text)| {
-            let before = self.opens.get(name).map_or(&[][..], |opens| opens);
+        let held = |name: &Path, text: &str, before: &[Open]| {
             let open = open::newer(&open::find(text), before)?;
             Some(Held { file: dir.join(name), line: open.line, open: Some(open.what), message: String::new() })
+        };
+        let walked = self
+            .texts
+            .iter()
+            .find_map(|(name, text)| held(name, text, self.opens.get(name).map_or(&[][..], |opens| opens)));
+        // 宏包不在走过的里面，跟存了盘的比
+        let styles = || texts.unsaved.iter().filter(|(name, _)| !self.texts.contains_key(*name));
+        walked.or_else(|| {
+            styles().filter(|(name, _)| is_style(name)).find_map(|(name, text)| {
+                let saved = std::fs::read(dir.join(name)).unwrap_or_default();
+                held(name, text, &open::find(&String::from_utf8_lossy(&saved)))
+            })
         })
     }
 

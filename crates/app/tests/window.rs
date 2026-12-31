@@ -1893,7 +1893,18 @@ async fn shows_the_contents_of_a_pdf(cx: &mut TestAppContext) {
     let before = pdf.read_with(cx, |pdf, _| pdf.place());
     pdf.update(cx, |pdf, cx| pdf.go_to_entry(1, cx));
     cx.run_until_parked();
-    assert!(pdf.read_with(cx, |pdf, _| pdf.place()) > before + 100., "滚到第二页");
+    let place = |cx: &mut TestAppContext| pdf.read_with(cx, |pdf, _| pdf.place());
+    assert!(place(cx) > before + 100., "滚到第二页");
+    // 翻页：先到开头，再一页一页到底
+    let turn = |cx: &mut TestAppContext, forward| {
+        pdf.update(cx, |pdf, cx| pdf.turn(forward, cx));
+        cx.run_until_parked();
+        place(cx)
+    };
+    while turn(cx, false) > 0. {}
+    let places: Vec<_> = (0..5).map(|_| turn(cx, true)).collect();
+    assert!(places[0] > 100. && places[0] < places[1] && places[1] < places[2], "{places:?}");
+    assert_eq!(places[3], places[4], "到底了就不动");
 }
 
 fn has_q2() -> bool {

@@ -9,7 +9,10 @@ use std::sync::Arc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::{ActiveTheme as _, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, IconName, Selectable as _, Sizable as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
@@ -209,6 +212,13 @@ impl Layout {
         let page = self.pages.partition_point(|(top, ..)| *top <= y).saturating_sub(1);
         let (top, ..) = self.pages.get(page)?;
         Some((page, point((x - self.left(page)) / self.scale, (y - top) / self.scale)))
+    }
+
+    /// 从 `top` 往后或往前翻一页，滚到哪里；最多滚到 `lowest`。已经到头了就是 `None`。
+    fn turn(&self, top: f32, forward: bool, lowest: f32) -> Option<f32> {
+        // 差不到一个像素的算同一处
+        let mut starts = self.pages.iter().map(|(from, ..)| (from - GAP).min(lowest));
+        if forward { starts.find(|to| *to > top + 1.) } else { starts.rfind(|to| *to < top - 1.) }
     }
 
     /// 原来在 (x, y) 的内容，换成新布局后在哪里。
@@ -587,6 +597,39 @@ impl PdfView {
         (layout.height - f32::from(self.scroll.bounds().size.height)).max(0.)
     }
 
+    fn scroll_to(&self, top: f32) {
+        self.scroll.set_offset(point(self.scroll.offset().x, px(-top)));
+    }
+
+    /// 翻一页会滚到哪里。
+    fn turned(&self, forward: bool) -> Option<f32> {
+        let layout = self.layout.as_ref()?;
+        layout.turn(self.place(), forward, self.lowest(layout))
+    }
+
+    /// 翻到下一页或上一页的开头。
+    pub fn turn(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(to) = self.turned(forward) {
+            self.scroll_to(to);
+            cx.notify();
+        }
+    }
+
+    /// 键盘上的翻页键滚一屏，留一点看得出接在哪里。
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let forward = match event.keystroke.key.as_str() {
+            _ if event.keystroke.modifiers.modified() => return,
+            "pagedown" => 1.,
+            "pageup" => -1.,
+            _ => return,
+        };
+        let Some(layout) = &self.layout else { return };
+        let screen = f32::from(self.scroll.bounds().size.height) * 0.9;
+        self.scroll_to((self.place() + forward * screen).clamp(0., self.lowest(layout)));
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     /// 看不到这一处就滚过去。
     fn reveal(&self, page: usize, y: f32, h: f32) {
         let Some(layout) = &self.layout else { return };
@@ -801,6 +844,10 @@ impl PdfView {
 
     fn toolbar(&self, seen: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let button = |id: &'static str| Button::new(id).ghost().xsmall();
+        let turn = |id, icon, tip, forward| {
+            let button = button(id).icon(icon).tooltip(t(tip)).disabled(self.turned(forward).is_none());
+            button.on_click(cx.listener(move |this, _, _, cx| this.turn(forward, cx)))
+        };
         let muted = cx.theme().muted_foreground;
         h_flex()
             .flex_none()
@@ -815,7 +862,9 @@ impl PdfView {
                 let button = button("pdf-outline").label(t(Msg::PdfOutline)).selected(self.show_outline);
                 bar.child(button.on_click(cx.listener(|this, _, _, cx| this.toggle_outline(cx))))
             })
+            .child(turn("pdf-previous", IconName::ChevronUp, Msg::PdfPreviousPage, false))
             .child(div().text_color(muted).child(format!("{seen} / {}", self.pages.len())))
+            .child(turn("pdf-next", IconName::ChevronDown, Msg::PdfNextPage, true))
             .when(self.outdated, |d| d.child(div().px_2().text_color(cx.theme().warning).child(t(Msg::PdfOutdated))))
             .when_some(self.back, |bar, back| {
                 let button = button("pdf-back").icon(IconName::ArrowLeft).tooltip(t(Msg::WebBack));
@@ -944,6 +993,7 @@ impl Render for PdfView {
         let base = v_flex().size_full().track_focus(&self.focus).key_context("Pdf").bg(cx.theme().muted);
         let base = base
             .on_action(cx.listener(Self::copy))
+            .on_key_down(cx.listener(Self::key_down))
             .on_action(cx.listener(|this, _: &FindPdf, window, cx| this.open_find(window, cx)));
         if let Some(error) = &self.error {
             let text = fill(t(Msg::NoticeOpenFailed), &[("name", &display_name(&self.path)), ("error", error)]);
@@ -971,38 +1021,46 @@ impl Render for PdfView {
         let outline = show.then(|| self.outline_panel(&layout, cx).into_any_element());
         base.child(self.toolbar(seen, cx)).children(bar).child(
             div().flex().flex_1().min_h_0().children(outline).child(
-                div().relative().flex_1().min_w_0().h_full().child(measure.absolute().size_full()).child(
-                    div()
-                        .id("pdf-pages")
-                        .size_full()
-                        .overflow_scroll()
-                        .track_scroll(&self.scroll)
-                        .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
-                        .on_mouse_move(cx.listener(Self::mouse_move))
-                        .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
-                        .map(|pages| if self.on_link { pages.cursor_pointer() } else { pages.cursor_text() })
-                        .child(
-                            div()
-                                .relative()
-                                .w(px(layout.width))
-                                .h(px(layout.height))
-                                .children(pages)
-                                // 按住 Ctrl 滚动是缩放。里面的先收到，外面就不会再滚动
-                                .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                                    if event.modifiers.secondary(cx) {
-                                        // 一格是 10%，不管系统设成一格滚几行
-                                        let steps = match event.delta {
-                                            ScrollDelta::Lines(by) | ScrollDelta::Pages(by) => by.y.clamp(-1., 1.),
-                                            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 50.,
-                                        };
-                                        let at = event.position - this.scroll.bounds().origin;
-                                        this.zoom_at = Some(point(at.x.into(), at.y.into()));
-                                        this.zoom_by(1.1f32.powf(steps), cx);
-                                        cx.stop_propagation();
-                                    }
-                                })),
-                        ),
-                ),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(measure.absolute().size_full())
+                    .child(
+                        div()
+                            .id("pdf-pages")
+                            .size_full()
+                            .overflow_scroll()
+                            .track_scroll(&self.scroll)
+                            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                            .on_mouse_move(cx.listener(Self::mouse_move))
+                            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+                            .map(|pages| if self.on_link { pages.cursor_pointer() } else { pages.cursor_text() })
+                            .child(
+                                div()
+                                    .relative()
+                                    .w(px(layout.width))
+                                    .h(px(layout.height))
+                                    .children(pages)
+                                    // 按住 Ctrl 滚动是缩放。里面的先收到，外面就不会再滚动
+                                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                                        if event.modifiers.secondary(cx) {
+                                            // 一格是 10%，不管系统设成一格滚几行
+                                            let steps = match event.delta {
+                                                ScrollDelta::Lines(by) | ScrollDelta::Pages(by) => by.y.clamp(-1., 1.),
+                                                ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 50.,
+                                            };
+                                            let at = event.position - this.scroll.bounds().origin;
+                                            this.zoom_at = Some(point(at.x.into(), at.y.into()));
+                                            this.zoom_by(1.1f32.powf(steps), cx);
+                                            cx.stop_propagation();
+                                        }
+                                    })),
+                            ),
+                    )
+                    // 在页面旁边的空白上，不占地方
+                    .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always)),
             ),
         )
     }
@@ -1011,6 +1069,21 @@ impl Render for PdfView {
 #[cfg(test)]
 mod tests {
     use super::{Layout, Part};
+
+    #[test]
+    fn turns_to_the_start_of_a_page() {
+        let layout = Layout::new(&[(100., 200.); 4], Some(0.75), 400.);
+        let lowest = layout.height - 300.;
+        assert_eq!(layout.pages.iter().map(|page| page.0).collect::<Vec<_>>(), [12., 224., 436., 648.]);
+        assert_eq!(layout.turn(0., true, lowest), Some(212.));
+        assert_eq!(layout.turn(100., true, lowest), Some(212.), "停在一页中间");
+        assert_eq!(layout.turn(212., true, lowest), Some(424.));
+        assert_eq!(layout.turn(424., true, lowest), Some(lowest), "最后一页滚不到顶上");
+        assert_eq!(layout.turn(lowest, true, lowest), None);
+        assert_eq!(layout.turn(300., false, lowest), Some(212.), "先回到这一页的开头");
+        assert_eq!(layout.turn(212., false, lowest), Some(0.));
+        assert_eq!(layout.turn(0., false, lowest), None);
+    }
 
     #[test]
     fn layout_keeps_the_place() {

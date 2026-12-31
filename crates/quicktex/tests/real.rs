@@ -170,8 +170,7 @@ fn check(engine: Engine, program: &str) {
     // 导言区、导言区读的文件变了，引擎要重新读一遍，结果和从头编译的一样
     let again = |session: &mut Session, why: &str| {
         assert_eq!(build(session, Mode::Quick).last(), Some(&true), "{why}");
-        // 它读的文件是排完才看出来变了的，要正常编译
-        assert_eq!(used_latexmk(main), why == "导言区读的文件", "{why}");
+        assert!(!used_latexmk(main), "{why}");
         same_as_latexmk(main, engine);
     };
     write("out/my paper.aux", &(aux(main) + "\\relax\n"));
@@ -476,6 +475,97 @@ fn unsaved_pdflatex() {
 #[test]
 fn unsaved_xelatex() {
     unsaved(Engine::XeLatex, "xelatex");
+}
+
+/// 改了导言区读的文件，存没存盘都一样：重新读一遍宏包就行，不用完整地编译。
+fn preamble_files(engine: Engine, program: &str) {
+    if !has("latexmk") || !has(program) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("my paper.tex");
+    let (style, macros) = (dir.path().join("own.sty"), dir.path().join("macros.tex"));
+    let define = |name: &str, words: &str| format!("\\newcommand\\{name}{{{words}}}\n");
+    std::fs::write(&style, format!("\\ProvidesPackage{{own}}\n{}", define("styled", "Style one."))).unwrap();
+    std::fs::write(&macros, define("macro", "Macro one.")).unwrap();
+    let text = "\\documentclass{article}\n\\usepackage{own}\n\\input{macros}\n\\begin{document}\n\
+                \\section{One}\\label{one}\n\\styled{} \\macro{} See \\ref{one}.\n\\end{document}\n";
+    std::fs::write(&main, text).unwrap();
+    let mut session = session(&main, engine);
+    let run = |session: &mut Session| {
+        let mut last = None;
+        session.build(Mode::Quick, true, &Cancel::default(), &mut |output| last = Some(output)).unwrap();
+        session.settle();
+        let last = last.unwrap();
+        (last.ok, last.why)
+    };
+    let shows = |words: &str| String::from_utf8_lossy(&pages(&main)).contains(words);
+    assert_eq!(run(&mut session), (true, Some(Why::First)), "{program}");
+    let poppler = shows("Style one.");
+    let see = |words: &str| assert!(!poppler || shows(words), "{program}：{words}");
+    let sty = |words: &str| format!("\\ProvidesPackage{{own}}\n{}", define("styled", words));
+
+    std::fs::write(&style, sty("Style two.")).unwrap();
+    assert_eq!(run(&mut session), (true, None), "{program}：存了 .sty");
+    see("Style two.");
+    std::fs::write(&macros, define("macro", "Macro two.")).unwrap();
+    assert_eq!(run(&mut session), (true, None), "{program}：存了导言区的 \\input");
+    see("Macro two.");
+    // 时间比引擎启动早也算改了：从别处拷来的文件带着原来的时间
+    std::fs::write(&style, sty("Style three.")).unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(86400);
+    std::fs::File::options().write(true).open(&style).unwrap().set_modified(old).unwrap();
+    assert_eq!(run(&mut session), (true, None), "{program}：换成了旧的文件");
+    see("Style three.");
+    // 没存盘的
+    let mut live = |words: &str| {
+        let files = [(style.clone(), words.to_owned())].into_iter().collect();
+        let result = session.build_unsaved(files, &Cancel::default()).unwrap();
+        session.settle();
+        result
+    };
+    let four = live(&sty("Style four."));
+    assert!(matches!(four, Unsaved::Made(_)), "{program}：{four:?}\n{:#?}", quicktex::notes::all());
+    see("Style four.");
+    // 写到一半
+    match live("\\ProvidesPackage{own}\n\\newcommand\\styled{Style\n") {
+        Unsaved::Held(Some(held)) => assert_eq!((held.file, held.line), (style.clone(), 2), "{program}"),
+        other => panic!("{program}：{other:?}"),
+    }
+    see("Style four.");
+    assert!(matches!(live(&sty("Style five.")), Unsaved::Made(_)), "{program}");
+    see("Style five.");
+    let files = [(macros.clone(), define("macro", "Macro three."))].into_iter().collect();
+    let result = session.build_unsaved(files, &Cancel::default()).unwrap();
+    session.settle();
+    assert!(matches!(result, Unsaved::Made(_)), "{program}：{result:?}");
+    see("Macro three.");
+    // 不存了，回到磁盘上的
+    see("Style three.");
+    // 写错了要说出来，改好了又快了
+    std::fs::write(&style, "\\ProvidesPackage{own}\n\\oops\n").unwrap();
+    assert!(!run(&mut session).0, "{program}");
+    std::fs::write(&style, sty("Style six.")).unwrap();
+    assert!(run(&mut session).0, "{program}");
+    std::fs::write(&style, sty("Style seven.")).unwrap();
+    assert_eq!(run(&mut session), (true, None), "{program}");
+    see("Style seven.");
+    same_as_latexmk(&main, engine);
+}
+
+#[test]
+fn preamble_files_lualatex() {
+    preamble_files(Engine::LuaLatex, "lualatex");
+}
+
+#[test]
+fn preamble_files_pdflatex() {
+    preamble_files(Engine::PdfLatex, "pdflatex");
+}
+
+#[test]
+fn preamble_files_xelatex() {
+    preamble_files(Engine::XeLatex, "xelatex");
 }
 
 /// 文档里一直留着错误：编号和参考文献照样做完，以后也用等着的引擎；新的错误、改好了的都看得出来。

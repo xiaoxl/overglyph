@@ -123,6 +123,8 @@ pub(crate) struct Standby {
     early: Vec<(PathBuf, String)>,
     /// 停下来以前直接读的文件。
     inputs: HashSet<PathBuf>,
+    /// 其中不是 TeX 自己带的，读的时候是什么时间。
+    times: HashMap<PathBuf, Option<SystemTime>>,
     /// 放进它的文件夹里的副本。
     copied: Vec<PathBuf>,
     deep: Option<Deep>,
@@ -265,6 +267,14 @@ fn copy(dir: &Path, name: &Path, text: &str) -> io::Result<()> {
     places(name).filter(|place| !dir.join(place).is_dir()).try_for_each(|place| put(dir, &place, text.as_bytes()))
 }
 
+/// TeX 自己带的，几百个，几乎不会变；真的变了，排完以后 [`stale`] 会看出来。
+fn is_installed(path: &Path) -> bool {
+    path.components().any(|part| {
+        let part = part.as_os_str().to_string_lossy();
+        ["texmf-dist", "texmf-var", "texmf-config", "miktex"].iter().any(|name| part.eq_ignore_ascii_case(name))
+    })
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok()?.modified().ok()
 }
@@ -405,6 +415,9 @@ impl Standby {
         let early = copied.iter().filter(|name| places(name).any(|place| used.contains(&place)));
         let early = early.map(|name| (name.clone(), seen.texts.unsaved[name].clone())).collect();
         let inputs = direct(&record, dir, &folder);
+        // 准备的时候又改了的，不知道读到的是哪一份
+        let time = |path: &PathBuf| modified(path).filter(|time| *time <= started);
+        let times = inputs.iter().filter(|path| !is_installed(path)).map(|path| (path.clone(), time(path))).collect();
         let later = used.contains(Path::new(LATER));
         let state = State::read(stem, &given);
         Ok(Some(Self {
@@ -421,6 +434,7 @@ impl Standby {
             later,
             early,
             inputs,
+            times,
             copied,
             deep,
         }))
@@ -446,6 +460,10 @@ impl Standby {
         if self.early.iter().any(|(name, old)| read(name).as_ref() != Some(old))
             || now.texts.unsaved.keys().any(|name| self.inputs.contains(&dir.join(name)))
         {
+            return None;
+        }
+        if let Some((path, _)) = self.times.iter().find(|(path, time)| modified(path) != **time) {
+            note(format!("the waiting engine does not fit: it has read an old {}", path.display()));
             return None;
         }
         if let Some(deep) = &self.deep {
