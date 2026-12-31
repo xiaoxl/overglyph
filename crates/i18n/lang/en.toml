@@ -70,7 +70,12 @@ built = "Build finished"
 build_failed = "Build failed"
 recovery_off = "Crash recovery unavailable"
 
+[palette]
+hint = "Type to find a command"
+none = "No matching commands"
+
 [command]
+show_commands = "Command Palette…"
 copy_build_report = "Copy Build Report"
 auto_close = "Close Brackets and $ Automatically"
 check_tools = "Check Tools…"

@@ -11,6 +11,7 @@ pub mod git;
 pub mod markdown;
 pub mod math;
 mod pace;
+pub mod palette;
 pub mod photos;
 pub mod picture;
 pub mod plots;

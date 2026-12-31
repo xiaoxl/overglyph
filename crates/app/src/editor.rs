@@ -4,12 +4,14 @@ use std::cell::RefCell;
 use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::RopeExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{
-    Editor, EditorState, InputEvent, LineDecoration, LineDecorationProvider, Rope, highlight_contains,
+    Editor, EditorState, GutterDecoration, GutterDecorationCollection, InputEvent, LineDecoration,
+    LineDecorationProvider, Rope, highlight_contains,
 };
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -17,6 +19,8 @@ use i18n::{Msg, fill, t};
 use overglyph_core::file::{Format, Loaded, Stamp};
 use overglyph_core::language::Language;
 use overglyph_core::recovery::Draft;
+
+use overglyph_git::diff::{self, Lines};
 
 use crate::complete::{Completer, Library, Place};
 use crate::dock::{Panel, Zone};
@@ -28,6 +32,9 @@ use crate::settings::tab_size;
 
 /// 停止输入多久后写恢复文件。
 const DRAFT_DELAY: Duration = Duration::from_secs(1);
+
+/// 停止输入多久后重新看哪些行改过。
+const COMPARE_DELAY: Duration = Duration::from_millis(200);
 
 /// 正在实时预览时，停止输入多久后保存，单位是秒。
 const LIVE_DELAY: f64 = 0.5;
@@ -51,6 +58,15 @@ impl LineDecorationProvider for Marks {
         let seen = marks[from..].iter().take_while(|row| **row < rows.end);
         seen.map(|row| LineDecoration::new(*row).with_background(mark_color(cx))).collect()
     }
+}
+
+/// 哪一次提交里的哪个文件。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Commit {
+    /// 提交的编号。
+    pub id: String,
+    /// 从仓库的根算起。还没有提交过的文件是 `None`。
+    pub path: Option<PathBuf>,
 }
 
 /// 粘贴进来的一张图片。
@@ -142,6 +158,12 @@ pub struct Tab {
     scroll: Option<(usize, u8)>,
     /// 和 PDF 上选中的内容对应的行，从 0 开始，已排序。
     marks: Rc<RefCell<Vec<usize>>>,
+    /// 上次提交里的内容，和它是哪一次提交的。
+    committed: (Option<Commit>, Option<Arc<str>>),
+    /// 行号旁边标出的改动。
+    changes: Vec<Lines>,
+    gutter: Option<GutterDecorationCollection>,
+    comparing: Option<Task<()>>,
     /// 磁盘上的内容；`None` 表示磁盘上没有或已经不同，一定要保存。
     saved: Option<Rope>,
     number: usize,
@@ -213,6 +235,10 @@ impl Tab {
             place,
             scroll: None,
             marks,
+            committed: (None, None),
+            changes: vec![],
+            gutter: None,
+            comparing: None,
             saved,
             number,
             dirty: false,
@@ -334,6 +360,7 @@ impl Tab {
     fn edited(&mut self, cx: &mut Context<Self>) {
         self.refresh_dirty(cx);
         self.follow_faults(cx);
+        self.compare(COMPARE_DELAY, cx);
         cx.emit(TabEvent::Typed);
         if self.dirty {
             self.draft_timer = Some(cx.spawn(async move |this, cx| {
@@ -343,6 +370,69 @@ impl Tab {
             self.save_later(cx);
         } else {
             self.save_timer = None;
+        }
+    }
+
+    /// 跟哪一次提交比；`None`：不比。
+    pub fn commit(&self) -> Option<&Commit> {
+        self.committed.0.as_ref()
+    }
+
+    /// 换成跟这次提交比，`text` 是那时候的内容。
+    pub fn set_committed(&mut self, commit: Option<Commit>, text: Option<String>, cx: &mut Context<Self>) {
+        self.committed = (commit, text.map(Into::into));
+        self.compare(Duration::ZERO, cx);
+    }
+
+    /// 改过的行，给测试用。
+    pub fn changes(&self) -> &[Lines] {
+        &self.changes
+    }
+
+    /// 过一会儿在后台看哪些行改过。中途又改了的，编辑器自己会把标记挪好，到时重新看。
+    fn compare(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        let Some(old) = self.committed.1.clone() else {
+            self.comparing = None;
+            if !self.changes.is_empty() {
+                self.show_changes(vec![], cx);
+            }
+            return;
+        };
+        self.comparing = Some(cx.spawn(async move |this, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let Ok(text) = this.read_with(cx, |this, cx| this.text(cx)) else { return };
+            let found = cx.background_spawn(async move { diff::lines(&old, &text.to_string()) }).await;
+            let _ = this.update(cx, |this, cx| this.show_changes(found, cx));
+        }));
+    }
+
+    /// 主题换了。
+    pub fn recolor(&mut self, cx: &mut Context<Self>) {
+        if self.gutter.is_some() {
+            self.show_changes(self.changes.clone(), cx);
+        }
+    }
+
+    fn show_changes(&mut self, changes: Vec<Lines>, cx: &mut Context<Self>) {
+        let text = self.text(cx);
+        let start = |line: usize| if line < text.lines_len() { text.line_start_offset(line) } else { text.len() };
+        let colors = cx.theme();
+        let mark = |change: &Lines| match change {
+            Lines::Added(lines) => (start(lines.start)..start(lines.end), colors.green),
+            Lines::Changed(lines) => (start(lines.start)..start(lines.end), colors.blue),
+            Lines::Removed(line) => (start(*line)..start(*line), colors.red),
+        };
+        let marks: Vec<_> = changes.iter().map(mark).collect();
+        let marks = marks.into_iter().map(|(range, color)| GutterDecoration::new(range).with_color(color)).collect();
+        self.changes = changes;
+        match &self.gutter {
+            Some(gutter) => gutter.set(marks, cx),
+            // 没有用 Git 的文件，行号旁边不留位置
+            None => {
+                self.gutter = Some(self.editor.update(cx, |e, cx| e.create_gutter_decorations_collection(marks, cx)))
+            }
         }
     }
 

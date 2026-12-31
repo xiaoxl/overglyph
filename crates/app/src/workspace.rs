@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use gpui_kit::component::Rope;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::command::CommandState;
 use gpui_kit::component::input::{Position, RopeExt as _};
 use gpui_kit::component::menu::{AppMenuBar, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::{Notification, NotificationType};
@@ -673,6 +674,11 @@ impl Workspace {
         .detach();
     }
 
+    /// 打开命令面板；已经开着对话框就不管。
+    pub fn show_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<CommandState>> {
+        (!window.has_active_dialog(cx)).then(|| crate::palette::open(window, cx).1)
+    }
+
     /// 切到一个标签。
     pub fn show(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
         self.dock.update(cx, |dock, cx| dock.focus(tab.entity_id(), window, cx));
@@ -760,6 +766,7 @@ impl Workspace {
         let after = after.or(self.active.as_ref()).map(|tab| tab.entity_id());
         self.tabs.push(tab.clone());
         self.mark_faults(std::slice::from_ref(&tab), cx);
+        self.mark_changes(cx);
         self.dock.update(cx, |dock, cx| dock.add(&tab, after, cx));
         self.show(&tab, window, cx);
         tab

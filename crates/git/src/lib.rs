@@ -89,6 +89,8 @@ pub struct Status {
     pub behind: usize,
     /// 还一次都没有提交过。
     pub empty: bool,
+    /// 上次提交的编号。
+    pub head: Option<String>,
     /// 正在合并，还没有提交。
     pub merging: bool,
     /// 远程的名字，优先用 `origin`。
@@ -380,13 +382,18 @@ impl Repo {
         Ok(())
     }
 
+    /// 上次提交里的内容，路径从仓库的根算起。不是文本或者太大时是 `None`。
+    pub fn committed(&self, path: &Path, cancel: &Cancel) -> Result<Option<String>> {
+        let name = slashed(path).unwrap_or_default();
+        Ok(file::text(&self.git(&["cat-file", "--filters", &format!("HEAD:{name}")], cancel)?))
+    }
+
     /// 和上次提交比。不是文本或者太大时是 `None`。
     pub fn diff(&self, file: &File, cancel: &Cancel) -> Result<Option<Vec<diff::Row>>> {
         let old = if file.change == Change::Added {
             Some(String::new())
         } else {
-            let name = slashed(file.old.as_ref().unwrap_or(&file.path)).unwrap_or_default();
-            file::text(&self.git(&["cat-file", "--filters", &format!("HEAD:{name}")], cancel)?)
+            self.committed(file.old.as_ref().unwrap_or(&file.path), cancel)?
         };
         let new = if file.change == Change::Deleted {
             Some(String::new())
@@ -460,7 +467,10 @@ fn parse(out: &[u8]) -> Status {
             Some(b'#') => {
                 let value = String::from_utf8_lossy(rest(2)).into_owned();
                 match column(1) {
-                    b"branch.oid" => status.empty = value == "(initial)",
+                    b"branch.oid" => {
+                        status.empty = value == "(initial)";
+                        status.head = (!status.empty).then_some(value);
+                    }
                     b"branch.head" => status.branch = Some(value).filter(|name| name != "(detached)"),
                     b"branch.upstream" => status.upstream = Some(value),
                     b"branch.ab" => {

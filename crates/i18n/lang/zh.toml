@@ -70,7 +70,12 @@ built = "编译完成"
 build_failed = "编译出错"
 recovery_off = "崩溃恢复不可用"
 
+[palette]
+hint = "打几个字找命令，中文英文都行"
+none = "没有这样的命令"
+
 [command]
+show_commands = "命令面板…"
 copy_build_report = "复制编译记录"
 auto_close = "自动补上右边的括号和 $"
 check_tools = "检查工具…"

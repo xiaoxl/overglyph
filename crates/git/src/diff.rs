@@ -105,6 +105,30 @@ impl Rows {
     }
 }
 
+/// 新版本里的几行是怎么来的。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lines {
+    /// 新加的，从 0 开始。
+    Added(Range<usize>),
+    /// 改过的。
+    Changed(Range<usize>),
+    /// 这一行前面删掉了几行。
+    Removed(usize),
+}
+
+/// 新版本里哪些行跟旧的不一样。
+pub fn lines(old: &str, new: &str) -> Vec<Lines> {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let lines = TextDiff::configure().algorithm(Algorithm::Patience).deadline(deadline).diff_lines(old, new);
+    let changed = lines.ops().iter().filter_map(|op| match op {
+        DiffOp::Equal { .. } => None,
+        DiffOp::Insert { .. } => Some(Lines::Added(op.new_range())),
+        DiffOp::Replace { .. } => Some(Lines::Changed(op.new_range())),
+        DiffOp::Delete { new_index, .. } => Some(Lines::Removed(*new_index)),
+    });
+    changed.collect()
+}
+
 /// 比较两个版本，只留下改动和它附近的几行。
 pub fn diff(old: &str, new: &str) -> Vec<Row> {
     // 太复杂时给一个粗一点的结果，不要一直算
@@ -203,6 +227,16 @@ mod tests {
         assert_eq!(show("估计量满足相合性。\n", "估计量满足渐近相合性。\n"), ["0 估计量满足{+渐近+}相合性。"]);
         assert_eq!(show("alpha\n", "beta gamma\n"), ["- [-alpha-]", "0 {+beta gamma+}"]);
         assert!(show("a\n", "a\n").is_empty());
+    }
+
+    #[test]
+    fn tells_which_lines_changed() {
+        let old = "a\nb\nc\nd\n";
+        assert_eq!(lines(old, old), []);
+        assert_eq!(lines(old, "a\nB\nc\nd\n"), [Lines::Changed(1..2)]);
+        assert_eq!(lines(old, "a\nb\nx\n\nc\n"), [Lines::Added(2..4), Lines::Removed(5)]);
+        assert_eq!(lines("", "a\n"), [Lines::Added(0..1)]);
+        assert_eq!(lines("a\n", ""), [Lines::Removed(0)]);
     }
 
     #[test]
