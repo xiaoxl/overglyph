@@ -118,7 +118,7 @@ impl Workspace {
             let text = cx.background_spawn(async move { repo.committed(&path, &Cancel::default()).ok().flatten() });
             cx.spawn(async move |_, cx| {
                 let text = text.await;
-                let _ = cx.update(|cx| {
+                cx.update(|cx| {
                     tab.update(cx, |tab, cx| {
                         if tab.commit() == Some(&commit) {
                             tab.set_committed(Some(commit), text, cx);
