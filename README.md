@@ -101,7 +101,7 @@ To get the most out of it:
 
 - **Changes near each other are fastest**, because the pages above are already typeset.
 - **Changing the preamble is slower**: the packages have to be loaded again. Add packages and macros in one go when you can.
-- **Engine:** LuaLaTeX is the default. To use another one, put `% !TEX program = pdflatex` (or `xelatex`) at the top of the main file. A `latexmkrc` that names an engine, an output folder or the main file is followed too; if it does anything more, builds still work but go through `latexmk` every time.
+- **Engine:** LuaLaTeX is the default. To use another one, put `% !TEX program = pdflatex` (or `xelatex`) at the top of the main file. A `latexmkrc` that sets the engine, the output folder, the main file, `TEXINPUTS` or `-shell-escape` is followed too, without losing the speed-up; if it does anything more, builds still work but go through `latexmk` every time.
 - **Several documents in one folder:** Overglyph builds the one you are editing. To fix the main file, click **Project** at the bottom right.
 - **Less automatic:** the **Build** menu offers **Build While Typing**, **Build on Save Only** and **Build Manually**. To turn the speed-up off and always run `latexmk`, turn off **Speed up LaTeX** in **File → Settings…**.
 - **Less memory:** every engine that waits in the background has its own setting. `latex_standby_edit` is the one near the place you are editing, `latex_standby_save` the one kept for `Ctrl+S` while the computer is busy, and `latex_standby_minutes` is how long an unused engine waits before it ends.

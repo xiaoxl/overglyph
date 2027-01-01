@@ -17,6 +17,7 @@ mod outside;
 pub mod rc;
 mod scan;
 mod session;
+mod shell;
 mod standby;
 mod stops;
 mod texts;

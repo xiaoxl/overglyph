@@ -14,11 +14,12 @@ use crate::notes::{note, seconds};
 use crate::numbers::{self, Known};
 use crate::open::{self, Open};
 use crate::outside::{Others, Tool};
+use crate::rc::{Odd, Start};
 use crate::scan::{self, Scan};
 use crate::standby::{self, Finished, Made, Now, Seen, Standby};
 use crate::stops::{self, Deep, Walk};
 use crate::texts::Texts;
-use crate::{Engine, Failure, Job, Output, Why, latexmk};
+use crate::{Engine, Failure, Job, Output, Why, latexmk, rc, shell};
 
 /// Which engines stand by besides the one stopped at the start of the body, and for how long.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,6 +201,8 @@ pub enum Unsaved {
     Held(Option<Held>),
     /// No usable engine; needs a normal build after saving.
     Unable,
+    /// The text runs other programs directly, which is only done after saving.
+    Runs,
 }
 
 /// What was last seen with unsaved text, and how it turned out.
@@ -216,26 +219,35 @@ struct Live {
     /// Files read directly.
     inputs: HashSet<PathBuf>,
     begun: SystemTime,
+    /// How the programs were started.
+    start: Start,
 }
 
 impl Live {
-    fn fits(&self, texts: &Texts, main: &[u8]) -> bool {
+    fn fits(&self, texts: &Texts, main: &[u8], job: &Job) -> bool {
         let old = |path: &PathBuf| {
             let time = std::fs::metadata(path).and_then(|data| data.modified());
             // Files the engine generates itself and deletes after use don't count
             time.map_or(true, |time| time <= self.begun)
         };
         self.main == main
+            && self.start == Start::of(job)
             && self.texts.iter().all(|(name, text)| texts.text(name).as_ref() == Some(text))
             && self.inputs.iter().all(old)
-            // Packages aren't among the walked files; unsaved changes don't show up on disk
-            && !texts.unsaved.keys().any(|name| is_style(name) && !self.texts.contains_key(name))
+            // Packages and files found through `TEXINPUTS` aren't among the walked files; unsaved changes don't show up
+            // on disk
+            && !texts.unsaved.keys().any(|name| is_source(name) && !self.texts.contains_key(name))
     }
 }
 
 /// A package read in the preamble.
 fn is_style(name: &Path) -> bool {
     name.extension().is_some_and(|x| ["sty", "cls", "def", "cfg", "clo"].iter().any(|end| x == *end))
+}
+
+/// The document may read it.
+fn is_source(name: &Path) -> bool {
+    is_style(name) || name.extension().is_some_and(|x| x == "tex")
 }
 
 /// How the standby engine's pass went.
@@ -399,6 +411,11 @@ impl Session {
         latexmk::is_plain(&self.job)
     }
 
+    /// What stops it from being accelerated; see [`rc::blocks`](crate::rc::blocks).
+    pub fn blocks(&self) -> Option<Option<Odd>> {
+        rc::blocks(&self.job)
+    }
+
     /// Chooses which engines stand by from now on. Those no longer wanted end at once.
     pub fn keep(&mut self, keep: Keep) {
         if !keep.near {
@@ -451,7 +468,7 @@ impl Session {
         let seen = self.see(HashMap::new())?;
         // What was just typeset is what has now been saved; no need to do it again
         let stale = |others: &Others| others.stale(&self.job).is_none_or(|tools| !tools.is_empty());
-        let live = self.live.take().filter(|live| live.whole && live.fits(&seen.texts, &seen.text));
+        let live = self.live.take().filter(|live| live.whole && live.fits(&seen.texts, &seen.text, &self.job));
         let live = live.filter(|_| !self.others.as_ref().is_none_or(stale));
         if mode == Mode::Quick
             && let Some(output) = live.as_ref().and_then(|live| live.output.clone())
@@ -515,6 +532,7 @@ impl Session {
             main: seen.text.clone(),
             inputs: HashSet::new(),
             begun: SystemTime::now(),
+            start: Start::of(&self.job),
         }
     }
 
@@ -579,6 +597,7 @@ impl Session {
                 format!("held back, {what}, line {} of {}", held.line, held.file.display())
             }
             Ok(Unsaved::Held(None)) => "held back, a new error".to_owned(),
+            Ok(Unsaved::Runs) => "the text runs programs directly".to_owned(),
             Ok(Unsaved::Unable) => "no engine to use".to_owned(),
             Err(e) => format!("{e:?}"),
         };
@@ -591,7 +610,7 @@ impl Session {
             return Ok(Unsaved::Unable);
         }
         let seen = self.see(unsaved)?;
-        if let Some(live) = self.live.as_ref().filter(|live| live.fits(&seen.texts, &seen.text)) {
+        if let Some(live) = self.live.as_ref().filter(|live| live.fits(&seen.texts, &seen.text, &self.job)) {
             return Ok(if live.output.is_some() { Unsaved::Same } else { Unsaved::Held(live.held.clone()) });
         }
         self.live = None;
@@ -600,6 +619,10 @@ impl Session {
             live.held = Some(held.clone());
             self.live = Some(live);
             return Ok(Unsaved::Held(Some(held)));
+        }
+        let mut texts = self.texts.values().chain(seen.texts.unsaved.values());
+        if shell::is_open(&self.job) && texts.any(|text| shell::runs_directly(text)) {
+            return Ok(Unsaved::Runs);
         }
         let Some(now) = self.now_with(self.scan.clone(), &seen, None) else { return Ok(Unsaved::Unable) };
         let mut passed = self.pass(&now, &seen, true, false, cancel)?;

@@ -1,4 +1,4 @@
-# Tries something out on real Windows; runs whenever this file changes. This time: the settings page and the tools.
+# Tries something out on real Windows; runs whenever this file changes. This time: TEXINPUTS and -shell-escape.
 name: Try
 
 on:
@@ -66,12 +66,11 @@ jobs:
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
         run: |
-          "==== tools"
-          cargo run -q -p overglyph-cli -- tools demo
+          & tlmgr.bat install minted latex2pydata fvextra pgfopts catchfile newfloat float 2>&1 | Select-Object -Last 3
+          latexminted --version | Select-Object -First 1
+          "==== quicktex"
+          cargo test -p quicktex -- rc:: shell:: standby:: follows_texinputs runs_minted leaves_other
           $one = $LASTEXITCODE
-          cargo test -p overglyph-terminal -p overglyph-cli -p host tools
-          $one += $LASTEXITCODE
-          "==== window"
-          cargo test -p overglyph --test window -- settings tools
+          cargo test -p overglyph-tex --test latexmk follows
           $one += $LASTEXITCODE
           "exit $one"; exit $one

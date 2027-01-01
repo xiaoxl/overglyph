@@ -239,14 +239,17 @@ RaTeX 0.1.16，云端 Linux，26 个常见公式：
 - 默认运行 `latexmk -lualatex -synctex=1 -interaction=nonstopmode -file-line-error`，引擎默认 LuaLaTeX，也可以在项目设置里选 XeLaTeX 或 pdfLaTeX；文件里的 `% !TEX program` 优先，再后面是 `latexmkrc`
 - 主文件依次由用户指定的（右下角菜单，或文件树右键）、`% !TEX root`、正在写的（有 `\documentclass` 时）、读了正在写的那个文件的、上次编译的、`latexmkrc` 的 `@default_files`、项目里有 `\documentclass` 的文件确定
 - 保存时自动编译可以关闭；编译中再次保存时不打断，编译完再来一次
-- 不自动开启 `-shell-escape`
+- 不自动开启 `-shell-escape`；`latexmkrc` 里开了就照做（只在信任的文件夹里编译）
 - Windows：`latexmk` 需要 Perl。找不到或启动失败时给出安装说明；启动子进程时不弹出命令行窗口，取消编译时结束整个进程树
 - **自动保存**：停止输入 2 秒后，或者切到别的窗口时保存，可以在“文件”菜单里关掉。没有名字的、磁盘上被别的程序改过的不自动存，也不弹窗
 - **自动编译**：保存后开始，不打断正在编译的，编译完再补一次，否则一直存的话，长的文档永远编译不完。LaTeX 只在用户自己保存时编译，自动保存只管存，平时由边写边编译更新 PDF。状态栏写着用了多久，完整编译时还写着为什么。自动编译出错只在状态栏里说，不弹出问题面板；写到一半只排得出前几页时，接着显示上一份完整的 PDF
 - **输出位置**：都放在主文件旁边的 `out/`（`-outdir=out`）。TeX 和 `latexmk` 不会为 `\include{ch/one}` 建 `out/ch`，所以编译前先建好。`latexmkrc` 里指定了别的文件夹就用那个
-- **`latexmkrc`**（`crates/quicktex/src/rc.rs`）：它是 Perl 程序，我们不运行，只认简单的写法：`$pdf_mode`、`$out_dir`、`$aux_dir`（要和前一个相同）、只带普通选项的 `$pdflatex` 等命令、`@default_files`，以及预览、清理这些不影响结果的。全都认得时，照它的引擎和文件夹做，加速照常；有一条不认得（`-shell-escape`、`add_cus_dep`、环境变量、条件语句等），整份就交给 `latexmk`，并在状态栏里说是哪一行。和 `latexmk` 一样先读用户自己的，再读主文件旁边的
+- **`latexmkrc`**（`crates/quicktex/src/rc.rs`）：它是 Perl 程序，我们不运行，只认简单的写法：`$pdf_mode`、`$out_dir`、`$aux_dir`（要和前一个相同）、只带普通选项或 `-shell-escape` 的 `$pdflatex` 等命令、`TEXINPUTS` 这类只传给 TeX 的环境变量（`$ENV{…}` 和 `ensure_path`）、`@default_files`，以及预览、清理这些不影响结果的。全都认得时，照它的引擎和文件夹做，加速照常；有一条不认得（`add_cus_dep`、别的环境变量、条件语句等），整份就交给 `latexmk`，并在状态栏里说是哪一行。和 `latexmk` 一样先读用户自己的，再读主文件旁边的
 - **第一次特别慢**：新装的 TeX 第一次用 LuaLaTeX 要建字体缓存，`latexmk` 还要逐个检查，在 GitHub 的 Windows 机器上约 50 秒，第二次几秒
 - **增量**：由 `latexmk` 决定要跑几遍，普通改动一遍，没有变化约 0.1 秒（云端 Linux）。试过先跑一遍就显示、其余的在后台补：`latexmk` 之后会以为已经完成，交叉引用一直是错的，所以没有采用
+- **会运行别的程序的文档**（`crates/quicktex/src/shell.rs`）：只运行 `latexminted`、`inkscape` 这类“给什么转什么”的程序时，照常加速。两种留给 `latexmk`：把整份文档再排一遍的（TikZ 的 `external`），它不知道没保存的内容，会留下错的图；照着正文执行的（`gnuplottex` 等），正文可能只写了一半。看上一次的日志和读过的宏包来判断；正文里直接写 `\write18` 之类的，边写边编译时不排，等用户保存
+  - `minted` 3 的缓存每个引擎各有一份，排完写回输出文件夹。`minted` 2 把临时文件写在正文旁边，不加速
+  - `TEXINPUTS` 里的文件夹，引擎先在自己那份没保存的副本里找。`.//` 会找到引擎自己的副本，这时不加速
 - **引擎待命**（`crates/quicktex`）：编译成功以后，让引擎读完导言区，做完 `\begin{document}`，停在正文前面；自动编译时只排正文。停在 `\begin{document}` 后面是因为 `unicode-math` 这类宏包到那时才加载字体：一篇 14 页的论文，等的时间从约 1.3 秒降到约 0.7 秒（云端 Linux）。代价是 `.aux` 也提前读了，它要是变了，这个引擎就不能用
   - 引擎、宏包都不改。它读的是导言区的副本，正文从原来的文件读，所以报错的行号和 SyncTeX 都是对的，也不会锁住正在写的文件
   - 它的文件都在 `out/standby`，排好以后才换掉 `out` 里的，出错时不动上一次的结果

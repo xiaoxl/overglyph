@@ -185,7 +185,7 @@ impl Typesetter {
                 });
                 return Ok(Live::Held(held));
             }
-            Ok(Unsaved::Unable) => return Err(NEVER),
+            Ok(Unsaved::Unable | Unsaved::Runs) => return Err(NEVER),
             Err(_) => return Err(Stop::Cancelled),
         };
         let pdf = output.pdf.ok_or(NEVER)?;

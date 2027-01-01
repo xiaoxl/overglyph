@@ -287,6 +287,8 @@ impl State {
             } else if ["\\@writefile", "\\abx@aux@read@bbl"].iter().any(|command| line.starts_with(command)) {
                 // The table of contents and the like have their own files and are compared separately; these from
                 // biblatex only signal whether to build again
+            } else if line.starts_with("\\xdef \\mintedoldcachechecksum{") {
+                // Only tells minted whether to tidy up its files at the end
             } else if ["\\abx@aux@cite{", "\\abx@aux@segm{"].iter().any(|command| line.starts_with(command)) {
                 // Citing again has no effect
                 if !self.rest.iter().any(|old| old == line) {

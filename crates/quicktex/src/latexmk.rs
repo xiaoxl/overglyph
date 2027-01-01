@@ -94,7 +94,7 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
 
 /// We know everything `latexmk` would do here. If not, it has to do the build.
 pub(crate) fn is_plain(job: &Job) -> bool {
-    job.engine.is_some_and(|engine| Settings::of(&job.main).stops(engine).is_none())
+    crate::rc::blocks(job).is_none()
 }
 
 /// The sources `main` reads, including itself; follows `\input` and `\include` level by level.
