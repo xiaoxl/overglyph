@@ -19,20 +19,6 @@ jobs:
       TOOLS: "true"
     steps:
       - uses: actions/checkout@v4
-      # 要试的
-      - uses: actions/download-artifact@v4
-        with:
-          name: Overglyph-windows-x64
-          path: app
-          run-id: 51535753102
-          github-token: ${{ github.token }}
-      # 对照
-      - uses: actions/download-artifact@v4
-        with:
-          name: Overglyph-windows-x64
-          path: old
-          run-id: "51465297757"
-          github-token: ${{ github.token }}
       - name: 安装 TeX
         if: env.TOOLS == 'true'
         shell: pwsh
@@ -62,17 +48,19 @@ jobs:
             if ($n -eq 5) { throw "宏包没有装上" }
             Start-Sleep 10
           }
-      - name: uv 的 Python
+      - name: q2 和 Python
         shell: pwsh
         run: |
-          pip install -q uv; uv python install 3.13 2>&1 | Out-Null; "uv 完成"
-      - name: 打开杀毒
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          Get-MpPreference | Select-Object -ExpandProperty ExclusionPath | ForEach-Object { Remove-MpPreference -ExclusionPath $_ }
-          Set-MpPreference -DisableRealtimeMonitoring $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false
-          Start-Sleep 5; Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, BehaviorMonitorEnabled
+          pip install -q quarto2==2.0.56 jupyter matplotlib 2>&1 | Select-Object -Last 3
+          q2 --version; python --version
       - name: 操作
         shell: pwsh
-        run: .github/try/windows.ps1
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: |
+          "==== plain"
+          (Get-Command q2, lualatex, tlmgr).Source
+          cargo test -q -p overglyph-quarto --no-run
+          "==== 测试"
+          cargo test -p overglyph-quarto -- --nocapture --test-threads 1
+          "退出 $LASTEXITCODE"
