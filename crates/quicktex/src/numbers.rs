@@ -155,7 +155,7 @@ impl State {
         for key in self.labels.keys().filter(|key| !now.labels.contains_key(*key)) {
             // The label was removed; references to it should show question marks
             let name = format!("r@\\detokenize{{{key}}}");
-            changes.code += &format!("\\global\\expandafter\\let\\csname {name}\\endcsname\\overglyphundefined%\n");
+            changes.code += &format!("\\global\\expandafter\\let\\csname {name}\\endcsname\\quicktexundefined%\n");
             changes.keys.push(key.clone());
         }
         for (key, value) in &mut now.bibs {
@@ -169,7 +169,7 @@ impl State {
             if self.bibs.get(key) != value {
                 // Redefining an existing one would be reported as a duplicate
                 let name = format!("b@\\detokenize{{{key}}}");
-                changes.code += &format!("\\global\\expandafter\\let\\csname {name}\\endcsname\\overglyphundefined%\n");
+                changes.code += &format!("\\global\\expandafter\\let\\csname {name}\\endcsname\\quicktexundefined%\n");
                 if let Some(value) = value {
                     changes.code += &format!("\\OGc{{{key}}}{{{value}}}%\n");
                 }
@@ -185,7 +185,7 @@ impl State {
                     Some(value) => {
                         format!("\\expandafter\\xdef\\csname {name}\\endcsname{{\\detokenize{{{value}}}}}%\n")
                     }
-                    None => format!("\\global\\expandafter\\let\\csname {name}\\endcsname\\overglyphundefined%\n"),
+                    None => format!("\\global\\expandafter\\let\\csname {name}\\endcsname\\quicktexundefined%\n"),
                 };
                 changes.keys.push(key.clone());
             }

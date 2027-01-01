@@ -7,6 +7,7 @@
 
 mod bib;
 mod bookmarks;
+mod claim;
 mod folders;
 pub mod latexmk;
 pub mod log;
@@ -25,7 +26,9 @@ mod standby;
 mod stops;
 mod texts;
 
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 
 pub use folders::Folders;
 pub use latexmk::Failure;
@@ -35,6 +38,9 @@ pub use sketch::{Drawn, Sketch, Sketcher};
 
 /// Unless told otherwise, all files produced by a build go in this folder next to the main file.
 pub const OUT: &str = "out";
+
+/// What only concerns us goes in this folder inside the output folder. Programs that list files skip hidden ones.
+const PRIVATE: &str = ".quicktex";
 
 /// Which engine to use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,18 +70,65 @@ pub struct Job {
     pub main: PathBuf,
     /// If `None`, `latexmkrc` decides.
     pub engine: Option<Engine>,
-    /// Where the files produced by a build go, relative to the main file's folder and separated by `/`.
-    pub out: String,
+    /// See [`out`](Self::out).
+    out: String,
+    /// See [`with_path`](Self::with_path).
+    path: Option<OsString>,
 }
 
 impl Job {
     /// Output goes in [`OUT`].
     pub fn new(main: PathBuf, engine: Option<Engine>) -> Self {
-        Self { main, engine, out: OUT.to_owned() }
+        Self { main, engine, out: OUT.to_owned(), path: None }
+    }
+
+    /// Output goes in this folder instead, relative to the main file's folder; `.` is right next to the main file.
+    pub fn with_out(self, out: &str) -> Self {
+        let out = out.replace('\\', "/");
+        let out = out.strip_prefix("./").unwrap_or(&out).trim_end_matches('/');
+        Self { out: if out.is_empty() { "." } else { out }.to_owned(), ..self }
+    }
+
+    /// Finds TeX through this `PATH` instead of this program's own.
+    pub fn with_path(self, path: Option<OsString>) -> Self {
+        Self { path, ..self }
+    }
+
+    /// Where the files produced by a build go, relative to the main file's folder and separated by `/`; `.` if they go
+    /// next to the main file.
+    pub fn out(&self) -> &str {
+        &self.out
+    }
+
+    /// The results are next to the main file, among the user's own files.
+    fn is_beside(&self) -> bool {
+        self.out == "."
+    }
+
+    /// A name in the output folder, relative to the main file's folder.
+    fn inside(&self, name: &str) -> String {
+        if self.is_beside() { name.to_owned() } else { format!("{}/{name}", self.out) }
+    }
+
+    /// Our own folder.
+    fn private(&self) -> PathBuf {
+        self.folder().join(PRIVATE)
+    }
+
+    /// Starts one of TeX's programs.
+    fn command(&self, program: &str) -> Command {
+        let mut command = Command::new(program);
+        if let Some(path) = &self.path {
+            command.env("PATH", path);
+        }
+        command
     }
 
     /// The output folder.
     pub fn folder(&self) -> PathBuf {
+        if self.is_beside() {
+            return self.main.parent().unwrap_or(Path::new("")).to_owned();
+        }
         self.main.with_file_name(&self.out)
     }
 }
@@ -114,9 +167,31 @@ pub enum Why {
     Tools,
     /// The last one was not finished.
     Unfinished,
+    /// Another window or program has the standby engines for this document.
+    Elsewhere,
 }
 
 /// Removes `.` from the path; relative paths are appended to `dir`.
 pub fn tidy(dir: &Path, path: &str) -> PathBuf {
     dir.join(path).components().filter(|c| *c != Component::CurDir).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Job;
+
+    #[test]
+    fn knows_where_things_go() {
+        let job = |out: &str| Job::new("d/a.tex".into(), None).with_out(out);
+        for (out, is, private) in [
+            ("", ".", "d/.quicktex"),
+            (".", ".", "d/.quicktex"),
+            ("./", ".", "d/.quicktex"),
+            ("./build/", "build", "d/build/.quicktex"),
+            ("a\\b", "a/b", "d/a/b/.quicktex"),
+        ] {
+            assert_eq!((job(out).out(), job(out).private()), (is, private.into()), "{out}");
+        }
+        assert_eq!((job(".").inside("x"), job("b").inside("x")), ("x".to_owned(), "b/x".to_owned()));
+    }
 }

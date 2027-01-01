@@ -110,7 +110,7 @@ fn follows_simple_settings() {
         std::fs::write(dir.path().join(".latexmkrc"), rc).unwrap();
         let chosen = overglyph_tex::target::engine(&main, None, project::Engine::XeLatex);
         let job = overglyph_tex::job(&main, chosen);
-        assert_eq!((job.engine, job.out.as_str()), (engine, out), "{rc}");
+        assert_eq!((job.engine, job.out()), (engine, out), "{rc}");
         let mut session = Session::new(job);
         assert_eq!(session.is_plain(), fast, "{rc}");
         let mut outputs = vec![];

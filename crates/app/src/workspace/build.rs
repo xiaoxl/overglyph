@@ -109,6 +109,8 @@ pub(super) enum Blocked {
     Closed(String),
     /// There is a `latexmkrc` that we don't understand; its name, and the line if it is known.
     Settings(Option<(String, usize)>),
+    /// Another window or program updates this document.
+    Elsewhere,
     /// It has never been built successfully.
     First,
     /// The engine could not be prepared, or its output is not reliable.
@@ -130,6 +132,7 @@ impl Blocked {
                 fill(t(Msg::StatusLiveSettings), &[("name", name), ("line", &line.to_string())])
             }
             Blocked::Settings(None) => t(Msg::StatusWhySettings).to_owned(),
+            Blocked::Elsewhere => t(Msg::StatusLiveElsewhere).to_owned(),
             Blocked::First => t(Msg::StatusLiveFirst).to_owned(),
             Blocked::Engine => t(Msg::StatusLiveEngine).to_owned(),
             Blocked::Runs => t(Msg::StatusLiveRuns).to_owned(),
@@ -489,11 +492,11 @@ impl Workspace {
             let Some(main) = main.await else { return note("while typing: no main file") };
             let out = cx.background_spawn({
                 let main = main.clone();
-                async move { quicktex::rc::out(&main) }
+                async move { overglyph_tex::job(&main, None).folder() }
             });
             let out = out.await;
             let taken = this.update(cx, |this, cx| {
-                let made = main.with_file_name(out).join(main.with_extension("pdf").file_name()?);
+                let made = out.join(main.with_extension("pdf").file_name()?);
                 // Only worth typesetting if the PDF is being viewed; if there is no PDF yet, make one
                 let shown = this.pdfs.iter().any(|pdf| same_file(pdf.read(cx).path(), &made)) || !made.is_file();
                 let trusted = cx.global::<Session>().trusts(&main);
@@ -534,6 +537,7 @@ impl Workspace {
                             note("while typing: no earlier result, building first");
                             this.queue.build_later();
                         }
+                        Refusal::Elsewhere => this.blocked = Some(Blocked::Elsewhere),
                         Refusal::First => this.blocked = Some(Blocked::First),
                     }
                     this.keep_latex(session, cx);

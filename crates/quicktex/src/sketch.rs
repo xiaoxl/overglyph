@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use host::process::Cancel;
+use runner::process::Cancel;
 
 use crate::latexmk::Failure;
 use crate::log::{Level, Problem};
@@ -20,7 +20,7 @@ use crate::outside::Others;
 use crate::session::Slot;
 use crate::standby::{self, Finished, Now, Seen, Standby};
 use crate::texts::Texts;
-use crate::{Job, rc, shell, stops};
+use crate::{Job, PRIVATE, rc, shell, stops};
 
 /// Environments that are pictures.
 const PICTURES: [&str; 6] = ["tikzpicture", "tikzcd", "circuitikz", "forest", "pgfpicture", "dependency"];
@@ -51,8 +51,8 @@ const SETTINGS: [&str; 22] = [
     "usepgfplotslibrary",
     "usetikzlibrary",
 ];
-/// The output goes here, inside the output folder.
-const FOLDER: &str = "overglyph-picture";
+/// The output goes here, inside our own folder.
+const FOLDER: &str = "picture";
 
 /// Before the picture. `\tikzexternalize` would run another engine for it.
 const BEFORE: &str = r"\ifdefined\tikzexternaldisable\tikzexternaldisable\fi\setbox0\hbox{\ignorespaces";
@@ -243,11 +243,11 @@ impl Sketch {
     }
 }
 
-fn failure(e: host::process::Failure) -> Failure {
+fn failure(e: runner::process::Failure) -> Failure {
     match e {
-        host::process::Failure::Cancelled => Failure::Cancelled,
-        host::process::Failure::Io(e) => Failure::Io(e),
-        host::process::Failure::NotFound => Failure::NoLatexmk,
+        runner::process::Failure::Cancelled => Failure::Cancelled,
+        runner::process::Failure::Io(e) => Failure::Io(e),
+        runner::process::Failure::NotFound => Failure::NoLatexmk,
     }
 }
 
@@ -268,7 +268,7 @@ impl Sketcher {
     /// For the document that `job` builds. `rest` is how long an engine may wait for the next change; without it, each
     /// drawing starts one and ends it.
     pub fn new(job: &Job, rest: Option<Duration>) -> Self {
-        let (whole, out) = (job.clone(), format!("{}/{FOLDER}", job.out));
+        let (whole, out) = (job.clone(), job.inside(&format!("{PRIVATE}/{FOLDER}")));
         Self { whole, job: Job { out, ..job.clone() }, slot: None, last: None, rest }
     }
 
@@ -328,7 +328,7 @@ impl Sketcher {
             return Ok(Drawn::Same);
         }
         std::fs::create_dir_all(self.job.folder()).map_err(Failure::Io)?;
-        let files = standby::carried(&self.whole.folder()).unwrap_or_default();
+        let files = standby::carried(&self.whole).unwrap_or_default();
         let stem = main.file_stem().unwrap_or_default().to_string_lossy();
         let guess = Known::new(None, &stem, &files).guess(None);
         let seen = Arc::new(Seen { text: text.into_bytes(), scan: None, texts: texts.clone() });
@@ -350,7 +350,7 @@ impl Sketcher {
                 self.slot = self.rest.map(|rest| {
                     let (job, seen, given) = (self.job.clone(), seen.clone(), files.clone());
                     let look = (seen.clone(), files.clone());
-                    Slot::new(State::read(&stem, &files), None, look, rest, move |cancel| {
+                    Slot::new(State::read(&stem, &files), None, look, rest, None, move |cancel| {
                         Standby::prepare(&job, &seen, None, given, cancel).ok().flatten()
                     })
                 });

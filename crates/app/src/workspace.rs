@@ -1969,6 +1969,7 @@ impl Spent {
             Some(Why::Settings) => Msg::StatusWhySettings,
             Some(Why::Changed) => Msg::StatusWhyChanged,
             Some(Why::Error) => Msg::StatusWhyError,
+            Some(Why::Elsewhere) => Msg::StatusWhyElsewhere,
             Some(Why::Tools) => Msg::StatusWhyTools,
         };
         fill(t(Msg::StatusFull), &[("label", &label), ("why", &t(why))])

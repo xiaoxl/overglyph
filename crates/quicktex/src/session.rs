@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use host::process::Cancel;
+use runner::process::Cancel;
 
+use crate::claim::{Claim, Owner};
 use crate::log::{self, Level, Problem};
 use crate::naming::Evidence;
 use crate::notes::{note, seconds};
@@ -77,6 +78,8 @@ pub(crate) struct Slot {
     /// Which text it was prepared for, and what the table of contents and similar files looked like then.
     seen: Arc<Seen>,
     files: HashMap<PathBuf, Vec<u8>>,
+    /// The right to have it, given back as soon as it is gone.
+    owner: Arc<Mutex<Option<Arc<Owner>>>>,
 }
 
 impl Slot {
@@ -85,11 +88,13 @@ impl Slot {
         list: Option<Vec<u8>>,
         (seen, files): (Arc<Seen>, HashMap<PathBuf, Vec<u8>>),
         rest: Duration,
+        owner: Option<Arc<Owner>>,
         prepare: impl FnOnce(&Cancel) -> Option<Standby> + Send + 'static,
     ) -> Self {
         let state = Arc::new((Mutex::new(State::Preparing), Condvar::new()));
-        let slot = Self { state, cancel: Cancel::default(), given, list, seen, files };
-        let (shared, cancel) = (slot.state.clone(), slot.cancel.clone());
+        let slot =
+            Self { state, cancel: Cancel::default(), given, list, seen, files, owner: Arc::new(Mutex::new(owner)) };
+        let (shared, cancel, owner) = (slot.state.clone(), slot.cancel.clone(), slot.owner.clone());
         std::thread::spawn(move || {
             let made = prepare(&cancel);
             let (state, changed) = &*shared;
@@ -99,12 +104,16 @@ impl Slot {
                 drop(now);
                 return;
             }
+            if made.is_none() {
+                owner.lock().unwrap().take();
+            }
             *now = made.map_or(State::Gone, |made| State::Ready(Box::new(made)));
             changed.notify_all();
             let (mut now, _) = changed.wait_timeout_while(now, rest, |now| matches!(now, State::Ready(_))).unwrap();
             // Ending the program takes a moment; don't hold the lock meanwhile
             let old = std::mem::replace(&mut *now, State::Gone);
             drop(now);
+            owner.lock().unwrap().take();
             drop(old);
         });
         slot
@@ -149,6 +158,7 @@ impl Drop for Slot {
     fn drop(&mut self) {
         let old = std::mem::replace(&mut *self.state.0.lock().unwrap(), State::Gone);
         self.state.1.notify_all();
+        self.owner.lock().unwrap().take();
         if !matches!(old, State::Gone) {
             // Ending the program takes a moment and must not block the UI
             let cancel = self.cancel.clone();
@@ -212,6 +222,8 @@ pub enum Refusal {
     First,
     /// Only `latexmk` can build this, because of these settings, if we can say which.
     Settings(Option<Odd>),
+    /// Another window or program has the standby engines for this document.
+    Elsewhere,
 }
 
 /// What was last seen with unsaved text, and how it turned out.
@@ -301,6 +313,8 @@ fn all_known(known: &[Problem], problems: &[Problem]) -> bool {
 /// A document. Dropping it ends its standby engines too.
 pub struct Session {
     job: Job,
+    /// Keeps us out of the way of others with the same document.
+    claim: Claim,
     /// The engine stopped at the start of the body.
     start: Option<Slot>,
     /// Another one stopped at the start, which only saving may use: typing keeps using up the others, and on a busy
@@ -343,8 +357,14 @@ pub struct Session {
 impl Session {
     /// Nothing has been built and no program started yet.
     pub fn new(job: Job) -> Self {
+        let claim = Claim::new(&job);
+        Self::with(job, claim)
+    }
+
+    fn with(job: Job, claim: Claim) -> Self {
         Self {
             job,
+            claim,
             start: None,
             spare: None,
             keep: Keep::default(),
@@ -371,14 +391,29 @@ impl Session {
     /// [`new`](Self::new).
     pub fn resume(job: Job) -> Self {
         let mut session = Self::new(job);
-        if session.recall().is_none() {
-            return Self::new(session.job);
-        }
+        session.start_over();
         session
     }
 
+    /// Forgets everything and carries on from what is in the output folder now.
+    fn start_over(&mut self) {
+        // The engines go first, as they hold the right to have them
+        (self.start, self.spare, self.deep) = (None, None, None);
+        let (keep, ready) = (self.keep, self.ready.clone());
+        for recalls in [true, false] {
+            let claim = std::mem::replace(&mut self.claim, Claim::new(&self.job));
+            *self = Self { keep, ready: ready.clone(), ..Self::with(self.job.clone(), claim) };
+            if recalls && self.recall().is_some() {
+                return;
+            }
+        }
+    }
+
     fn recall(&mut self) -> Option<()> {
+        Others::adopt(&self.job);
         let others = Others::recall(&self.job).filter(|_| latexmk::is_plain(&self.job))?;
+        let _owner = self.claim.own()?;
+        self.claim.catch_up();
         let made = self.job.folder().join(self.job.main.file_name()?);
         let log = std::fs::read(made.with_extension("log")).ok().filter(|_| made.with_extension("pdf").is_file())?;
         let seen = self.see(HashMap::new()).ok()?;
@@ -411,7 +446,7 @@ impl Session {
 
     /// Call right after a successful build: the real numbers, for [`Numbers::read`](crate::Numbers::read).
     pub fn evidence(&self) -> Option<Evidence> {
-        let files = standby::carried(&self.job.folder()).ok()?;
+        let files = standby::carried(&self.job).ok()?;
         Some(Evidence::new(self.scan.as_ref()?, self.job.main.file_stem()?.to_str()?, &files))
     }
 
@@ -434,6 +469,9 @@ impl Session {
     pub fn refuses(&self) -> Option<Refusal> {
         if !self.is_plain() {
             return Some(Refusal::Settings(self.blocks().flatten()));
+        }
+        if self.claim.is_taken() {
+            return Some(Refusal::Elsewhere);
         }
         self.is_new().then_some(Refusal::First)
     }
@@ -495,6 +533,14 @@ impl Session {
         cancel: &Cancel,
         each: &mut dyn FnMut(Output),
     ) -> Result<(), Failure> {
+        let owner = keep.then(|| self.claim.own()).flatten();
+        let elsewhere = keep && owner.is_none();
+        let keep = owner.is_some();
+        let busy = self.claim.busy(cancel)?;
+        if busy.other && self.others.is_some() {
+            note("another window or program has built this document; starting over from its results");
+            self.start_over();
+        }
         let seen = self.see(HashMap::new())?;
         // What was just typeset is what has now been saved; no need to do it again
         let stale = |others: &Others| others.stale(&self.job).is_none_or(|tools| !tools.is_empty());
@@ -517,6 +563,7 @@ impl Session {
         let why = match (mode, self.full) {
             (Mode::Full, _) => Some(Why::Asked),
             _ if !latexmk::is_plain(&self.job) => Some(Why::Settings),
+            _ if elsewhere => Some(Why::Elsewhere),
             (_, Some(why)) => Some(why),
             _ if self.others.is_none() => Some(Why::First),
             _ => self.quick(&seen, keep, cancel, each)?,
@@ -639,6 +686,15 @@ impl Session {
         if self.others.is_none() || !latexmk::is_plain(&self.job) {
             return Ok(Unsaved::Unable);
         }
+        // Keeps the right while the only engine is being used
+        let Some(_owner) = self.claim.own() else { return Ok(Unsaved::Unable) };
+        let busy = self.claim.busy(cancel)?;
+        if busy.other {
+            self.start_over();
+            if self.others.is_none() {
+                return Ok(Unsaved::Unable);
+            }
+        }
         let seen = self.see(unsaved)?;
         if let Some(live) = self.live.as_ref().filter(|live| live.fits(&seen.texts, &seen.text, &self.job)) {
             return Ok(if live.output.is_some() { Unsaved::Same } else { Unsaved::Held(live.held.clone()) });
@@ -754,7 +810,7 @@ impl Session {
     /// The current state; `scan` is the source used for the pass in the output folder. `bibs`: the bibliography just
     /// changed from the first to the second.
     fn now_with(&self, scan: Option<Arc<Scan>>, seen: &Seen, bibs: Option<(Vec<u8>, Vec<u8>)>) -> Option<Now> {
-        let files = standby::carried(&self.job.folder()).ok()?;
+        let files = standby::carried(&self.job).ok()?;
         let stem = self.job.main.file_stem()?.to_str()?;
         let mut known = Known::new(scan, stem, &files);
         if let Some((old, new)) = bibs {
@@ -858,7 +914,7 @@ impl Session {
         let made = match standby.finish(plan, now, others, &allow, cancel) {
             Ok(Finished::Made(made)) => made,
             Ok(Finished::Held(problems)) => return Ok(Passed::Held(problems)),
-            Err(host::process::Failure::Cancelled) => return Err(Failure::Cancelled),
+            Err(runner::process::Failure::Cancelled) => return Err(Failure::Cancelled),
             // Whatever the reason, a normal build will run into it again and report it
             Ok(Finished::Doubtful) => return Ok(Passed::Failed),
             Err(e) => {
@@ -895,7 +951,7 @@ impl Session {
             let old = std::fs::read(&made).ok();
             match others.run(tool, &self.job, cancel) {
                 Ok(true) => {}
-                Err(host::process::Failure::Cancelled) => return Err(Failure::Cancelled),
+                Err(runner::process::Failure::Cancelled) => return Err(Failure::Cancelled),
                 Ok(false) | Err(_) => return Ok(None),
             }
             self.owed.remove(0);
@@ -930,7 +986,7 @@ impl Session {
         let list = self.list(&given).cloned();
         let ready = self.ready.clone();
         let after = after.map(|slot| slot.state.clone());
-        Some(Slot::new(state, list, (seen.clone(), given.clone()), self.keep.rest, move |cancel| {
+        Some(Slot::new(state, list, (seen.clone(), given.clone()), self.keep.rest, self.claim.held(), move |cancel| {
             let place = match (&deep, &after) {
                 (Some(_), _) => "in the text",
                 (_, Some(_)) => "kept for saving",

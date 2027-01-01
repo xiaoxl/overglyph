@@ -16,5 +16,5 @@ pub fn job(main: &Path, engine: Option<Engine>) -> quicktex::Job {
         Engine::XeLatex => quicktex::Engine::XeLatex,
         Engine::PdfLatex => quicktex::Engine::PdfLatex,
     });
-    quicktex::Job { out: quicktex::rc::out(main), ..quicktex::Job::new(main.to_owned(), engine) }
+    quicktex::Job::new(main.to_owned(), engine).with_out(&quicktex::rc::out(main)).with_path(host::tools::path())
 }

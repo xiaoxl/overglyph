@@ -9,11 +9,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use host::process::{self, Cancel, Failure};
-use host::tools;
+use runner::process::{self, Cancel, Failure};
 
-use crate::Job;
 use crate::rc::Start;
+use crate::{Job, PRIVATE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tool {
@@ -45,23 +44,23 @@ impl Tool {
     fn run(self, job: &Job, cancel: &Cancel) -> Result<bool, Failure> {
         let dir = std::path::absolute(job.main.parent().unwrap_or(Path::new(""))).map_err(Failure::Io)?;
         let stem = job.main.file_stem().unwrap_or_default().to_string_lossy();
-        let mut command = tools::command(self.program());
+        let mut command = job.command(self.program());
         let start = Start::of(job);
         command.envs(&start.env);
         match self {
             // It finds things in the output folder by itself
             Tool::Biber => {
-                command.arg(format!("{}/{stem}.bcf", job.out)).current_dir(&dir);
+                command.arg(job.inside(&format!("{stem}.bcf"))).current_dir(&dir);
             }
             // Older bibtex versions can't find the chapters' .aux files from another folder, and refuse to write there
             Tool::Bibtex => {
-                command.arg(format!("{stem}.aux")).current_dir(dir.join(&job.out));
+                command.arg(format!("{stem}.aux")).current_dir(job.folder());
                 for name in ["BIBINPUTS", "BSTINPUTS"] {
                     command.env(name, search(&dir, start.var(name)));
                 }
             }
             Tool::Makeindex => {
-                command.args(["-o", &format!("{stem}.ind"), &format!("{stem}.idx")]).current_dir(dir.join(&job.out));
+                command.args(["-o", &format!("{stem}.ind"), &format!("{stem}.idx")]).current_dir(job.folder());
                 command.env("INDEXSTYLE", search(&dir, start.var("INDEXSTYLE")));
             }
         }
@@ -116,12 +115,13 @@ impl Others {
     pub fn after_latexmk(job: &Job) -> Option<Self> {
         let record = job.folder().join(job.main.with_extension("fdb_latexmk").file_name()?);
         let stem = job.main.file_stem()?.to_str()?;
-        Self::read(&String::from_utf8_lossy(&fs::read(record).ok()?), job.engine?.program(), &job.out, stem)
+        Self::read(&String::from_utf8_lossy(&fs::read(record).ok()?), job.engine?.program(), job, stem)
     }
 
-    fn read(record: &str, engine: &str, out: &str, stem: &str) -> Option<Self> {
+    fn read(record: &str, engine: &str, job: &Job, stem: &str) -> Option<Self> {
         let quoted = |line: &str| Some(line.split_once('"')?.1.split_once('"')?.0.to_owned());
         let (mut found, mut outside, mut any, mut tool) = (Self::default(), false, false, None);
+        let own = if job.is_beside() { format!("{PRIVATE}/") } else { job.inside("") };
         for line in record.lines() {
             if line.starts_with('[') {
                 any = true;
@@ -130,12 +130,17 @@ impl Others {
                 outside = rule != engine;
                 tool = Tool::ALL.into_iter().find(|tool| {
                     let end = if *tool == Tool::Makeindex { ".idx" } else { "" };
-                    rule == format!("{} {out}/{stem}{end}", tool.program())
+                    rule == format!("{} {}", tool.program(), job.inside(&format!("{stem}{end}")))
                 });
                 found.tools.extend(tool);
+            } else if line == "  (generated)" {
+                // What it made, up to the next program
+                outside = false;
             } else if outside && line.starts_with("  \"") {
                 let name = quoted(line)?;
-                let inside = name.trim_start_matches("./").starts_with(&format!("{out}/"));
+                // At the end is which program made it. Next to the main file, only this tells them from the user's
+                let made = line.trim_end().strip_suffix('"').is_some_and(|line| !line.ends_with(" \""));
+                let inside = name.trim_start_matches("./").starts_with(&own) || job.is_beside() && made;
                 if !inside && !line.trim_end().ends_with(')') {
                     let mut rest = line.trim_start()[name.len() + 2..].split_whitespace();
                     let (time, size) = (rest.next()?.parse().ok()?, rest.next()?.parse().ok()?);
@@ -147,7 +152,7 @@ impl Others {
     }
 
     fn record(job: &Job) -> Option<PathBuf> {
-        Some(job.folder().join(format!("overglyph-{}.last", job.main.file_stem()?.to_str()?)))
+        Some(job.private().join(format!("{}.last", job.main.file_stem()?.to_str()?)))
     }
 
     /// The results in the output folder are complete; records that so the next session can carry on from them. Written
@@ -163,7 +168,8 @@ impl Others {
                 Some(tool) if !self.has(tool) => continue,
                 Some(tool) => {
                     let end = if tool == Tool::Makeindex { ".idx" } else { "" };
-                    text += &format!("[\"{} {}/{}{end}\"]\n", tool.program(), job.out, stem.to_string_lossy());
+                    let input = job.inside(&format!("{}{end}", stem.to_string_lossy()));
+                    text += &format!("[\"{} {input}\"]\n", tool.program());
                 }
                 None => text += "[\"?\"]\n",
             }
@@ -171,6 +177,7 @@ impl Others {
                 text += &format!("  \"{name}\" {time} {size}\n");
             }
         }
+        crate::claim::make(&job.private());
         // If it can't be written, never mind: next time will be a full build
         let _ = fs::write(path, text);
     }
@@ -182,12 +189,22 @@ impl Others {
         }
     }
 
+    /// Earlier versions kept the record among the results.
+    pub fn adopt(job: &Job) {
+        let old = job.main.file_stem().unwrap_or_default().to_string_lossy();
+        let old = job.folder().join(format!("overglyph-{old}.last"));
+        if let Some(path) = Self::record(job).filter(|path| old.is_file() && !path.exists()) {
+            crate::claim::make(&job.private());
+            let _ = fs::rename(old, path);
+        }
+    }
+
     /// What was recorded earlier; `None` if there is nothing, it is incomplete, or it is from a different engine.
     pub fn recall(job: &Job) -> Option<Self> {
         let text = fs::read_to_string(Self::record(job)?).ok()?;
         let engine = job.engine?.program();
         let whole = text.starts_with(&format!("[\"{engine}\"]\n")) && text.contains("\n[\"?\"]\n");
-        Self::read(&text, engine, &job.out, job.main.file_stem()?.to_str()?).filter(|_| whole)
+        Self::read(&text, engine, job, job.main.file_stem()?.to_str()?).filter(|_| whole)
     }
 
     /// The programs used.
@@ -225,9 +242,16 @@ impl Others {
     }
 }
 
+/// The name of an engine's folder: the process and a number.
+pub(crate) fn is_engine(name: &str) -> bool {
+    let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    name.split_once('-').is_some_and(|(process, count)| number(process) && number(count))
+}
+
 /// Cleans up folders left behind when another program ended abruptly; recent ones may be in use by another window.
 pub(crate) fn sweep(folder: &Path, old: Duration) {
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+    let all = fs::read_dir(folder).into_iter().flatten().flatten();
+    for entry in all.filter(|entry| is_engine(&entry.file_name().to_string_lossy())) {
         let time: Option<SystemTime> = entry.metadata().and_then(|data| data.modified()).ok();
         if time.and_then(|time| time.elapsed().ok()).is_some_and(|age| age > old) {
             let _ = fs::remove_dir_all(entry.path());
@@ -237,7 +261,8 @@ pub(crate) fn sweep(folder: &Path, old: Duration) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Others, Source, Tool, search};
+    use super::{Others, Source, Tool, is_engine, search};
+    use crate::Job;
 
     #[test]
     fn finds_what_other_programs_read() {
@@ -246,8 +271,12 @@ mod tests {
             \"a.tex\" 1 2 abc \"\"\n[\"xdvipdfmx\"] 1 \"a.xdv\"\n  \"b.png\" 3 4 abc \"\"\n";
         let source = |name: &str, time, size, tool| Source { name: name.to_owned(), time, size, tool };
         let sources = vec![source("./refs.bib", 1., 2, Some(Tool::Bibtex)), source("b.png", 3., 4, None)];
-        assert_eq!(Others::read(record, "lualatex", "out", "a"), Some(Others { tools: vec![Tool::Bibtex], sources }));
-        assert_eq!(Others::read("", "lualatex", "out", "a"), None);
+        let job = Job::new("d/a.tex".into(), None);
+        let found = Some(Others { tools: vec![Tool::Bibtex], sources });
+        assert_eq!(Others::read(record, "lualatex", &job, "a"), found);
+        assert_eq!(Others::read(&record.replace("out/", ""), "lualatex", &job.clone().with_out("."), "a"), found);
+        assert_eq!(Others::read("", "lualatex", &job, "a"), None);
+        assert!(is_engine("12-0") && !is_engine("a-1") && !is_engine("main.last") && !is_engine("-1"));
     }
 
     #[test]

@@ -15,9 +15,8 @@ enum Made {
 /// The PDF built earlier from `source`. `main` is a guess; it only counts if it really used `source`.
 fn latex_pdf(main: &Path, source: &Path) -> Option<Made> {
     let name = Path::new(main.file_name()?).with_extension("pdf");
-    let folder = main.parent()?;
-    let out = overglyph_tex::quicktex::rc::out(main);
-    [folder.join(out).join(&name), folder.join(&name)].into_iter().find_map(|pdf| {
+    let out = overglyph_tex::job(main, None).folder();
+    [out.join(&name), main.with_file_name(&name)].into_iter().find_map(|pdf| {
         let sync = pdf.is_file().then(|| SyncTex::open(&pdf).ok().flatten())?;
         let used = main == source || sync.as_ref().is_some_and(|sync| sync.contains(source));
         used.then_some(Made::Pdf(pdf, sync))

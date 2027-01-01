@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 flate2 = "1"
-host = { path = "../host" }
+runner = { path = "../runner" }
 
 [dev-dependencies]
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }

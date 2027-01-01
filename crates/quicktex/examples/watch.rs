@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use host::process::Cancel;
 use quicktex::{Engine, Job, Mode, Session};
+use runner::process::Cancel;
 
 fn main() {
     let mut args = std::env::args().skip(1);

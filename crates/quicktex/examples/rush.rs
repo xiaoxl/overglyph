@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use host::process::Cancel;
 use quicktex::{Engine, Job, Keep, Mode, Session, Unsaved, notes};
+use runner::process::Cancel;
 
 fn paper(words: &str, place: usize) -> String {
     let filler = "The quick brown fox jumps over the lazy dog while the editor waits for the next page. ".repeat(9);
@@ -49,7 +49,7 @@ fn memory(system: &mut sysinfo::System) -> u64 {
 
 fn save(session: &mut Session, main: &Path, text: &str) -> (f64, f64) {
     std::fs::write(main, text).unwrap();
-    let _hurry = host::urgency::hurry();
+    let _hurry = runner::urgency::hurry();
     let (begun, mut first) = (Instant::now(), None);
     let mut each = |output: quicktex::Output| {
         assert!(output.ok, "{:?}", output.problems);
@@ -100,13 +100,13 @@ fn main() {
     let mut times = vec![];
     for n in 0..rounds {
         let words = "More words. ".repeat(n + 1);
-        host::urgency::typed();
+        runner::urgency::typed();
         let begun = Instant::now();
         let unsaved = [(main.clone(), paper(&words))].into();
         let typed = session.build_unsaved(unsaved, &Cancel::default()).unwrap();
         assert!(matches!(typed, Unsaved::Made(_)), "{typed:?}");
         let typing = begun.elapsed().as_secs_f64();
-        host::urgency::typed();
+        runner::urgency::typed();
         std::thread::sleep(Duration::from_millis(300));
         let (first, last) = save(&mut session, &main, &paper(&format!("{words} Saved.")));
         println!("typing {typing:.2} s, save {first:.2} s, all done {last:.2} s");

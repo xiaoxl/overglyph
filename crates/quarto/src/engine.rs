@@ -393,7 +393,7 @@ impl Typesetter {
 /// output folder.
 pub(crate) fn job(tex: &Path, engine: Option<Engine>) -> Option<Job> {
     let out = format!(".quarto/overglyph/{}", tex.file_stem()?.to_str()?);
-    Some(Job { out, ..Job::new(tex.to_owned(), engine) })
+    Some(Job::new(tex.to_owned(), engine).with_out(&out).with_path(host::tools::path()))
 }
 
 /// Puts a fresh copy in place. On Windows a copied file keeps its original time, so it wouldn't look newly generated.

@@ -674,6 +674,12 @@ fn has_tex() -> bool {
     found
 }
 
+/// How many engines there are in this output folder.
+fn waiting(out: &Path) -> usize {
+    let all = std::fs::read_dir(out.join(".quicktex")).unwrap().flatten();
+    all.filter(|entry| entry.path().is_dir()).count()
+}
+
 /// Waits for the thread that renders the PDF; the simulated clock does not control it.
 fn settle(cx: &mut TestAppContext) {
     for _ in 0..20 {
@@ -1517,7 +1523,7 @@ async fn saving_uses_the_waiting_engine(cx: &mut TestAppContext) {
     let out = main.with_file_name("out");
     // Only exists after latexmk has built
     let record = out.join("main.fdb_latexmk");
-    assert!(record.is_file() && out.join("standby").is_dir());
+    assert!(record.is_file() && waiting(&out) > 0);
 
     let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
     let replace = |from: &str, to: &str, cx: &mut TestAppContext| {
@@ -1546,24 +1552,23 @@ async fn saving_uses_the_waiting_engine(cx: &mut TestAppContext) {
     assert!(std::fs::read_to_string(out.join("main.aux")).unwrap().contains("\\newlabel{hm}{{2}{2}"));
 
     // With automatic builds off, end the standby engines and use only latexmk
-    let waiting = || std::fs::read_dir(out.join("standby")).unwrap().count();
-    assert!(waiting() > 0);
+    assert!(waiting(&out) > 0);
     app.act(cx, BuildByHand);
     cx.run_until_parked();
     for _ in 0..200 {
-        if waiting() == 0 {
+        if waiting(&out) == 0 {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(waiting(), 0);
+    assert_eq!(waiting(&out), 0);
     let before = time();
     assert_eq!(replace("Hm", "Well", cx), 0);
     assert!(time() == before, "保存也不编译");
     app.act(cx, Build);
     cx.run_until_parked();
     settle(cx);
-    assert!(record.exists() && time() > before && waiting() == 0);
+    assert!(record.exists() && time() > before && waiting(&out) == 0);
     app.act(cx, BuildWhileTyping);
     cx.run_until_parked();
     assert_eq!(replace("Well", "Now", cx), 0);

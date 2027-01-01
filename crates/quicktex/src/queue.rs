@@ -16,8 +16,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use host::process::Cancel;
-use host::urgency::{self, Hurry};
+use runner::process::Cancel;
+use runner::urgency::{self, Hurry};
 
 use crate::Keep;
 use crate::notes::note;
