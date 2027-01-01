@@ -169,6 +169,8 @@ pub struct Typesetter {
     pub full: bool,
     /// Why it was a full build; `None` if the most recent one used the standby engine.
     pub why: Option<Why>,
+    /// Keep one more engine that only saving may use; see [`Session::reserve`].
+    pub reserve: bool,
 }
 
 impl Typesetter {
@@ -207,6 +209,7 @@ impl Typesetter {
             missing: None,
             full: false,
             why: None,
+            reserve: false,
         })
     }
 
@@ -252,6 +255,7 @@ impl Typesetter {
         fs::create_dir_all(job.folder()).ok()?;
         let session = self.session.take().filter(|session| *session.job() == job);
         let mut session = session.unwrap_or_else(|| Session::resume(job.clone()));
+        session.reserve(self.reserve);
         let mut made = None;
         let mode = if self.full { Mode::Full } else { Mode::Quick };
         let built = session.build(mode, true, cancel, &mut |output| made = Some(output));

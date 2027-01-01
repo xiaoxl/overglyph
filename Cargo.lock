@@ -6843,6 +6843,7 @@ version = "0.1.13"
 dependencies = [
  "flate2",
  "host",
+ "sysinfo 0.37.2",
  "tempfile",
 ]
 

@@ -139,6 +139,23 @@ impl Drop for Slot {
     }
 }
 
+/// Whichever of these is ready first and usable, with its place in `slots`. Waits for those still being prepared.
+fn first_ready<R>(mut slots: [Option<&Slot>; 2], look: impl Fn(&Standby) -> Option<R>) -> Option<(usize, R)> {
+    loop {
+        for (at, place) in slots.iter_mut().enumerate() {
+            if let Some(slot) = place.take_if(|slot| !slot.preparing())
+                && let Some(found) = slot.look(false, &look)
+            {
+                return Some((at, found));
+            }
+        }
+        if slots.iter().all(Option::is_none) {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// A pass on unsaved text that was discarded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Held {
@@ -245,6 +262,11 @@ pub struct Session {
     job: Job,
     /// The engine stopped at the start of the body.
     start: Option<Slot>,
+    /// Another one stopped at the start, which only saving may use: typing keeps using up the others, and on a busy
+    /// machine the next one takes long to get ready.
+    spare: Option<Slot>,
+    /// Whether to keep a spare.
+    reserve: bool,
     /// The engine stopped before the place being edited, and how many lines come before it.
     deep: Option<(Slot, usize)>,
     /// The other programs, such as for the bibliography, and the files they read.
@@ -283,6 +305,8 @@ impl Session {
         Self {
             job,
             start: None,
+            spare: None,
+            reserve: false,
             deep: None,
             others: None,
             owed: vec![],
@@ -355,19 +379,26 @@ impl Session {
         latexmk::is_plain(&self.job)
     }
 
+    /// From the next build on, keep one more engine that only [`build`](Self::build) may use, so that a save doesn't
+    /// have to wait when typing has just used up the others. Worth its memory when the machine is busy. Turning this
+    /// off leaves one that is already there until it is used or retired.
+    pub fn reserve(&mut self, reserve: bool) {
+        self.reserve = reserve;
+    }
+
     /// How long preparing an engine takes, going by the fastest time.
     pub fn ready_time(&self) -> Option<Duration> {
         Some(self.ready.load(Relaxed)).filter(|ms| *ms != u64::MAX).map(Duration::from_millis)
     }
 
-    /// Everything to be prepared ahead of time is ready.
+    /// Everything to be prepared ahead of time is ready, apart from the [spare](Self::reserve) one.
     pub fn is_ready(&self) -> bool {
         !self.start.iter().chain(self.deep.iter().map(|(slot, _)| slot)).any(Slot::preparing)
     }
 
     /// Waits until everything to be prepared ahead of time is ready. For tests and benchmarks.
     pub fn settle(&self) {
-        for slot in self.start.iter().chain(self.deep.iter().map(|(slot, _)| slot)) {
+        for slot in self.start.iter().chain(&self.spare).chain(self.deep.iter().map(|(slot, _)| slot)) {
             slot.look(true, |_| Some(()));
         }
     }
@@ -547,11 +578,11 @@ impl Session {
             return Ok(Unsaved::Held(Some(held)));
         }
         let Some(now) = self.now_with(self.scan.clone(), &seen, None) else { return Ok(Unsaved::Unable) };
-        let mut passed = self.pass(&now, &seen, true, cancel)?;
+        let mut passed = self.pass(&now, &seen, true, false, cancel)?;
         if matches!(passed, Passed::Unfit) {
             // The preamble was edited, or the engine was retired: read the packages again
             self.wait_if(true, &seen);
-            passed = self.pass(&now, &seen, true, cancel)?;
+            passed = self.pass(&now, &seen, true, false, cancel)?;
         }
         let made = match passed {
             Passed::Made(made) => made,
@@ -672,12 +703,12 @@ impl Session {
         for _ in 0..PASSES {
             let bibs = fresh.as_mut().and_then(|fresh| fresh.bibs.take());
             let Some(now) = self.now_with(scan, seen, bibs) else { return Ok(Some(Why::Changed)) };
-            let mut passed = self.pass(&now, seen, keep, cancel)?;
+            let mut passed = self.pass(&now, seen, keep, true, cancel)?;
             // The preamble was edited and the standby engine had already read the old one, or it was retired: read the
             // packages again
             if matches!(passed, Passed::Unfit) {
-                self.start = self.prepare(seen, None, now.files.clone());
-                passed = self.pass(&now, seen, keep, cancel)?;
+                self.start = self.prepare(seen, None, now.files.clone(), None);
+                passed = self.pass(&now, seen, keep, true, cancel)?;
             }
             let made = match passed {
                 Passed::Made(made) => made,
@@ -704,8 +735,15 @@ impl Session {
         Ok(Some(Why::Unfinished))
     }
 
-    /// Runs one pass with a standby engine.
-    fn pass(&mut self, now: &Now, seen: &Arc<Seen>, keep: bool, cancel: &Cancel) -> Result<Passed, Failure> {
+    /// Runs one pass with a standby engine. `saved`: the spare one may be used too.
+    fn pass(
+        &mut self,
+        now: &Now,
+        seen: &Arc<Seen>,
+        keep: bool,
+        saved: bool,
+        cancel: &Cancel,
+    ) -> Result<Passed, Failure> {
         let fits = |standby: &Standby| standby.fits(&self.job, now);
         // If the one stopped further on isn't ready, don't wait; use the one stopped at the start
         let deep = self.deep.as_ref().and_then(|(slot, _)| slot.look(false, fits));
@@ -714,13 +752,18 @@ impl Session {
         let stuck = |slot: &Slot| {
             slot.given.is_stuck(state) || state.is_biblatex() && slot.list.as_ref() != self.list(&now.files)
         };
-        if self.start.as_ref().is_some_and(stuck) {
+        let [start, spare] = [&self.start, &self.spare].map(|slot| slot.as_ref().is_some_and(stuck));
+        if start {
             self.start = None;
+        }
+        if spare {
+            self.spare = None;
         }
         let (slot, plan) = if let Some(plan) = deep {
             (self.deep.take().map(|(slot, _)| slot), plan)
-        } else if let Some(plan) = self.start.as_ref().and_then(|slot| slot.look(true, fits)) {
-            (self.start.take(), plan)
+        } else if let Some((at, plan)) = first_ready([self.start.as_ref(), self.spare.as_ref().filter(|_| saved)], fits)
+        {
+            (if at == 0 { self.start.take() } else { self.spare.take() }, plan)
         } else {
             return Ok(Passed::Unfit);
         };
@@ -728,9 +771,9 @@ impl Session {
             return Ok(Passed::Unfit);
         };
         let (at_start, begun) = (standby.at_start(), Instant::now());
-        if at_start && keep {
+        if at_start && keep && self.start.is_none() {
             // Prepare the next one now; it comes in handy if another pass is needed
-            self.start = self.prepare(seen, None, now.files.clone());
+            self.start = self.prepare(seen, None, now.files.clone(), None);
         }
         // Only accept errors that were there before. New ones may be our doing, and only count once `latexmk` has
         // confirmed them
@@ -797,14 +840,32 @@ impl Session {
         files.get(Path::new(self.job.main.with_extension("bbl").file_name()?))
     }
 
-    /// Prepares an engine in the background.
-    fn prepare(&self, seen: &Arc<Seen>, deep: Option<Deep>, given: HashMap<PathBuf, Vec<u8>>) -> Option<Slot> {
+    /// Prepares an engine in the background, once the one in `after` is no longer being prepared.
+    fn prepare(
+        &self,
+        seen: &Arc<Seen>,
+        deep: Option<Deep>,
+        given: HashMap<PathBuf, Vec<u8>>,
+        after: Option<&Slot>,
+    ) -> Option<Slot> {
         let (job, seen) = (self.job.clone(), seen.clone());
         let state = numbers::State::read(job.main.file_stem()?.to_str()?, &given);
         let list = self.list(&given).cloned();
         let ready = self.ready.clone();
+        let after = after.map(|slot| slot.state.clone());
         Some(Slot::new(state, list, (seen.clone(), given.clone()), move |cancel| {
-            let (begun, place) = (Instant::now(), if deep.is_some() { "in the text" } else { "at the start" });
+            let place = match (&deep, &after) {
+                (Some(_), _) => "in the text",
+                (_, Some(_)) => "kept for saving",
+                _ => "at the start",
+            };
+            if let Some((state, changed)) = after.as_deref() {
+                drop(changed.wait_while(state.lock().unwrap(), |now| matches!(now, State::Preparing)).unwrap());
+                if cancel.cancelled() {
+                    return None;
+                }
+            }
+            let begun = Instant::now();
             let made = Standby::prepare(&job, &seen, deep, given, cancel);
             let result = match &made {
                 Ok(Some(_)) => "ready".to_owned(),
@@ -823,7 +884,7 @@ impl Session {
         if keep && latexmk::is_plain(&self.job) {
             self.wait(seen);
         } else {
-            (self.start, self.deep) = (None, None);
+            (self.start, self.spare, self.deep) = (None, None, None);
         }
     }
 
@@ -831,21 +892,33 @@ impl Session {
     fn wait(&mut self, seen: &Arc<Seen>) {
         let walk = self.walk.take();
         let Some(now) = self.now_with(seen.scan.clone(), seen, None).filter(|_| self.others.is_some()) else {
-            return (self.start, self.deep) = (None, None);
+            return (self.start, self.spare, self.deep) = (None, None, None);
         };
         // Waiting for it to be ready takes a second or two when the result has long been there, so avoid waiting if
         // possible
         let usable = |slot: &Slot| {
             slot.will_fit(seen, &now) || slot.look(true, |standby| standby.fits(&self.job, &now)).is_some()
         };
-        if !self.start.as_ref().is_some_and(usable) {
-            self.start = self.prepare(seen, None, now.files.clone());
+        let kept = self.start.as_ref().is_some_and(usable);
+        if !kept {
+            self.start = self.prepare(seen, None, now.files.clone(), None);
         }
         let deep = self.edited.zip(walk).and_then(|(line, walk)| {
             let stop = walk.before(line, MARGIN)?.clone();
             let saves = self.took?.mul_f64(stop.at as f64 / walk.len().max(1) as f64);
             (saves >= WORTH).then(|| walk.read_until(stop))
         });
+        if deep.is_some() {
+            // Typing uses up that one, and the one at the start is left for saving
+            self.spare = None;
+        } else if self.reserve {
+            // While it is being prepared we can't tell, but what suits the other one suits it too
+            let fits = |standby: &Standby| standby.fits(&self.job, &now);
+            let usable = |slot: &Slot| if slot.preparing() { kept } else { slot.look(false, fits).is_some() };
+            if !self.spare.as_ref().is_some_and(usable) {
+                self.spare = self.prepare(seen, None, now.files.clone(), self.start.as_ref());
+            }
+        }
         let Some(deep) = deep else { return self.deep = None };
         let near = |at: usize| at <= deep.stop.at && deep.stop.at - at < 200;
         let keep = self.deep.as_ref().is_some_and(|(slot, at)| {
@@ -853,7 +926,7 @@ impl Session {
         });
         if !keep {
             let at = deep.stop.at;
-            self.deep = self.prepare(seen, Some(deep), now.files).map(|slot| (slot, at));
+            self.deep = self.prepare(seen, Some(deep), now.files, None).map(|slot| (slot, at));
         }
     }
 }

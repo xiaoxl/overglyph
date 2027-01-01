@@ -1415,7 +1415,7 @@ impl Workspace {
                         if how == Saving::Auto && (is_tex_source(&path) || this.updates_quarto(&path, cx)) {
                             this.build_after_pause(window, cx);
                         } else {
-                            this.hurry_latex(&path);
+                            this.hurry_saved(&path, cx);
                             this.build(false, window, cx);
                         }
                     }

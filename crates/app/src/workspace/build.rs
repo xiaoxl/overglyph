@@ -311,16 +311,19 @@ impl Workspace {
                 return Self::build_latex(&this, latex, asked, cancel, cx).await;
             }
             let page = matches!(job, Job::Quarto { .. }).then(|| main.clone());
-            let kept = this.update(cx, |this, cx| Self::speeds_latex(cx).then(|| this.typesetter.take()));
+            let kept =
+                this.update(cx, |this, cx| Self::speeds_latex(cx).then(|| (this.typesetter.take(), this.is_busy())));
             let kept = kept.ok().flatten();
+            let busy = kept.as_ref().is_some_and(|(_, busy)| *busy);
             let result = cx.background_spawn({
                 let cancel = cancel.clone();
                 async move {
                     let Job::Quarto { to, .. } = job else { return (Err(Stopped::Cancelled), None) };
                     let new = || Typesetter::of_this_program(&host::dirs::app_dirs()?.cache);
-                    let mut typesetter = kept.and_then(|kept| kept.or_else(new));
+                    let mut typesetter = kept.and_then(|(kept, _)| kept.or_else(new));
                     if let Some(typesetter) = &mut typesetter {
                         typesetter.full = asked;
+                        typesetter.reserve = busy;
                     }
                     (render(&main, to.as_deref(), &vars, typesetter.as_mut(), &cancel), typesetter)
                 }
@@ -330,6 +333,8 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 // Otherwise a new build is already waiting, and it will update the state
                 if !cancel.cancelled() {
+                    // What follows only prepares for later
+                    this.hurry = None;
                     if let Some(path) = page.filter(|_| result.as_ref().is_ok_and(|r| r.ok)) {
                         // The user asked for a web page again, so saving no longer updates the PDF
                         match result.as_ref().ok().and_then(|r| r.result.clone()).filter(|made| is_pdf(made)) {
@@ -515,7 +520,7 @@ impl Workspace {
             let Ok(Some((session, chosen, usual))) = taken else { return };
             let _ = this.update(cx, |this, _| this.wait.preparing = true);
             // Look at the text only once the engine is ready, so anything typed in the meantime is typeset too
-            let session = cx
+            let mut session = cx
                 .background_spawn({
                     let cancel = cancel.clone();
                     async move {
@@ -551,6 +556,7 @@ impl Workspace {
             let texts = this.update(cx, |this, cx| {
                 this.write_again = false;
                 this.wait.preparing = false;
+                session.reserve(this.is_busy());
                 if let Work::Live { fresh } = &mut this.work {
                     *fresh = true;
                 }
@@ -629,16 +635,17 @@ impl Workspace {
         let cancel = Cancel::default();
         self.cancel = cancel.clone();
         self.start_work(Work::Live { fresh: true }, window, cx, async move |this, cx| {
-            let Ok(kept) = this.update(cx, |this, _| this.typesetter.take()) else { return };
+            let Ok((kept, busy)) = this.update(cx, |this, _| (this.typesetter.take(), this.is_busy())) else { return };
             let started = Instant::now();
             let work = cx.background_spawn({
                 let (path, made, cancel) = (path.clone(), made.clone(), cancel.clone());
                 async move {
                     let new = || Typesetter::of_this_program(&host::dirs::app_dirs()?.cache);
                     let mut typesetter = kept.or_else(new);
-                    let live = typesetter
-                        .as_mut()
-                        .map(|typesetter| typesetter.live(&path, &to, &text.to_string(), &made, &vars, &cancel));
+                    let live = typesetter.as_mut().map(|typesetter| {
+                        typesetter.reserve = busy;
+                        typesetter.live(&path, &to, &text.to_string(), &made, &vars, &cancel)
+                    });
                     (live.unwrap_or(Live::Later(Later::Never)), typesetter)
                 }
             });
@@ -693,8 +700,8 @@ impl Workspace {
         cancel: Cancel,
         cx: &mut AsyncWindowContext,
     ) {
-        let taken = this.update(cx, |this, cx| (this.latex.take(), Self::speeds_latex(cx)));
-        let Ok((session, keep)) = taken else { return };
+        let taken = this.update(cx, |this, cx| (this.latex.take(), Self::speeds_latex(cx), this.is_busy()));
+        let Ok((session, keep, busy)) = taken else { return };
         // A build requested by the user is always a full one
         let mode = if asked { Mode::Full } else { Mode::Quick };
         let started = Instant::now();
@@ -706,6 +713,7 @@ impl Workspace {
                 // A build requested by the user is a full one anyway
                 let start = if keep && !asked { quicktex::Session::resume } else { quicktex::Session::new };
                 let mut session = session.unwrap_or_else(|| start(job));
+                session.reserve(busy);
                 let mut ok = false;
                 let mut each = |output: quicktex::Output| {
                     ok = output.ok;

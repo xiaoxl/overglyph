@@ -56,12 +56,17 @@ fn seconds(time: Duration) -> String {
 }
 
 impl Workspace {
-    /// The user saved a LaTeX file and is waiting for the result.
-    pub(super) fn hurry_latex(&mut self, path: &Path) {
-        if is_tex_source(path) {
+    /// The user saved a LaTeX file, or a Quarto document shown as a PDF, and is waiting for the result.
+    pub(super) fn hurry_saved(&mut self, path: &Path, cx: &App) {
+        if is_tex_source(path) || self.wants_pdf(path, cx) {
             self.hurry = Some(urgency::hurry());
             self.wait.begun = Instant::now();
         }
+    }
+
+    /// Whether the machine was busy lately, so that it is worth keeping one more engine for saving.
+    pub(super) fn is_busy(&self) -> bool {
+        self.wait.was_busy || self.wait.cpu >= BUSY
     }
 
     /// Starts a piece of work and watches whether the machine is busy.

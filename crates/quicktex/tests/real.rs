@@ -698,3 +698,53 @@ fn errors_pdflatex() {
 fn errors_xelatex() {
     with_errors(Engine::XeLatex, "xelatex");
 }
+
+/// Typing never uses the engine kept for saving, and a save gets it right away.
+#[test]
+fn keeps_one_for_saving() {
+    if !has("latexmk") || !has("pdflatex") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("my paper.tex");
+    let text = |words: &str| {
+        format!("\\documentclass{{article}}\n\\begin{{document}}\n\\section{{One}}\n{words}\n\\end{{document}}\n")
+    };
+    let kept = || {
+        let mut names: Vec<_> = std::fs::read_dir(dir.path().join("out/standby")).unwrap().flatten().collect();
+        names.sort_by_key(std::fs::DirEntry::file_name);
+        names.into_iter().map(|entry| entry.file_name()).collect::<Vec<_>>()
+    };
+    std::fs::write(&main, text("a")).unwrap();
+    let mut session = session(&main, Engine::PdfLatex);
+    build(&mut session, Mode::Quick);
+    session.settle();
+    assert_eq!(kept().len(), 1, "不忙时只有一个");
+    session.reserve(true);
+    let mut spare = None;
+    for words in ["a b", "a b c", "a b c d"] {
+        let unsaved = [(main.clone(), text(words))].into();
+        let typed = session.build_unsaved(unsaved, &Cancel::default()).unwrap();
+        assert!(matches!(typed, Unsaved::Made(_)), "{typed:?}");
+        session.settle();
+        let now = kept();
+        assert_eq!(now.len(), 2, "{now:?}");
+        // The one that was there before and is still there is the spare one
+        if let Some(before) = spare.replace(now.clone()) {
+            assert_eq!(before.iter().filter(|name| now.contains(name)).count(), 1);
+        }
+    }
+    // Save while the next one is still being prepared; numbers changed since the spare one read them
+    let unsaved = [(main.clone(), text("a\\section{Two}\\label{x}\\ref{x}"))].into();
+    assert!(matches!(session.build_unsaved(unsaved, &Cancel::default()).unwrap(), Unsaved::Made(_)));
+    std::fs::write(&main, text("a\\section{Two}\\section{Three}\\label{x}\\ref{x}")).unwrap();
+    assert_eq!(build(&mut session, Mode::Quick), [true]);
+    assert!(!used_latexmk(&main));
+    // The preamble changed, so neither is usable any more
+    let changed = text("b").replace("{article}", "{article}\\newcommand\\x{y}");
+    std::fs::write(&main, changed).unwrap();
+    assert_eq!(build(&mut session, Mode::Quick), [true]);
+    session.settle();
+    assert_eq!(kept().len(), 2);
+    same_as_latexmk(&main, Engine::PdfLatex);
+}
