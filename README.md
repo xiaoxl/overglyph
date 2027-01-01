@@ -156,6 +156,10 @@ The [design document](docs/DESIGN.md) (in Chinese) covers the architecture and w
 
 Related projects: [tex-fast-recompile](https://github.com/user202729/tex-fast-recompile) also keeps an engine waiting after the preamble, and [TeXpresso](https://github.com/let-def/texpresso) gets truly incremental typesetting from a modified XeTeX-based engine.
 
+## Acknowledgements
+
+Overglyph is developed with the help of [Claude Code](https://claude.com/claude-code), Anthropic's AI coding tool, which wrote much of the code, tests and documentation under the direction of the maintainer.
+
 ## License
 
 [Apache 2.0](LICENSE). See [NOTICE](NOTICE) for code adapted from other projects.

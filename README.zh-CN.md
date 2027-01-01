@@ -156,6 +156,10 @@ cargo run --release -p overglyph
 
 相关项目：[tex-fast-recompile](https://github.com/user202729/tex-fast-recompile) 也让引擎读完导言区等着；[TeXpresso](https://github.com/let-def/texpresso) 用改过的引擎（基于 XeTeX）做到了真正的增量排版。
 
+## 致谢
+
+Overglyph 在 [Claude Code](https://claude.com/claude-code)（Anthropic 的 AI 编程工具）的协助下开发：大部分代码、测试和文档由它编写，方向和取舍由维护者决定。
+
 ## 许可证
 
 [Apache 2.0](LICENSE)。改自其他项目的代码见 [NOTICE](NOTICE)。
