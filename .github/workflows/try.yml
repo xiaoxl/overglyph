@@ -75,18 +75,11 @@ jobs:
           New-Item -ItemType Directory -Force C:/doc | Out-Null
           Set-Content C:/doc/a.qmd "---`ntitle: T`nformat: pdf`n---`n`nHello."
           cargo test -q -p overglyph-quarto --no-run
-          "==== q2 不加设置（应该失败）"
-          q2 render C:/doc/a.qmd --to pdf 2>&1 | Select-Object -Last 4; "退出 $LASTEXITCODE"
           "==== q2 测试"
           cargo test --no-fail-fast -p overglyph-quarto -- --nocapture --test-threads 1
           $one = $LASTEXITCODE
-          "==== Quarto 1"
-          $v = "1.11.10"
-          curl.exe -fsSL -o quarto.zip https://github.com/quarto-dev/quarto-cli/releases/download/v$v/quarto-$v-win.zip
-          7z x quarto.zip -oC:/quarto -y | Select-Object -Last 1
-          $q = (Get-ChildItem C:/quarto -Recurse -Filter quarto.exe | Select-Object -First 1).DirectoryName
-          $env:PATH = "$q;" + (($env:PATH -split ";" | Where-Object { -not ($_ -and (Test-Path "$_/q2.exe")) }) -join ";")
-          "q2 还在: $([bool](Get-Command q2 -ErrorAction SilentlyContinue)); quarto $(quarto --version)"
-          quarto render C:/doc/a.qmd --to pdf 2>&1 | Select-Object -Last 4; "不加设置（应该失败）：退出 $LASTEXITCODE"
-          cargo test -p overglyph-quarto --test engine waiting -- --nocapture
-          "退出 $one $LASTEXITCODE"; exit ($one + $LASTEXITCODE)
+          "==== 快慢"
+          cargo build -q -p overglyph-quarto --example live --bin quarto-tex-stand-in
+          Copy-Item -Recurse demo C:/demo; (Get-Content C:/demo/quarto.qmd -Raw).Replace("Words can be", "Typing here. Words can be") | Set-Content -NoNewline C:/demo/quarto.qmd
+          target/debug/examples/live.exe "$PWD/target/debug/quarto-tex-stand-in.exe" C:/demo/quarto.qmd "Typing here." "Typed"
+          "退出 $one"; exit $one

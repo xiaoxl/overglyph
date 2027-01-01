@@ -3,8 +3,8 @@
 use std::time::{Instant, SystemTime};
 
 use overglyph_core::language::Language;
-use overglyph_quarto as quarto;
 use overglyph_quarto::engine::Typesetter;
+use overglyph_quarto::{self as quarto, Later, Live};
 use overglyph_tex::log::Problem;
 use overglyph_tex::quicktex::notes::note;
 use overglyph_tex::quicktex::{self, Mode, Unsaved, Why};
@@ -111,6 +111,10 @@ pub(super) enum Blocked {
     First,
     /// 引擎准备不好，或者排的结果不可靠。
     Engine,
+    /// Quarto 文档的代码或设置改了，要存盘才能运行。
+    Code,
+    /// 这份 Quarto 文档不行。
+    Quarto,
 }
 
 impl Blocked {
@@ -121,6 +125,8 @@ impl Blocked {
             Blocked::Settings => t(Msg::StatusWhySettings).to_owned(),
             Blocked::First => t(Msg::StatusLiveFirst).to_owned(),
             Blocked::Engine => t(Msg::StatusLiveEngine).to_owned(),
+            Blocked::Code => t(Msg::StatusLiveCode).to_owned(),
+            Blocked::Quarto => t(Msg::StatusLiveQuarto).to_owned(),
         };
         fill(t(Msg::StatusLiveOff), &[("why", &why)])
     }
@@ -279,6 +285,7 @@ impl Workspace {
                         this.rendered = Some(path.clone());
                         vars = this.quarto_vars(path);
                         if asked {
+                            this.saved_only.remove(path);
                             this.explain_missing(window, cx);
                         }
                     }
@@ -342,7 +349,13 @@ impl Workspace {
             });
             let typesetter = learn.await;
             // 渲染时可能关掉了加速
-            let _ = this.update(cx, |this, cx| this.typesetter = Self::speeds_latex(cx).then_some(typesetter));
+            let _ = this.update(cx, |this, cx| {
+                this.typesetter = Self::speeds_latex(cx).then_some(typesetter);
+                // 渲染的时候又写了
+                let tab = this.active.as_ref().map(|tab| tab.read(cx)).filter(|tab| tab.dirty());
+                let path = tab.and_then(|tab| tab.path.clone());
+                this.write_again |= path.is_some_and(|path| this.updates_quarto(&path, cx));
+            });
         });
     }
 
@@ -463,6 +476,9 @@ impl Workspace {
             return;
         }
         self.write_again = false;
+        if self.wants_pdf(&path, cx) {
+            return self.build_unsaved_quarto(path, window, cx);
+        }
         if !is_tex_source(&path) || !Self::speeds_latex(cx) || self.must_rest(window, cx) {
             return;
         }
@@ -576,6 +592,79 @@ impl Workspace {
                     }
                     Some(Unsaved::Held(held)) => this.held = held,
                     Some(Unsaved::Same | Unsaved::Unable) | None => {}
+                }
+                this.show_held(cx);
+                cx.notify();
+            });
+        });
+    }
+
+    /// 这个 Quarto 文档的 PDF 边写边更新。
+    pub(super) fn updates_quarto(&self, path: &Path, cx: &App) -> bool {
+        let live = cx.global::<Session>().settings().latex_live && Self::speeds_latex(cx);
+        live && self.wants_pdf(path, cx) && !self.saved_only.contains(path)
+    }
+
+    /// 和 [`build_unsaved`](Self::build_unsaved) 一样，`path` 是做成了 PDF 的 Quarto 文档。
+    fn build_unsaved_quarto(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !Self::speeds_latex(cx) || self.saved_only.contains(&path) || self.must_rest(window, cx) {
+            return;
+        }
+        let Some(Job::Quarto { to: Some(to), .. }) = self.job(true, cx) else { return };
+        let Some(made) = self.rendered_pdfs.get(&path).cloned() else { return };
+        if !cx.global::<Session>().trusts(&path) {
+            self.blocked = Some(Blocked::Untrusted);
+            return cx.notify();
+        }
+        let tab = self.active.as_ref().map(|tab| tab.read(cx));
+        // 别的编码存盘以后不是这个样子
+        let tab = tab.filter(|tab| matches!(tab.format.encoding, Encoding::Utf8 | Encoding::Utf8Bom));
+        let Some(text) = tab.map(|tab| tab.text(cx)) else { return };
+        let vars = self.quarto_vars(&path);
+        let cancel = Cancel::default();
+        self.cancel = cancel.clone();
+        self.start_work(Work::Live { fresh: true }, window, cx, async move |this, cx| {
+            let Ok(kept) = this.update(cx, |this, _| this.typesetter.take()) else { return };
+            let started = Instant::now();
+            let work = cx.background_spawn({
+                let (path, made, cancel) = (path.clone(), made.clone(), cancel.clone());
+                async move {
+                    let new = || Typesetter::of_this_program(&host::dirs::app_dirs()?.cache);
+                    let mut typesetter = kept.or_else(new);
+                    let live = typesetter
+                        .as_mut()
+                        .map(|typesetter| typesetter.live(&path, &to, &text.to_string(), &made, &vars, &cancel));
+                    (live.unwrap_or(Live::Later(Later::Never)), typesetter)
+                }
+            });
+            let (live, typesetter) = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.typesetter = typesetter.filter(|_| Self::speeds_latex(cx));
+                if cancel.cancelled() {
+                    return;
+                }
+                (this.held, this.blocked) = (None, None);
+                match live {
+                    Live::Made { sync, problems } => {
+                        this.build = if problems.is_empty() { BuildState::Done } else { BuildState::Failed };
+                        let time = started.elapsed();
+                        let slow = this.learn_time(&path, time);
+                        this.rest_after(&path, None);
+                        this.spent = Some(Spent { time, saved: false, old: false, why: None, slow, reused: false });
+                        this.problems.update(cx, |list, cx| list.set(problems, None, cx));
+                        this.mark_faults(&this.tabs, cx);
+                        this.show_pdf(made, false, sync, window, cx);
+                    }
+                    Live::Held(held) => this.held = held,
+                    // 没有上次的结果，先存盘的样子做一次；只替用户做一次
+                    Live::Later(Later::First) if this.begun.insert(path.clone()) => this.build_again = true,
+                    Live::Later(Later::First) => this.blocked = Some(Blocked::First),
+                    Live::Later(Later::Save) => this.blocked = Some(Blocked::Code),
+                    Live::Later(Later::Never) => {
+                        this.saved_only.insert(path);
+                        this.blocked = Some(Blocked::Quarto);
+                    }
+                    Live::Same | Live::Cancelled => {}
                 }
                 this.show_held(cx);
                 cx.notify();

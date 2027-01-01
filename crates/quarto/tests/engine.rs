@@ -129,6 +129,19 @@ fn code_runs_once(lang: &str, [figure, hidden, table, output, shown]: [&str; 5])
     assert!(ours.contains("42") || ours.is_empty(), "{ours}");
     assert_eq!(ours, text(&run(None).result.unwrap()), "和真正运行的一样");
 
+    // 没存盘的也用这些输出
+    let unsaved = fs::read_to_string(&file).unwrap().replace("Other *words*", "Unsaved *words*");
+    let pdf = file.with_extension("pdf");
+    let begun = Instant::now();
+    let live = typesetter.live(&file, "pdf", &unsaved, &pdf, &Vars::new(), &Cancel::default());
+    eprintln!("{lang} 没存盘 {:.2} 秒", begun.elapsed().as_secs_f32());
+    assert!(matches!(live, overglyph_quarto::Live::Made { .. }), "{live:?} {}", notes());
+    let found = text(&pdf);
+    assert!(found.is_empty() || found.contains("Unsaved words") && found.contains("42"), "{found}");
+    let live =
+        typesetter.live(&file, "pdf", &unsaved.replace("40 + 2", "40 + 3"), &pdf, &Vars::new(), &Cancel::default());
+    assert!(matches!(live, overglyph_quarto::Live::Later(overglyph_quarto::Later::Save)), "代码改了");
+
     // 改了代码
     let changed = output.replace("bold", "other");
     write("Other words", &changed);
@@ -205,4 +218,84 @@ fn quarto_uses_tex_live() {
     // 用户自己写了的，照他写的
     assert!(!render("latex-tinytex: true\n").ok);
     assert!(dir.path().join("used").exists());
+}
+
+/// 没存盘的也排出来：磁盘上的文档不动，写到一半时 PDF 也不动。
+#[test]
+fn unsaved_text_is_typeset() {
+    use overglyph_quarto::{Later, Live};
+    if !has("q2") || !has("lualatex") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut typesetter =
+        Typesetter::new(Path::new(env!("CARGO_BIN_EXE_quarto-tex-stand-in")), &dir.path().join("cache")).unwrap();
+    let folder = dir.path().join("doc/sub");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(dir.path().join("doc/_quarto.yml"), "project:\n  type: default\nnumber-sections: true\n").unwrap();
+    fs::write(folder.join("_part.qmd"), "An *included* part, see @eq-a.\n").unwrap();
+    let file = folder.join("a.qmd");
+    let doc = |title: &str, words: &str| {
+        format!(
+            "---\ntitle: \"{title}\"\nformat: pdf\n---\n\n# One {{#sec-one}}\n\nFirst paragraph.\n\n$$\na^2\n$$ {{#eq-a}}\n\n\
+             {{{{< include _part.qmd >}}}}\n\n::: {{.callout-note}}\nInside.\n:::\n\n{words} See @sec-one.\n"
+        )
+    };
+    let saved = doc("Old", "Before.");
+    fs::write(&file, &saved).unwrap();
+    let (vars, cancel) = (Vars::new(), Cancel::default());
+    let save = |typesetter: &mut Typesetter| {
+        let setup = Setup { execute: true, vars: &vars, typesetter: Some(typesetter) };
+        let output = run(&file, Some("pdf"), setup, &cancel).unwrap();
+        assert!(output.ok, "{:?}", output.problems);
+        typesetter.learn(&cancel);
+        typesetter.settle();
+        output.result.unwrap()
+    };
+    let pdf = folder.join("a.pdf");
+    let live = |typesetter: &mut Typesetter, text: &str| {
+        let begun = Instant::now();
+        let live = typesetter.live(&file, "pdf", text, &pdf, &vars, &cancel);
+        eprintln!("没存盘 {:.2} 秒", begun.elapsed().as_secs_f32());
+        typesetter.settle();
+        live
+    };
+    assert!(matches!(live(&mut typesetter, &saved), Live::Later(Later::First)), "还没有存过");
+    assert_eq!(save(&mut typesetter).canonicalize().unwrap(), pdf.canonicalize().unwrap());
+
+    let new = doc("New *title*", "Written just now.");
+    let Live::Made { sync, problems } = live(&mut typesetter, &new) else { panic!("{}", notes()) };
+    assert_eq!(problems, []);
+    let found = text(&pdf);
+    assert!(found.is_empty() || found.contains("Written just now") && found.contains("New title"), "{found}");
+    let line = new.lines().position(|line| line.contains("just now")).unwrap() + 1;
+    assert!(!sync.unwrap().lines(&file, line..=line).is_empty());
+    assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+    assert!(!folder.join("a.tex").exists());
+    assert!(matches!(live(&mut typesetter, &new), Live::Same));
+
+    // 写到一半
+    let before = fs::read(&pdf).unwrap();
+    let half = doc("New *title*", "Written $x^2 now.");
+    let Live::Held(Some(held)) = live(&mut typesetter, &half) else { panic!("{}", notes()) };
+    assert_eq!((held.line, held.file), (line, file.clone()));
+    assert_eq!(fs::read(&pdf).unwrap(), before);
+    // 自动保存把它也存盘了，写完就好
+    fs::write(&file, &half).unwrap();
+    let Live::Held(Some(held)) = live(&mut typesetter, &half) else { panic!("{}", notes()) };
+    assert_eq!(held.line, line);
+    fs::write(&file, &new).unwrap();
+    // 换不进去的设置
+    let settings = new.replace("format: pdf", "format: pdf\ntoc: true");
+    assert!(matches!(live(&mut typesetter, &settings), Live::Later(Later::Save)));
+    assert!(matches!(live(&mut typesetter, &doc("New", "Again.")), Live::Made { .. }));
+
+    // 存盘以后和没存盘时一样，还能接着写
+    fs::write(&file, doc("New", "Again.")).unwrap();
+    save(&mut typesetter);
+    assert!(matches!(live(&mut typesetter, &doc("New", "More.")), Live::Made { .. }), "{}", notes());
+}
+
+fn notes() -> String {
+    overglyph_tex::quicktex::notes::all().join("\n")
 }
