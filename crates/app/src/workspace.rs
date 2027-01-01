@@ -231,6 +231,7 @@ pub struct Workspace {
     git_look_again: bool,
     diff: Option<Entity<DiffView>>,
     diff_task: Task<()>,
+    history_task: Task<()>,
     /// Labels, references and files used for completion.
     library: Rc<RefCell<Library>>,
     indexing: Task<()>,
@@ -384,6 +385,7 @@ impl Workspace {
             git_look_again: false,
             diff: None,
             diff_task: Task::ready(()),
+            history_task: Task::ready(()),
             library: Rc::default(),
             indexing: Task::ready(()),
             watch: None,

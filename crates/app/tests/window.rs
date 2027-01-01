@@ -12,7 +12,7 @@ use i18n::{Lang, Msg, fill, t};
 use overglyph::actions::*;
 use overglyph::dock::{Beside, Edge, PanelId};
 use overglyph::editor::Tab;
-use overglyph::git::{GitEvent, GitPanel, State};
+use overglyph::git::{DiffEvent, GitEvent, GitPanel, State};
 use overglyph::session::Session;
 use overglyph::sidebar::FilesEvent;
 use overglyph::workspace::Workspace;
@@ -2917,4 +2917,60 @@ async fn remembers_where_tools_are(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.check(cx));
     settle(cx);
     assert_eq!(tools::known().0[&Tool::Latexmk], mine, "指定的不换掉");
+}
+
+#[gpui_kit::test]
+async fn goes_back_to_an_earlier_version(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    app.act(cx, ToggleAutoSave);
+    let dir = app.projects().a;
+    let main = dir.join("main.tex");
+    app.open(cx, &[&dir, &main]);
+    settle(cx);
+    app.git_do(cx, GitEvent::Init);
+    git(&dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    sign(&dir, "甲");
+    let first = app.text(cx);
+    app.git_commit(cx, "第一次");
+    app.type_text(cx, "% 新的\n");
+    app.act(cx, Save);
+    settle(cx);
+    app.git_commit(cx, "第二次");
+    let second = app.text(cx);
+
+    app.act(cx, ShowHistory);
+    settle(cx);
+    let diff = app.workspace.read_with(cx, |w, _| w.diff().expect("打开了对比").clone());
+    let versions = diff.read_with(cx, |diff, _| diff.history().unwrap().to_vec());
+    assert_eq!(versions.iter().map(|v| &*v.subject).collect::<Vec<_>>(), ["第二次", "第一次"]);
+    let rows = |cx: &mut TestAppContext| diff.read_with(cx, |diff, _| diff.rows().len());
+    assert_eq!(rows(cx), 0);
+    diff.update(cx, |_, cx| cx.emit(DiffEvent::Compare(versions[1].clone())));
+    settle(cx);
+    assert!(rows(cx) > 0);
+    diff.update(cx, |_, cx| cx.emit(DiffEvent::Restore(versions[1].clone())));
+    settle(cx);
+    assert_eq!(app.text(cx), first);
+    assert!(app.dirty(cx), "只改编辑器，不动磁盘");
+    cx.simulate_keystrokes(app.window, "ctrl-z");
+    cx.run_until_parked();
+    assert_eq!(app.text(cx), second);
+
+    // Branches: a file that only one of them has is closed when leaving it
+    app.git_do(cx, GitEvent::NewBranch("draft".into()));
+    let branch = |cx: &mut TestAppContext| app.git(cx).read_with(cx, |git, _| git.ready().unwrap().1.branch.clone());
+    assert_eq!(branch(cx).as_deref(), Some("draft"));
+    std::fs::write(dir.join("extra.tex"), "x\n").unwrap();
+    app.open(cx, &[&dir.join("extra.tex")]);
+    app.type_text(cx, "y");
+    app.act(cx, Save);
+    settle(cx);
+    app.git_commit(cx, "第三次");
+    let to = |name: &str| GitEvent::Switch(overglyph_git::Branch { name: name.into(), remote: false });
+    app.git_do(cx, to("main"));
+    assert_eq!((app.git_error(cx), branch(cx).as_deref()), (None, Some("main")));
+    assert_eq!(app.names(cx), ["main.tex"]);
+    assert!(!dir.join("extra.tex").exists());
+    app.git_do(cx, to("nowhere"));
+    assert!(app.git_error(cx).is_some() && branch(cx).as_deref() == Some("main"));
 }

@@ -71,6 +71,8 @@ actions!(
         FindInFiles,
         /// Opens the Git panel.
         ShowGit,
+        /// Lists the earlier versions of the current file.
+        ShowHistory,
         /// Shows the file tree.
         ShowFiles,
         /// Opens or closes the Quarto live preview.
@@ -297,6 +299,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::PanelProblems, &ToggleProblems),
                 item(Msg::CommandShowFiles, &ShowFiles),
                 item(Msg::CommandShowGit, &ShowGit),
+                item(Msg::CommandShowHistory, &ShowHistory),
                 item(Msg::CommandToggleMarkdown, &ToggleMarkdown),
                 item(Msg::CommandToggleWeb, &ToggleWeb),
                 item(Msg::CommandToggleWrap, &ToggleWrap).checked(wrap),

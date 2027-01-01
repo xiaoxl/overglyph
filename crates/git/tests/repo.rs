@@ -207,3 +207,64 @@ fn shares_with_a_remote() {
     assert!(!status(&b).merging);
     b.push(&status(&b), &cancel).unwrap();
 }
+
+#[test]
+fn looks_back_and_switches_branches() {
+    if !has_git() {
+        return;
+    }
+    let (dir, cancel) = (tempfile::tempdir().unwrap(), Cancel::default());
+    let repo = new(&dir, "p", Kind::Latex);
+    assert_eq!(repo.history(Path::new("main.tex"), &cancel).unwrap(), [], "还没有提交过");
+    let text = "one\ntwo\nthree\nfour\n";
+    write(&repo, "main.tex", text);
+    commit_all(&repo, "first");
+    write(&repo, "main.tex", &text.replace("two", "2"));
+    commit_all(&repo, "second: 改 \"two\"");
+    write(&repo, "other.tex", "x\n");
+    commit_all(&repo, "other");
+    git(&repo.root, &["mv", "main.tex", "新 名.tex"]);
+    commit_all(&repo, "renamed");
+    write(&repo, "新 名.tex", &text.replace("two", "zwei"));
+
+    let (now, old) = (Path::new("新 名.tex"), PathBuf::from("main.tex"));
+    let history = repo.history(now, &cancel).unwrap();
+    let told: Vec<_> = history.iter().map(|v| (&*v.subject, v.path.clone())).collect();
+    let second = "second: 改 \"two\"";
+    assert_eq!(told, [("renamed", now.to_owned()), (second, old.clone()), ("first", old)]);
+    assert!(history.iter().all(|v| v.author == "测试" && v.time > 1_700_000_000));
+    assert_eq!(repo.at(&history[2], &cancel).unwrap().as_deref(), Some(text));
+    let rows = repo.since(&history[2], now, &cancel).unwrap().unwrap();
+    assert!(rows.iter().any(|row| matches!(row, Row::Line { text, .. } if text.contains("zwei"))), "{rows:?}");
+
+    // A change that isn't committed comes along
+    let names = |repo: &Repo| {
+        let status = repo.status(&cancel).unwrap();
+        let names: Vec<_> = status.branches.iter().map(|b| (b.name.clone(), b.remote)).collect();
+        (status.branch.unwrap(), names)
+    };
+    assert_eq!(names(&repo), ("main".into(), vec![("main".into(), false)]));
+    repo.create_branch("draft/2", &cancel).unwrap();
+    assert!(read(&repo, "新 名.tex").contains("zwei"));
+    assert!(matches!(repo.create_branch("draft/2", &cancel), Err(Error::Git(_))));
+    assert!(matches!(repo.create_branch("a b", &cancel), Err(Error::Git(_))));
+    commit_all(&repo, "zwei");
+    let main = repo.status(&cancel).unwrap().branches.into_iter().find(|b| b.name == "main").unwrap();
+    repo.switch(&main, &cancel).unwrap();
+    assert!(read(&repo, "新 名.tex").contains('2'));
+    write(&repo, "新 名.tex", "mine\n");
+    let draft = repo.status(&cancel).unwrap().branches.into_iter().find(|b| b.name == "draft/2").unwrap();
+    assert!(matches!(repo.switch(&draft, &cancel), Err(Error::WouldOverwrite)));
+    assert_eq!((read(&repo, "新 名.tex"), names(&repo).0), ("mine\n".into(), "main".into()), "什么都没变");
+
+    // One that only exists on the remote
+    let copy = dir.path().join("copy");
+    git(dir.path(), &["clone", "--quiet", "p", "copy"]);
+    let copy = find(&copy).unwrap();
+    assert_eq!(names(&copy), ("main".into(), vec![("main".into(), false), ("origin/draft/2".into(), true)]));
+    let theirs = copy.status(&cancel).unwrap().branches.remove(1);
+    copy.switch(&theirs, &cancel).unwrap();
+    let status = copy.status(&cancel).unwrap();
+    assert_eq!((status.branch.as_deref(), status.upstream.as_deref()), (Some("draft/2"), Some("origin/draft/2")));
+    assert!(status.branches.iter().all(|branch| !branch.remote));
+}

@@ -8,12 +8,15 @@ use std::path::{Path, PathBuf};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
 use overglyph_git::diff::{Row, Tag};
-use overglyph_git::{Change, File, Repo, Status};
+use overglyph_git::{Branch, Change, File, Repo, Status, Version};
 
 use crate::actions::{ShowGit, with_keys};
 use crate::dock::{Panel, Zone};
@@ -40,6 +43,10 @@ pub enum GitEvent {
     AbortMerge,
     /// Discard the changes to a file.
     Discard(File),
+    /// Switch to this branch.
+    Switch(Branch),
+    /// Create a branch with this name and switch to it.
+    NewBranch(String),
     /// Show what changed in a file.
     Show(File),
     /// The name and email of the committer.
@@ -71,6 +78,8 @@ pub enum Form {
     Identity,
     /// The URL of the remote repository.
     Remote,
+    /// The name of a new branch.
+    Branch,
 }
 
 /// The Git panel.
@@ -81,6 +90,7 @@ pub struct GitPanel {
     name: Entity<InputState>,
     email: Entity<InputState>,
     url: Entity<InputState>,
+    branch: Entity<InputState>,
     form: Option<Form>,
     /// Files the user doesn't want to commit; newly appearing files are all included by default.
     left_out: HashSet<PathBuf>,
@@ -99,6 +109,7 @@ impl GitPanel {
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder(t(Msg::GitMessagePlaceholder)));
         let mut line = |msg| cx.new(|cx| InputState::new(window, cx).placeholder(t(msg)));
         let (name, email, url) = (line(Msg::GitName), line(Msg::GitEmail), line(Msg::GitUrl));
+        let branch = line(Msg::GitBranchName);
         // Whether there is any text decides whether the button can be clicked.
         let changed = |cx: &mut Context<Self>, event: &InputEvent| {
             if matches!(event, InputEvent::Change) {
@@ -110,7 +121,7 @@ impl GitPanel {
             InputEvent::PressEnter { secondary: true, .. } if this.can_commit(cx) => cx.emit(GitEvent::Commit),
             _ => changed(cx, event),
         })];
-        let lines = [&name, &email, &url];
+        let lines = [&name, &email, &url, &branch];
         subscriptions.extend(lines.map(|input| cx.subscribe(input, move |_, _, event, cx| changed(cx, event))));
         GitPanel {
             focus: cx.focus_handle(),
@@ -119,6 +130,7 @@ impl GitPanel {
             name,
             email,
             url,
+            branch,
             form: None,
             left_out: HashSet::new(),
             busy: None,
@@ -191,6 +203,7 @@ impl GitPanel {
         let first = match form {
             Some(Form::Identity) => &self.name,
             Some(Form::Remote) => &self.url,
+            Some(Form::Branch) => &self.branch,
             None => return cx.notify(),
         };
         first.update(cx, |input, cx| input.focus(window, cx));
@@ -266,8 +279,33 @@ impl GitPanel {
         let counts = [("↑", status.ahead), ("↓", status.behind)];
         let counts: String = counts.iter().filter(|(_, n)| *n > 0).map(|(sign, n)| format!(" {sign}{n}")).collect();
         let branch = status.branch.clone().unwrap_or_else(|| t(Msg::GitDetached).to_owned());
-        let row =
-            h_flex().gap_1().child(div().flex_1().min_w_0().truncate().text_sm().child(format!("{branch}{counts}")));
+        let switch = Button::new("git-branch").small().ghost().label(format!("{branch}{counts}")).dropdown_caret(true);
+        let (branches, current, panel) = (status.branches.clone(), status.branch.clone(), cx.entity().downgrade());
+        let switch = switch
+            .tooltip(t(Msg::GitSwitch))
+            .disabled(self.busy() || status.merging || status.empty)
+            .dropdown_menu(move |menu, _, _| {
+                let new = PopupMenuItem::new(t(Msg::GitNewBranch)).on_click({
+                    let panel = panel.clone();
+                    move |_, window, cx| {
+                        let _ = panel.update(cx, |this, cx| {
+                            this.branch.update(cx, |input, cx| input.set_value("", window, cx));
+                            this.ask(Some(Form::Branch), window, cx);
+                        });
+                    }
+                });
+                branches.iter().fold(menu.scrollable(true).item(new).separator(), |menu, branch| {
+                    let (panel, to) = (panel.clone(), branch.clone());
+                    let here = !branch.remote && current.as_ref() == Some(&branch.name);
+                    let item = PopupMenuItem::new(branch.name.clone()).checked(here).on_click(move |_, _, cx| {
+                        if !here {
+                            let _ = panel.update(cx, |_, cx| cx.emit(GitEvent::Switch(to.clone())));
+                        }
+                    });
+                    menu.item(item)
+                })
+            });
+        let row = h_flex().gap_1().child(h_flex().flex_1().min_w_0().overflow_hidden().child(switch));
         if status.remote.is_none() {
             let connect = Button::new("git-remote").small().ghost().label(t(Msg::GitConnect)).disabled(self.busy());
             return row.child(connect.on_click(cx.listener(|this, _, window, cx| {
@@ -291,6 +329,7 @@ impl GitPanel {
             Form::Identity => {
                 (Msg::GitIdentityHint, vec![&self.name, &self.email], vec![value(&self.name), value(&self.email)])
             }
+            Form::Branch => (Msg::GitBranchHint, vec![&self.branch], vec![value(&self.branch)]),
             Form::Remote => (Msg::GitRemoteHint, vec![&self.url], vec![value(&self.url)]),
         };
         let ready = !self.busy() && values.iter().all(|value| !value.is_empty());
@@ -299,6 +338,7 @@ impl GitPanel {
                 cx.emit(match form {
                     Form::Identity => GitEvent::Identity(values[0].clone(), values[1].clone()),
                     Form::Remote => GitEvent::Connect(values[0].clone()),
+                    Form::Branch => GitEvent::NewBranch(values[0].clone()),
                 });
             }),
         );
@@ -508,21 +548,37 @@ impl Render for GitPanel {
     }
 }
 
+/// The local date and time.
+fn date(seconds: i64) -> String {
+    let time = jiff::Timestamp::from_second(seconds).unwrap_or_default();
+    time.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M").to_string()
+}
+
 /// What the diff panel reports.
 pub enum DiffEvent {
     /// Go to this line (from 0) in the text.
     Open(PathBuf, usize),
+    /// Show or hide the list of earlier versions.
+    List(bool),
+    /// Compare with this version from now on.
+    Compare(Version),
+    /// Bring back this version.
+    Restore(Version),
     /// The user closed the panel.
     Closed,
 }
 
-/// What changed in a file compared with the last commit. Read-only.
+/// What changed in a file compared with the last commit or an earlier version. Read-only.
 pub struct DiffView {
     focus: FocusHandle,
     file: File,
     /// The location on disk.
     path: PathBuf,
     rows: Vec<Row>,
+    /// The earlier version it is compared with; `None` is the last commit.
+    version: Option<Version>,
+    /// The earlier versions, while they are listed.
+    history: Option<Vec<Version>>,
     /// A sentence to show when there is no content to display.
     note: Option<SharedString>,
     list: ListState,
@@ -534,12 +590,34 @@ impl DiffView {
     /// Empty until [`DiffView::set`] provides the content.
     pub fn new(file: File, path: PathBuf, cx: &mut Context<Self>) -> Self {
         let list = ListState::new(0, ListAlignment::Top, px(400.));
-        DiffView { focus: cx.focus_handle(), file, path, rows: vec![], note: None, list }
+        DiffView { focus: cx.focus_handle(), file, path, rows: vec![], version: None, history: None, note: None, list }
     }
 
     /// Which file is being shown.
     pub fn file(&self) -> &File {
         &self.file
+    }
+
+    /// Which version it is compared with; `None` is the last commit.
+    pub fn version(&self) -> Option<&Version> {
+        self.version.as_ref()
+    }
+
+    /// Compares with another version from now on.
+    pub fn compare(&mut self, version: Option<Version>, cx: &mut Context<Self>) {
+        self.version = version;
+        cx.notify();
+    }
+
+    /// The earlier versions being listed.
+    pub fn history(&self) -> Option<&[Version]> {
+        self.history.as_deref()
+    }
+
+    /// Replaces the list of earlier versions; `None` hides it.
+    pub fn set_history(&mut self, history: Option<Vec<Version>>, cx: &mut Context<Self>) {
+        self.history = history;
+        cx.notify();
     }
 
     /// The content being shown.
@@ -552,7 +630,10 @@ impl DiffView {
         let same = self.path == path;
         (self.file, self.path) = (file, path);
         let (rows, note) = match result {
-            Ok(Some(rows)) if rows.is_empty() => (rows, Some(t(Msg::GitDiffSame).into())),
+            Ok(Some(rows)) if rows.is_empty() => {
+                let same = if self.version.is_some() { Msg::GitDiffSameVersion } else { Msg::GitDiffSame };
+                (rows, Some(t(same).into()))
+            }
             Ok(Some(rows)) => (rows, None),
             Ok(None) => (vec![], Some(t(Msg::GitDiffBinary).into())),
             Err(why) => (vec![], Some(why.into())),
@@ -567,6 +648,72 @@ impl DiffView {
         }
         (self.rows, self.note) = (rows, note);
         cx.notify();
+    }
+
+    /// What it is compared with, and the buttons.
+    fn head(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let what = match &self.version {
+            Some(version) => {
+                fill(t(Msg::GitComparedVersion), &[("time", &date(version.time)), ("subject", &version.subject)])
+            }
+            None => t(Msg::GitComparedCommit).to_owned(),
+        };
+        let listing = self.history.is_some();
+        let list = Button::new("diff-history").xsmall().ghost().label(t(Msg::GitHistory)).selected(listing);
+        let restore = self.version.clone().map(|version| {
+            let restore = Button::new("diff-restore").xsmall().ghost().label(t(Msg::GitRestore));
+            restore
+                .tooltip(t(Msg::GitRestoreTip))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(DiffEvent::Restore(version.clone()))))
+        });
+        h_flex()
+            .flex_none()
+            .h(px(28.))
+            .px_2()
+            .gap_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(cx.theme().muted_foreground).child(what))
+            .children(restore)
+            .child(list.on_click(cx.listener(move |_, _, _, cx| cx.emit(DiffEvent::List(!listing)))))
+    }
+
+    /// The list of earlier versions.
+    fn versions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        /// More than this many scroll.
+        const SHOWN: usize = 8;
+        let count = self.history.as_ref()?.len();
+        let muted = cx.theme().muted_foreground;
+        if count == 0 {
+            return Some(div().p_2().text_xs().text_color(muted).child(t(Msg::GitNoHistory)).into_any_element());
+        }
+        let rows = cx.processor(|this, range: Range<usize>, _, cx| {
+            range.filter_map(|ix| this.version_row(ix, cx)).collect::<Vec<_>>()
+        });
+        let list = uniform_list("diff-versions", count, rows).size_full();
+        let list = div().flex_none().h(px(24. * count.min(SHOWN) as f32 + 1.)).child(list);
+        Some(list.border_b_1().border_color(cx.theme().border).into_any_element())
+    }
+
+    fn version_row(&self, ix: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let version = self.history.as_ref()?.get(ix)?.clone();
+        let muted = cx.theme().muted_foreground;
+        let chosen = self.version.as_ref().map_or(ix == 0, |chosen| chosen.id == version.id);
+        let row = h_flex()
+            .id(("diff-version", ix))
+            .w_full()
+            .h(px(24.))
+            .px_2()
+            .gap_2()
+            .text_xs()
+            .cursor_pointer()
+            .hover(|d| d.bg(cx.theme().muted))
+            .when(chosen, |d| d.bg(cx.theme().accent))
+            .child(div().flex_none().text_color(muted).child(date(version.time)))
+            .child(div().flex_1().min_w_0().truncate().child(version.subject.clone()))
+            .child(div().flex_none().max_w(px(120.)).truncate().text_color(muted).child(version.author.clone()));
+        let row = row.on_click(cx.listener(move |_, _, _, cx| cx.emit(DiffEvent::Compare(version.clone()))));
+        Some(row.into_any_element())
     }
 
     fn row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -659,14 +806,19 @@ impl Panel for DiffView {
 
 impl Render for DiffView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let base = v_flex().size_full().track_focus(&self.focus);
+        let base = v_flex().size_full().track_focus(&self.focus).child(self.head(cx)).children(self.versions(cx));
         if let Some(note) = &self.note {
-            return base.p_3().text_sm().text_color(cx.theme().muted_foreground).child(note.clone());
+            return base.child(div().p_3().text_sm().text_color(cx.theme().muted_foreground).child(note.clone()));
         }
         let rows = cx.processor(|this, ix: usize, _, cx| this.row(ix, cx));
-        base.py_1()
-            .text_size(cx.theme().mono_font_size)
-            .font_family(cx.theme().mono_font_family.clone())
-            .child(list(self.list.clone(), rows).flex_1().min_h_0())
+        base.child(
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .py_1()
+                .text_size(cx.theme().mono_font_size)
+                .font_family(cx.theme().mono_font_family.clone())
+                .child(list(self.list.clone(), rows).flex_1().min_h_0()),
+        )
     }
 }
