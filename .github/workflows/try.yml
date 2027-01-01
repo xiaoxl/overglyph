@@ -1,5 +1,5 @@
-# Tries something out on real Windows; runs whenever this file changes. This time: the preview of
-# a single TikZ picture, and updating the program (third round).
+# Tries something out on real Windows; runs whenever this file changes. This time: the LaTeX speed-up as a module of its
+# own, with results next to the main file and a document open in two programs.
 name: Try
 
 on:
@@ -96,13 +96,11 @@ jobs:
             cargo test @arguments 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch "Compiling|Download" }
             if ($LASTEXITCODE) { $script:failed += $name }
           }
+          # Few at a time: every test runs several engines
+          Tests "the speed-up" @("-p", "quicktex", "--no-fail-fast", "--", "--test-threads=3")
+          Tests "main file and settings" @("-p", "overglyph-tex")
+          Tests "in the window" @("-p", "overglyph", "--test", "window", "saving_uses_the_waiting_engine")
+          Tests "unsaved text in the window" @("-p", "overglyph", "--test", "window", "builds_unsaved_text_after_a_pause")
           Tests "a single picture in the window" @("-p", "overglyph", "--test", "window", "previews_one_picture")
-          Tests "a single picture" @("-p", "quicktex", "--test", "real", "picture", "--", "--nocapture")
-          Tests "updating" @("-p", "host", "update")
-          Tests "updating in the window" @("-p", "overglyph", "--test", "window", "updates_itself")
-          $env:OVERGLYPH_UPDATES = "http://127.0.0.1:8123"
-          cargo build -q -p overglyph
-          ./.github/try/update.ps1
-          if ($LASTEXITCODE) { $failed += "updating for real" }
           "failed: $failed"
           if ($failed) { exit 1 }
