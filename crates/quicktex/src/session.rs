@@ -1,6 +1,6 @@
 //! 一份文档反复编译时，记着两次之间要留下的东西。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex};
@@ -18,7 +18,7 @@ use crate::scan::{self, Scan};
 use crate::standby::{self, Finished, Made, Now, Seen, Standby};
 use crate::stops::{self, Deep, Walk};
 use crate::texts::Texts;
-use crate::{Failure, Job, OUT, Output, Why, latexmk};
+use crate::{Failure, Job, Output, Why, latexmk};
 
 /// 等着的引擎这么久没用上，就结束它，把内存让出来。
 const REST: Duration = Duration::from_secs(600);
@@ -54,16 +54,20 @@ struct Slot {
     /// 它会读到的编号和参考文献。
     given: numbers::State,
     list: Option<Vec<u8>>,
+    /// 为哪一份文字准备的，和目录这类文件当时的样子。
+    seen: Arc<Seen>,
+    files: HashMap<PathBuf, Vec<u8>>,
 }
 
 impl Slot {
     fn new(
         given: numbers::State,
         list: Option<Vec<u8>>,
+        (seen, files): (Arc<Seen>, HashMap<PathBuf, Vec<u8>>),
         prepare: impl FnOnce(&Cancel) -> Option<Standby> + Send + 'static,
     ) -> Self {
         let state = Arc::new((Mutex::new(State::Preparing), Condvar::new()));
-        let slot = Self { state, cancel: Cancel::default(), given, list };
+        let slot = Self { state, cancel: Cancel::default(), given, list, seen, files };
         let (shared, cancel) = (slot.state.clone(), slot.cancel.clone());
         std::thread::spawn(move || {
             let made = prepare(&cancel);
@@ -100,6 +104,18 @@ impl Slot {
         let taken = std::mem::replace(&mut *now, State::Gone);
         self.state.1.notify_all();
         if let State::Ready(standby) = taken { Some(*standby) } else { None }
+    }
+
+    /// 还在准备，但是已经知道会用得上：文字就是这一份，编号以外的都没有变。
+    fn will_fit(&self, seen: &Arc<Seen>, now: &Now) -> bool {
+        let others = |files: &HashMap<PathBuf, Vec<u8>>| -> BTreeMap<PathBuf, Vec<u8>> {
+            let others = files.iter().filter(|(name, _)| name.extension().is_none_or(|x| x != "aux"));
+            others.map(|(name, bytes)| (name.clone(), bytes.clone())).collect()
+        };
+        self.preparing()
+            && Arc::ptr_eq(&self.seen, seen)
+            && self.given.changes(&mut now.guess.state.clone()).is_some()
+            && others(&self.files) == others(&now.files)
     }
 
     fn preparing(&self) -> bool {
@@ -295,7 +311,7 @@ impl Session {
 
     fn recall(&mut self) -> Option<()> {
         let others = Others::recall(&self.job).filter(|_| latexmk::is_plain(&self.job))?;
-        let made = self.job.main.with_file_name(OUT).join(self.job.main.file_name()?);
+        let made = self.job.folder().join(self.job.main.file_name()?);
         let log = std::fs::read(made.with_extension("log")).ok().filter(|_| made.with_extension("pdf").is_file())?;
         let seen = self.see(HashMap::new()).ok()?;
         self.know(&log::parse(&String::from_utf8_lossy(&log), &self.job.main));
@@ -322,7 +338,7 @@ impl Session {
 
     /// 刚编译成功时调用：真的编号是什么，给 [`Numbers::read`](crate::Numbers::read) 用。
     pub fn evidence(&self) -> Option<Evidence> {
-        let files = standby::carried(&self.job.main.with_file_name(OUT)).ok()?;
+        let files = standby::carried(&self.job.folder()).ok()?;
         Some(Evidence::new(self.scan.as_ref()?, self.job.main.file_stem()?.to_str()?, &files))
     }
 
@@ -456,7 +472,7 @@ impl Session {
         let Some(others) = self.others.as_ref().filter(|_| keep && latexmk::is_plain(&self.job)) else {
             return Ok(false);
         };
-        let out = self.job.main.with_file_name(OUT);
+        let out = self.job.folder();
         let made = |tool: Tool| {
             let name = self.job.main.with_extension(tool.makes());
             out.join(name.file_name().unwrap_or_default()).is_file()
@@ -623,7 +639,7 @@ impl Session {
     /// 现在的情况；`scan` 是输出文件夹里的那一遍用的源码。
     /// `bibs`：参考文献刚从前一个变成后一个。
     fn now_with(&self, scan: Option<Arc<Scan>>, seen: &Seen, bibs: Option<(Vec<u8>, Vec<u8>)>) -> Option<Now> {
-        let files = standby::carried(&self.job.main.with_file_name(OUT)).ok()?;
+        let files = standby::carried(&self.job.folder()).ok()?;
         let stem = self.job.main.file_stem()?.to_str()?;
         let mut known = Known::new(scan, stem, &files);
         if let Some((old, new)) = bibs {
@@ -742,7 +758,7 @@ impl Session {
     /// 运行该运行的程序。外面的 `None`：出错了，由 `latexmk` 来说；里面的 `None`：结果都跟原来一样。
     fn run_owed(&mut self, cancel: &Cancel) -> Result<Option<Option<Fresh>>, Failure> {
         let Some(others) = self.others.as_mut() else { return Ok(None) };
-        let out = self.job.main.with_file_name(OUT);
+        let out = self.job.folder();
         let mut fresh = None;
         while let Some(&tool) = self.owed.first() {
             let made = out.join(self.job.main.with_extension(tool.makes()).file_name().unwrap_or_default());
@@ -777,7 +793,7 @@ impl Session {
         let state = numbers::State::read(job.main.file_stem()?.to_str()?, &given);
         let list = self.list(&given).cloned();
         let ready = self.ready.clone();
-        Some(Slot::new(state, list, move |cancel| {
+        Some(Slot::new(state, list, (seen.clone(), given.clone()), move |cancel| {
             let (begun, place) = (Instant::now(), if deep.is_some() { "in the text" } else { "at the start" });
             let made = Standby::prepare(&job, &seen, deep, given, cancel);
             let result = match &made {
@@ -807,7 +823,10 @@ impl Session {
         let Some(now) = self.now_with(seen.scan.clone(), seen, None).filter(|_| self.others.is_some()) else {
             return (self.start, self.deep) = (None, None);
         };
-        let usable = |slot: &Slot| slot.look(true, |standby| standby.fits(&self.job, &now)).is_some();
+        // 等它准备好要一两秒，结果却早就有了，所以能不等就不等
+        let usable = |slot: &Slot| {
+            slot.will_fit(seen, &now) || slot.look(true, |standby| standby.fits(&self.job, &now)).is_some()
+        };
         if !self.start.as_ref().is_some_and(usable) {
             self.start = self.prepare(seen, None, now.files.clone());
         }

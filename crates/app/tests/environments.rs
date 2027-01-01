@@ -63,7 +63,13 @@ impl Project {
         let path = folder.join("a.qmd");
         std::fs::write(&path, format!("---\ntitle: T\nformat: html\n---\n\n{code}\n")).unwrap();
         let vars = found.for_quarto(&folder, &self.dir.path().join("data"));
-        let output = quarto::run(&path, None, true, &vars, &Cancel::default()).unwrap();
+        let output = quarto::run(
+            &path,
+            None,
+            quarto::Setup { execute: true, vars: &vars, typesetter: None },
+            &Cancel::default(),
+        )
+        .unwrap();
         let page = std::fs::read_to_string(folder.join("a.html")).unwrap_or_default();
         (output, page)
     }

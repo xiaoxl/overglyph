@@ -18,7 +18,7 @@ fn has(program: &str) -> bool {
 }
 
 fn session(main: &Path, engine: Engine) -> Session {
-    Session::new(Job { main: main.to_owned(), engine: Some(engine) })
+    Session::new(Job::new(main.to_owned(), Some(engine)))
 }
 
 /// 编译一次，返回每个结果是不是最后一个。
@@ -65,7 +65,7 @@ fn same_as_latexmk(main: &Path, engine: Engine) {
     for entry in std::fs::read_dir(&out).unwrap().flatten().filter(|e| e.path().is_file()) {
         std::fs::remove_file(entry.path()).unwrap();
     }
-    quicktex::latexmk::run(&Job { main: main.to_owned(), engine: Some(engine) }, false, &Cancel::default()).unwrap();
+    quicktex::latexmk::run(&Job::new(main.to_owned(), Some(engine)), false, &Cancel::default()).unwrap();
     assert_eq!(files(), ours.0);
     assert!(pages(main) == ours.1, "排出来的不一样");
 }
@@ -639,7 +639,7 @@ fn resumes_the_last_result() {
         )
     };
     let write = |more: &str| std::fs::write(&main, text(more)).unwrap();
-    let job = |engine| Job { main: main.clone(), engine: Some(engine) };
+    let job = |engine| Job::new(main.clone(), Some(engine));
     let resume = || Session::resume(job(Engine::PdfLatex));
     let live = |session: &mut Session, more: &str| {
         let unsaved = [(main.clone(), text(more))].into();

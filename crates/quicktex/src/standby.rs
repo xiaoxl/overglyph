@@ -28,7 +28,7 @@ use crate::outside::{self, Others, Tool};
 use crate::scan::Scan;
 use crate::stops::{Deep, head};
 use crate::texts::{Texts, plain};
-use crate::{Job, OUT, Output, log};
+use crate::{Job, Output, log};
 
 /// 等着的引擎用的文件夹，在输出文件夹里面。每个引擎在里面还有自己的一个。
 const FOLDER: &str = "standby";
@@ -281,7 +281,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
 
 /// 清掉程序突然结束时没有收拾好的。
 pub(crate) fn sweep(job: &Job) {
-    outside::sweep(&job.main.with_file_name(OUT).join(FOLDER), OLD);
+    outside::sweep(&job.folder().join(FOLDER), OLD);
 }
 
 fn next(folder: &str, name: &Path) -> String {
@@ -337,7 +337,7 @@ impl Standby {
             return Ok(None);
         }
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
-        let folder = format!("{OUT}/{FOLDER}/{}-{number}", std::process::id());
+        let folder = format!("{}/{FOLDER}/{}-{number}", job.out, std::process::id());
         let own = Folder(dir.join(&folder));
         fs::create_dir_all(&own.0).map_err(Failure::Io)?;
         for (name, bytes) in &given {
@@ -524,7 +524,7 @@ impl Standby {
         let Self { held, job, own, started, mut given, later, copied, deep, .. } = self;
         let own = &own.0;
         let dir = job.main.parent().unwrap_or(Path::new(""));
-        let out = dir.join(OUT);
+        let out = dir.join(&job.out);
         let stem = job.main.with_extension("");
         let stem = stem.file_name().unwrap_or_default().to_string_lossy();
         let numbers = plan.changes.code + if later { "\\OGl %\n" } else { "" };

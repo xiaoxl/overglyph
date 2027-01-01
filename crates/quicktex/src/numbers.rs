@@ -65,13 +65,19 @@ fn is_for_bibtex(line: &str) -> bool {
     ["\\bibdata", "\\bibstyle"].iter().any(|command| line.starts_with(command))
 }
 
-/// `bookmark` 宏包记下的书签里有源码的行号，跟排出来的无关。
+/// `bookmark` 宏包记下的书签里有源码的文件名和行号，跟排出来的无关；我们的副本每次的名字都不一样。
 fn without_line(line: &str) -> String {
-    let cut = || {
-        let (before, rest) = line.strip_prefix("\\BKM@entry").and_then(|_| line.split_once("srcline={"))?;
-        Some(before.to_owned() + rest.split_once('}')?.1)
-    };
-    cut().unwrap_or_else(|| line.to_owned())
+    let mut line = line.to_owned();
+    if line.starts_with("\\BKM@entry") {
+        for field in ["srcline={", "srcfile={"] {
+            if let Some((before, rest)) = line.split_once(field)
+                && let Some((_, after)) = rest.split_once('}')
+            {
+                line = format!("{before}{after}");
+            }
+        }
+    }
+    line
 }
 
 /// 开头是 `{…}` 时，拆成里面的和后面的。
@@ -538,6 +544,18 @@ mod tests {
         let guess = known.guess(crate::scan::scan(&main).as_ref());
         let labels = guess.state.labels.into_iter().map(|(key, value)| format!("{key}{value}")).collect();
         (labels, guess.contents.map(|bytes| String::from_utf8(bytes).unwrap()))
+    }
+
+    #[test]
+    fn bookmarks_do_not_depend_on_where_the_source_is() {
+        let entry = |line: &str, file: &str, title: &str| {
+            super::without_line(&format!(
+                "\\BKM@entry{{id=1,dest={{73}},srcline={{{line}}},srcfile={{{file}}}}}{{{title}}}"
+            ))
+        };
+        assert_eq!(entry("5", "2E2F", "41"), entry("78", "6F7574", "41"));
+        assert_ne!(entry("5", "2E2F", "41"), entry("5", "2E2F", "42"));
+        assert_eq!(super::without_line("\\relax srcline={1}"), "\\relax srcline={1}");
     }
 
     #[test]

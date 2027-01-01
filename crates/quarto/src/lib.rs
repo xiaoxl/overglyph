@@ -1,13 +1,16 @@
 //! 调用本机的 Quarto 渲染：先用 q2，它不支持这份文档时改用 Quarto 1。
 
+pub mod engine;
 pub mod pdf;
 pub mod preview;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use engine::Typesetter;
 use host::process::{self, Cancel};
 use host::tools;
 use overglyph_tex::log::{Level, Problem};
@@ -42,6 +45,16 @@ pub struct Output {
     pub no_jupyter: bool,
 }
 
+/// 怎么运行。
+pub struct Setup<'a> {
+    /// 运行文档里的代码。
+    pub execute: bool,
+    /// 另外设置的环境变量。
+    pub vars: &'a Vars,
+    /// 用等着的引擎排 PDF；没有就由 Quarto 自己排。
+    pub typesetter: Option<&'a mut Typesetter>,
+}
+
 /// 没能渲染。
 #[derive(Debug)]
 pub enum Failure {
@@ -70,10 +83,12 @@ pub fn needs_jupyter(console: &str) -> bool {
 /// 启动 Quarto 时另外设置的环境变量，让它用项目的 Python 和 R。
 pub type Vars = HashMap<String, String>;
 
-/// 渲染一个文件，或者整个项目文件夹。`to` 是指定的格式。`execute` 为假时不运行文档里的代码。
-pub fn run(input: &Path, to: Option<&str>, execute: bool, vars: &Vars, cancel: &Cancel) -> Result<Output, Failure> {
+/// 渲染一个文件，或者整个项目文件夹。`to` 是指定的格式。
+pub fn run(input: &Path, to: Option<&str>, setup: Setup, cancel: &Cancel) -> Result<Output, Failure> {
+    let Setup { execute, vars, typesetter } = setup;
+    let typesetter = &RefCell::new(typesetter);
     let Some(to) = to.filter(|to| pdf::is_pdf(to) && input.is_file()) else {
-        return attempt(&Order { input, to, execute, sync: false, vars }, cancel);
+        return attempt(&Order { input, to, execute, sync: false, vars, typesetter }, cancel);
     };
     let tex = pdf::tex_file(input, to);
     let before = tex.exists();
@@ -82,7 +97,8 @@ pub fn run(input: &Path, to: Option<&str>, execute: bool, vars: &Vars, cancel: &
         return Err(Failure::Overwrites(tex));
     }
     let text = std::fs::read_to_string(input).unwrap_or_default();
-    let output = attempt(&Order { input, to: Some(to), execute, sync: pdf::uses_latex(&text), vars }, cancel);
+    let output =
+        attempt(&Order { input, to: Some(to), execute, sync: pdf::uses_latex(&text), vars, typesetter }, cancel);
     let output = output.map(|output| {
         let sync = if output.ok { pdf::sync(input, &tex) } else { None };
         Output { sync, ..output }
@@ -105,6 +121,7 @@ struct Order<'a> {
     /// 留下 SyncTeX 和中间的 `.tex`。
     sync: bool,
     vars: &'a Vars,
+    typesetter: &'a RefCell<Option<&'a mut Typesetter>>,
 }
 
 fn attempt(order: &Order, cancel: &Cancel) -> Result<Output, Failure> {
@@ -155,7 +172,7 @@ fn io_failure(e: process::Failure) -> Failure {
 }
 
 fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String), Failure> {
-    let &Order { input, to, execute, sync, vars } = order;
+    let &Order { input, to, execute, sync, vars, typesetter } = order;
     let folder = if input.is_dir() { input } else { input.parent().unwrap_or(Path::new("")) };
     let started = SystemTime::now();
     let mut result = Err(process::Failure::NotFound);
@@ -180,7 +197,10 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
                 Tool::Quarto1 => command.arg("--pdf-engine-opt=-synctex=1"),
             };
         }
-        result = process::run(command, cancel);
+        result = match typesetter.borrow_mut().as_deref_mut().filter(|_| sync) {
+            Some(typesetter) => typesetter.serve(command, cancel, |command| process::run(command, cancel)),
+            None => process::run(command, cancel),
+        };
         if !matches!(result, Err(process::Failure::NotFound)) {
             break;
         }
@@ -378,7 +398,9 @@ pandoc reported 3.1
             std::fs::write(&path, text).unwrap();
             path
         };
-        let render = |path: &Path| run(path, None, false, &Vars::new(), &Cancel::default()).unwrap();
+        let render = |path: &Path| {
+            run(path, None, Setup { execute: false, vars: &Vars::new(), typesetter: None }, &Cancel::default()).unwrap()
+        };
         let one = file("a b.qmd", "---\ntitle: T\n---\n\n正文\n");
         let output = render(&one);
         assert_eq!((output.ok, output.tool, output.result), (true, Tool::Q2, Some(one.with_extension("html"))));
@@ -408,7 +430,9 @@ pandoc reported 3.1
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        let render = |path: &Path| run(path, Some("pdf"), false, &Vars::new(), &Cancel::default());
+        let render = |path: &Path| {
+            run(path, Some("pdf"), Setup { execute: false, vars: &Vars::new(), typesetter: None }, &Cancel::default())
+        };
         let check = |folder: &Path| {
             let one = folder.join("a b.qmd");
             std::fs::write(&one, "---\ntitle: T\n---\n\n## One\n\nFirst words.\n\n$$\nx^2\n$$ {#eq-a}\n\nSee @eq-a.\n")

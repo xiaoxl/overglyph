@@ -24,7 +24,7 @@ pub use latexmk::Failure;
 pub use naming::{Evidence, Kind, Named, NumberedHeading, Numbers};
 pub use session::{Held, Mode, Session, Unsaved};
 
-/// 编译产生的文件都放在主文件旁边的这个文件夹里。
+/// 没有另外说的话，编译产生的文件都放在主文件旁边的这个文件夹里。
 pub const OUT: &str = "out";
 
 /// 用哪个引擎。
@@ -55,6 +55,20 @@ pub struct Job {
     pub main: PathBuf,
     /// `None` 时由 `latexmkrc` 决定。
     pub engine: Option<Engine>,
+    /// 编译产生的文件放在哪里，从主文件所在的文件夹算起，用 `/` 分开。
+    pub out: String,
+}
+
+impl Job {
+    /// 输出放在 [`OUT`] 里。
+    pub fn new(main: PathBuf, engine: Option<Engine>) -> Self {
+        Self { main, engine, out: OUT.to_owned() }
+    }
+
+    /// 输出文件夹。
+    pub fn folder(&self) -> PathBuf {
+        self.main.with_file_name(&self.out)
+    }
 }
 
 /// 编译的结果。

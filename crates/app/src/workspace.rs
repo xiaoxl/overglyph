@@ -196,6 +196,8 @@ pub struct Workspace {
     pause: Task<()>,
     /// 上次编译的 LaTeX 文档，里面有等着下一次的引擎。
     latex: Option<overglyph_tex::quicktex::Session>,
+    /// 排 Quarto 生成的 LaTeX；渲染时拿走，完了放回来。
+    typesetter: Option<overglyph_quarto::engine::Typesetter>,
     /// 刚按下右花括号，等它写进去。
     closing_brace: bool,
     /// 说过没有信任所以不自动编译了。
@@ -351,6 +353,7 @@ impl Workspace {
             usual: HashMap::new(),
             pause: Task::ready(()),
             latex: None,
+            typesetter: None,
             closing_brace: false,
             trust_explained: false,
             opened_problems: false,
