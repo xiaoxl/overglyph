@@ -1,5 +1,5 @@
 //! LaTeX: finds the main file and the engine. Building and reading logs are in `quicktex`, the PDF and its mapping to
-//! the source in `quickfolio`.
+//! the source in `foliosync`.
 
 pub mod target;
 

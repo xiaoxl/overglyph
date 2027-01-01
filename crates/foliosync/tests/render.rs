@@ -3,7 +3,7 @@
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use quickfolio::{Document, Part, Ready, Want};
+use foliosync::{Document, Part, Ready, Want};
 
 /// Two pages: the first is 200×100 with a red left half; the second is 100×100 and blank.
 fn sample() -> Vec<u8> {

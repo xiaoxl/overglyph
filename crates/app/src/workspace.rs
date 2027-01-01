@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use foliosync::synctex::SyncTex;
 use gpui_kit::component::Rope;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::command::CommandState;
@@ -26,7 +27,6 @@ use overglyph_tex::log::Level;
 use overglyph_tex::quicktex::Evidence;
 use overglyph_tex::quicktex::queue::Queue;
 use overglyph_tex::target;
-use quickfolio::synctex::SyncTex;
 
 use crate::actions::*;
 use crate::complete::Library;

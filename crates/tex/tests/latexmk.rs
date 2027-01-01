@@ -4,11 +4,11 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use foliosync::synctex::SyncTex;
 use host::process::Cancel;
 use overglyph_tex::log::Level;
 use overglyph_tex::quicktex::latexmk::{Failure, run};
 use overglyph_tex::quicktex::{Engine, Job};
-use quickfolio::synctex::SyncTex;
 
 fn job(main: &Path, engine: Option<Engine>) -> Job {
     Job::new(main.to_owned(), engine)

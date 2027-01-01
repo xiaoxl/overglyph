@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use foliosync::synctex::{Spot, SyncTex};
+use foliosync::text::{Area, Entry, PageText, Target};
+use foliosync::{Bitmap, Document, Drag, Paper, Part, Ready, Want};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
@@ -16,9 +19,6 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
-use quickfolio::synctex::{Spot, SyncTex};
-use quickfolio::text::{Area, Entry, PageText, Target};
-use quickfolio::{Bitmap, Document, Drag, Paper, Part, Ready, Want};
 
 use crate::actions::{CopyPdf, FindPdf, TogglePdfDark, ToggleSync};
 use crate::dock::{Panel, Zone};

@@ -1,5 +1,5 @@
 [package]
-name = "quickfolio"
+name = "foliosync"
 description = "Shows PDFs made by LaTeX and Quarto: rendering, text, and the mapping to the source, independent of the UI"
 version.workspace = true
 edition.workspace = true

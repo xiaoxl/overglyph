@@ -2256,7 +2256,7 @@ async fn live_preview_follows_and_syncs(cx: &mut TestAppContext) {
     // The same for included files, which have other numbers on the page
     say(cx, WebEvent::Jump(18, 3));
     assert_eq!(app.active(cx).read_with(cx, |t, _| t.path.clone()), Some(doc.clone()), "还不认识");
-    let sample = quickfolio::quarto::parts::Sample { part: 18, from: 3, to: 3, text: "Part two.".into() };
+    let sample = foliosync::quarto::parts::Sample { part: 18, from: 3, to: 3, text: "Part two.".into() };
     say(cx, WebEvent::Parts(vec![sample]));
     settle(cx);
     // While it isn't open, the line that includes it stands for it

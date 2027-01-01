@@ -17,12 +17,12 @@ use std::time::{Duration, SystemTime};
 use cells::Record;
 pub use draft::{Later, Live};
 use engine::Typesetter;
+use foliosync::quarto::project;
+use foliosync::synctex::SyncTex;
 use host::process::{self, Cancel};
 use host::tools;
 use overglyph_tex::log::{Level, Problem};
 use overglyph_tex::quicktex::notes::note;
-use quickfolio::quarto::project;
-use quickfolio::synctex::SyncTex;
 use serde_json::Value;
 
 /// Formats the result may have, looked for in this order.
@@ -264,7 +264,7 @@ fn make(
         typesetter.compare(&text);
     }
     let output = output.map(|output| {
-        let sync = if output.ok { quickfolio::quarto::sync(input, &tex) } else { None };
+        let sync = if output.ok { foliosync::quarto::sync(input, &tex) } else { None };
         Output { sync, ..output }
     });
     // These two are only kept for the sake of the mapping

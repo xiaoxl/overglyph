@@ -1,5 +1,5 @@
 //! What rendering a PDF by way of LaTeX needs to know: formats, engines and the intermediate `.tex`. The mapping
-//! between the PDF and the `.qmd` is in `quickfolio`.
+//! between the PDF and the `.qmd` is in `foliosync`.
 
 use std::path::{Path, PathBuf};
 

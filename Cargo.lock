@@ -2246,6 +2246,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "foliosync"
+version = "0.1.16"
+dependencies = [
+ "flate2",
+ "hayro",
+ "similar",
+ "tempfile",
+]
+
+[[package]]
 name = "font-types"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6057,6 +6067,7 @@ dependencies = [
  "codebook-tree-sitter-latex",
  "dockspace",
  "fast_image_resize",
+ "foliosync",
  "gpui-kit",
  "gpui-webview",
  "gpui_kit_dockspace",
@@ -6072,7 +6083,6 @@ dependencies = [
  "overglyph-quarto",
  "overglyph-terminal",
  "overglyph-tex",
- "quickfolio",
  "ratex-font",
  "ratex-katex-fonts",
  "ratex-types",
@@ -6140,10 +6150,10 @@ dependencies = [
 name = "overglyph-quarto"
 version = "0.1.16"
 dependencies = [
+ "foliosync",
  "host",
  "overglyph-core",
  "overglyph-tex",
- "quickfolio",
  "serde_json",
  "tempfile",
 ]
@@ -6161,9 +6171,9 @@ dependencies = [
 name = "overglyph-tex"
 version = "0.1.16"
 dependencies = [
+ "foliosync",
  "host",
  "overglyph-core",
- "quickfolio",
  "quicktex",
  "tempfile",
 ]
@@ -6844,16 +6854,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "quickfolio"
-version = "0.1.16"
-dependencies = [
- "flate2",
- "hayro",
- "similar",
- "tempfile",
 ]
 
 [[package]]

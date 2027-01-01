@@ -1,7 +1,7 @@
 //! A long-running live preview: `q2 preview`, or Quarto 1's `quarto preview` if q2 isn't installed. It watches the
 //! files on disk itself; we only start it, find the URL and stop it.
 
-pub use quickfolio::quarto::project;
+pub use foliosync::quarto::project;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 

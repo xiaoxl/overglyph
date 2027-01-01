@@ -1,9 +1,9 @@
-//! Measures how long drawing takes: `cargo run --release -p quickfolio --example render_speed <file>`
+//! Measures how long drawing takes: `cargo run --release -p foliosync --example render_speed <file>`
 
 use std::sync::mpsc::channel;
 use std::time::Instant;
 
-use quickfolio::{Document, Ready, Want};
+use foliosync::{Document, Ready, Want};
 
 fn main() {
     let bytes = std::fs::read(std::env::args().nth(1).expect("a PDF")).unwrap();

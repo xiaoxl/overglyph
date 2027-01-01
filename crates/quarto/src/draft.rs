@@ -14,15 +14,15 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use foliosync::synctex::{Origin, SyncTex};
 use host::process::Cancel;
 use overglyph_tex::log::{Level, Problem};
 use overglyph_tex::quicktex::notes::note;
 use overglyph_tex::quicktex::{Engine, Held, Session, Unsaved};
-use quickfolio::synctex::{Origin, SyncTex};
 
 use crate::cells::{self, Draft, Record};
 use crate::{Failure, Hook, Order, Tool, Typesetter, Vars, engine, pdf, preferred, render};
-use quickfolio::quarto::parts::Parts;
+use foliosync::quarto::parts::Parts;
 
 /// Why unsaved content cannot be typeset now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,7 +193,7 @@ impl Typesetter {
         }
         let result = session.build_unsaved(HashMap::from([(tex.clone(), now.clone())]), cancel);
         self.session = Some(session);
-        let lines = || quickfolio::quarto::align(&draft.parts.text, &now);
+        let lines = || foliosync::quarto::align(&draft.parts.text, &now);
         let output = match result {
             Ok(Unsaved::Made(output)) => output,
             Ok(Unsaved::Same) => return Ok(Live::Same),
@@ -210,7 +210,7 @@ impl Typesetter {
         let pdf = output.pdf.ok_or(NEVER)?;
         engine::place(&pdf, made).map_err(|_| NEVER)?;
         let lines = lines();
-        let sync = quickfolio::quarto::sync_texts(&pdf, &draft.parts, &tex, &lines);
+        let sync = foliosync::quarto::sync_texts(&pdf, &draft.parts, &tex, &lines);
         let problems = output.problems.into_iter().filter(|problem| problem.level == Level::Error);
         let problems = problems.map(|problem| {
             let here = problem.file.as_ref().is_some_and(|file| file.file_name() == tex.file_name());

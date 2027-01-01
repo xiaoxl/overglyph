@@ -33,7 +33,7 @@ overglyph-git = { path = "../git" }
 overglyph-math = { path = "../math" }
 overglyph-quarto = { path = "../quarto" }
 overglyph-tex = { path = "../tex" }
-quickfolio = { path = "../quickfolio" }
+foliosync = { path = "../foliosync" }
 overglyph-terminal = { path = "../terminal" }
 serde = "1"
 serde_json = "1"

@@ -13,7 +13,7 @@ use std::time::UNIX_EPOCH;
 use serde_json::{Value, json};
 
 use crate::{Tool, Vars, preview};
-use quickfolio::quarto::parts::{self, Parts, front, included};
+use foliosync::quarto::parts::{self, Parts, front, included};
 
 /// The filter that exports the structure and puts the results back.
 pub(crate) const FILTER: &str = include_str!("fill.lua");

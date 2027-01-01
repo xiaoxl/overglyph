@@ -13,7 +13,7 @@ overglyph-core = { path = "../core" }
 quicktex = { path = "../quicktex" }
 
 [dev-dependencies]
-quickfolio = { path = "../quickfolio" }
+foliosync = { path = "../foliosync" }
 tempfile = "3"
 
 [lints]
