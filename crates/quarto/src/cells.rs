@@ -7,6 +7,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use serde_json::{Value, json};
 
@@ -364,7 +365,41 @@ pub(crate) fn key(input: &Path, text: &str, to: &str, vars: &Vars) -> Option<Val
     }
     let mut vars: Vec<_> = vars.iter().collect();
     vars.sort();
-    Some(json!({"version": 1, "to": to, "settings": settings, "code": codes, "project": files, "vars": vars}))
+    let read = stamps(input, &codes);
+    Some(json!({
+        "version": 2, "to": to, "settings": settings, "code": codes, "project": files, "vars": vars, "read": read
+    }))
+}
+
+/// 代码自己也会写文件，所以运行完以后，用那时候的时间。
+pub(crate) fn after_run(key: &mut Value, input: &Path) {
+    let codes: Vec<String> = serde_json::from_value(key["code"].clone()).unwrap_or_default();
+    key["read"] = json!(stamps(input, &codes));
+}
+
+/// 代码里提到的文件是什么时候改的：引号里的文件名，和 Python 引入的模块。
+fn stamps(input: &Path, codes: &[String]) -> Vec<(String, u64, u64)> {
+    let mut names = vec![];
+    for line in codes.iter().flat_map(|code| code.lines()) {
+        for quote in ['"', '\''] {
+            names.extend(line.split(quote).skip(1).step_by(2).map(str::to_owned));
+        }
+        let mut words = line.split_whitespace();
+        if matches!(words.next(), Some("import" | "from")) {
+            names.extend(words.map(|word| word.trim_end_matches(',').replace('.', "/") + ".py"));
+        }
+    }
+    names.sort();
+    names.dedup();
+    let root = preview::project(input).map(|(root, _)| root);
+    let folders = [input.parent().map(Path::to_owned), root];
+    let find = |name: String| {
+        let files = folders.iter().flatten().map(|folder| folder.join(&name));
+        let info = files.filter_map(|file| fs::metadata(file).ok()).find(|info| info.is_file())?;
+        let time = info.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        Some((name, time.as_micros() as u64, info.len()))
+    };
+    names.into_iter().filter_map(find).collect()
 }
 
 /// 文件头和正文。
@@ -481,6 +516,16 @@ mod tests {
         let with = key("{{< include _b.qmd >}}\n").unwrap();
         fs::write(dir.path().join("_b.qmd"), "```{r}\n2\n```\n").unwrap();
         assert_ne!(key("{{< include _b.qmd >}}\n"), Some(with));
+        // 代码读的文件
+        for (file, code) in [("d.csv", "read.csv('d.csv')"), ("help.py", "import numpy, help")] {
+            let doc = format!("```{{python}}\n{code}\n```\n");
+            fs::write(dir.path().join(file), "1").unwrap();
+            let mut before = key(&doc).unwrap();
+            fs::write(dir.path().join(file), "1,2").unwrap();
+            assert_ne!(key(&doc), Some(before.clone()), "{file}");
+            after_run(&mut before, &input);
+            assert_eq!(key(&doc), Some(before));
+        }
         assert_eq!(key("{{< include none.qmd >}}\n\n```{r}\n1\n```\n"), None);
     }
 }

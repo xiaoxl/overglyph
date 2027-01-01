@@ -139,7 +139,8 @@ pub fn run(input: &Path, to: Option<&str>, setup: Setup, cancel: &Cancel) -> Res
     if let Some((_, tex)) =
         typesetter.last.take().filter(|_| output.ok && output.tool == Tool::Q2 && out.join(AFTER).is_file())
     {
-        let (input, to, vars) = (input.to_owned(), to.to_owned(), vars.clone());
+        let (input, to, vars, mut key) = (input.to_owned(), to.to_owned(), vars.clone(), key);
+        cells::after_run(&mut key, &input);
         typesetter.pending = Some(Pending { input, text, to, vars, key, tex });
     }
     Ok(output)
