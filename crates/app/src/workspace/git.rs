@@ -33,6 +33,7 @@ fn explain(error: &Error) -> String {
         Error::Diverged => t(Msg::GitDiverged).to_owned(),
         Error::Conflicts => t(Msg::GitMerging).to_owned(),
         Error::NoRemoteBranch(name) => fill(t(Msg::GitNoRemoteBranch), &[("name", name)]),
+        Error::Exists(path) => fill(t(Msg::GitExists), &[("path", &path.display())]),
         Error::WouldOverwrite => t(Msg::GitWouldOverwrite).to_owned(),
         Error::Git(why) => why.clone(),
     }
@@ -219,6 +220,9 @@ impl Workspace {
             GitEvent::AbortMerge => self.git_abort_merge(window, cx),
             GitEvent::Discard(file) => self.git_discard(file.clone(), window, cx),
             GitEvent::Switch(branch) => self.git_switch(branch.clone(), window, cx),
+            GitEvent::Merge(branch) => self.git_merge(branch.clone(), window, cx),
+            GitEvent::DeleteBranch(name) => self.git_delete_branch(name.clone(), window, cx),
+            GitEvent::Clone(url) => self.ask_clone_place(url.clone(), window, cx),
             GitEvent::NewBranch(name) => self.git_new_branch(name.clone(), window, cx),
             GitEvent::Show(file) => self.git_show(file.clone(), window, cx),
             GitEvent::Identity(name, email) => {
@@ -232,7 +236,9 @@ impl Workspace {
                     }
                     this.git.update(cx, |git, cx| git.ask(None, window, cx));
                     // The commit failed only because the author was unknown
-                    cx.defer_in(window, |this, window, cx| this.git_commit(window, cx));
+                    if std::mem::take(&mut this.git_commit_waits) {
+                        cx.defer_in(window, |this, window, cx| this.git_commit(window, cx));
+                    }
                     None
                 });
             }
@@ -299,6 +305,7 @@ impl Workspace {
                 None
             }
             Err(Error::NoIdentity) => {
+                this.git_commit_waits = true;
                 this.git.update(cx, |git, cx| git.ask(Some(Form::Identity), window, cx));
                 None
             }
@@ -338,6 +345,150 @@ impl Workspace {
         });
     }
 
+    fn git_merge(&mut self, branch: Branch, window: &mut Window, cx: &mut Context<Self>) {
+        let name = branch.name.clone();
+        let run = Box::new(move |repo: &Repo, _: &Status, cancel: &Cancel| repo.merge(&branch, cancel));
+        let work = Work { what: Msg::GitWorking, can_stop: false, save: true, run };
+        self.git_work(work, window, cx, move |this, result, window, cx| match result {
+            Ok(new) => {
+                let msg = if new { Msg::GitMerged } else { Msg::GitNothingToMerge };
+                this.notify_user(NotificationType::Success, fill(t(msg), &[("name", &name)]), window, cx);
+                None
+            }
+            Err(Error::NoIdentity) => {
+                this.git_commit_waits = false;
+                this.git.update(cx, |git, cx| git.ask(Some(Form::Identity), window, cx));
+                None
+            }
+            // The panel explains what to do
+            Err(Error::Conflicts) => {
+                let message = fill(t(Msg::GitMergeBranchMessage), &[("name", &name)]);
+                this.git.update(cx, |git, cx| git.suggest_message(message, window, cx));
+                None
+            }
+            Err(e) => Some(explain(&e)),
+        });
+    }
+
+    /// Asks first, and says so if commits would be lost.
+    fn git_delete_branch(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let run = {
+            let name = name.clone();
+            Box::new(move |repo: &Repo, _: &Status, cancel: &Cancel| repo.only_in(&name, cancel))
+        };
+        let work = Work { what: Msg::GitWorking, can_stop: false, save: false, run };
+        self.git_work(work, window, cx, |_, result, window, cx| {
+            let lost = match result {
+                Ok(lost) => lost,
+                Err(e) => return Some(explain(&e)),
+            };
+            let detail = match lost {
+                0 => t(Msg::GitDeleteSafe).to_owned(),
+                n => fill(t(Msg::GitDeleteLost), &[("n", &n)]),
+            };
+            let answer = window.prompt(
+                if lost > 0 { PromptLevel::Warning } else { PromptLevel::Info },
+                &fill(t(Msg::GitDeleteAsk), &[("name", &name)]),
+                Some(&detail),
+                &[PromptButton::ok(t(Msg::GitDeleteOk)), PromptButton::cancel(t(Msg::PromptCancel))],
+                cx,
+            );
+            cx.spawn_in(window, async move |this, cx| {
+                if answer.await != Ok(0) {
+                    return;
+                }
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let run = {
+                        let name = name.clone();
+                        Box::new(move |repo: &Repo, _: &Status, cancel: &Cancel| {
+                            // Commits may have been added while the question was open
+                            match repo.only_in(&name, cancel)? > lost {
+                                true => Ok(None),
+                                false => repo.delete_branch(&name, cancel).map(Some),
+                            }
+                        })
+                    };
+                    let work = Work { what: Msg::GitWorking, can_stop: false, save: false, run };
+                    this.git_work(work, window, cx, move |this, result, window, cx| {
+                        match result {
+                            Ok(Some(id)) => {
+                                let text = fill(t(Msg::GitDeleted), &[("name", &name), ("id", &id)]);
+                                this.notify_user(NotificationType::Success, text, window, cx);
+                            }
+                            Ok(None) => {
+                                cx.defer_in(window, |this, window, cx| this.git_delete_branch(name, window, cx));
+                            }
+                            Err(e) => return Some(explain(&e)),
+                        }
+                        None
+                    });
+                });
+            })
+            .detach();
+            None
+        });
+    }
+
+    /// Asks for the address of a repository in the panel.
+    pub(super) fn ask_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = self.git.entity_id();
+        self.dock.update(cx, |dock, cx| dock.select(panel, cx));
+        self.git.update(cx, |git, cx| git.ask_clone(window, cx));
+    }
+
+    /// Asks which folder to put the clone in.
+    fn ask_clone_place(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        // People copy the whole command from web pages
+        let url = url.strip_prefix("git clone ").unwrap_or(&url).trim().to_owned();
+        if git::clone_name(&url).is_none() {
+            return self.git.update(cx, |git, cx| git.end(Some(t(Msg::GitNoAddress).to_owned()), cx));
+        }
+        let options = PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(t(Msg::GitCloneHere).into()),
+        };
+        let answer = cx.prompt_for_paths(options);
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update_in(cx, |this, window, cx| match answer {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(parent) = paths.into_iter().next() {
+                        this.git_clone(url, parent, window, cx);
+                    }
+                }
+                Ok(Err(e)) => this.dialog_failed(&e, window, cx),
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
+    /// Clones into a new folder in `parent` and opens it.
+    fn git_clone(&mut self, url: String, parent: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.git.read(cx).busy() {
+            return;
+        }
+        self.git.update(cx, |git, cx| git.begin(Msg::GitCloning, true, cx));
+        let cancel = Cancel::default();
+        self.git_cancel = cancel.clone();
+        let work = cx.background_spawn(async move { git::clone(&url, &parent, &cancel) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.git.update(cx, |git, cx| git.end(result.as_ref().err().map(explain), cx));
+                let Ok(repo) = result else { return };
+                this.git.update(cx, |git, cx| git.ask(None, window, cx));
+                // Git wrote the settings of a clone itself, so they contain nothing from anyone else
+                let allowed = cx.global_mut::<Session>().allow_git(&repo.root);
+                this.report_state(allowed, window, cx);
+                this.open_folder(repo.root, window, cx).detach();
+            });
+        })
+        .detach();
+    }
+
     fn git_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let run = Box::new(|repo: &Repo, status: &Status, cancel: &Cancel| repo.push(status, cancel));
         let work = Work { what: Msg::GitPushing, can_stop: true, save: false, run };
@@ -365,9 +516,8 @@ impl Workspace {
             }
             // The panel explains that a merge is in progress and what to do
             Err(Error::Conflicts) => {
-                if this.git.read(cx).message(cx).is_empty() {
-                    this.git.update(cx, |git, cx| git.set_message(t(Msg::GitMergeMessage), window, cx));
-                }
+                let message = t(Msg::GitMergeMessage).to_owned();
+                this.git.update(cx, |git, cx| git.suggest_message(message, window, cx));
                 None
             }
             Err(e) => Some(explain(&e)),
@@ -407,8 +557,8 @@ impl Workspace {
                 // Save first, so unsaved changes don't get mixed up with the restored content
                 let work = Work { what: Msg::GitWorking, can_stop: false, save: true, run };
                 this.git_work(work, window, cx, |this, result, window, cx| {
-                    if result.is_ok() && this.git.read(cx).message(cx) == t(Msg::GitMergeMessage) {
-                        this.git.update(cx, |git, cx| git.set_message("", window, cx));
+                    if result.is_ok() {
+                        this.git.update(cx, |git, cx| git.drop_suggestion(window, cx));
                     }
                     result.err().map(|e| explain(&e))
                 });

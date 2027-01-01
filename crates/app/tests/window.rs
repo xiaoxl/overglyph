@@ -1771,6 +1771,73 @@ async fn shares_a_paper_through_a_remote(cx: &mut TestAppContext) {
     assert_eq!(read(&other.join("x.md")), "一起写的");
 }
 
+/// Merges a branch, with and without conflicts, deletes it, and clones the whole thing.
+#[gpui_kit::test]
+async fn merges_deletes_and_clones(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let (dir, to) = (app.projects().a, app.dir.path().join("to"));
+    std::fs::create_dir(&to).unwrap();
+    app.open(cx, &[&dir, &dir.join("x.md")]);
+    settle(cx);
+    app.git_do(cx, GitEvent::Init);
+    git(&dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    sign(&dir, "甲");
+    app.git_commit(cx, "第一次");
+    let branch = |name: &str| overglyph_git::Branch { name: name.into(), remote: false };
+    let write = |cx: &mut TestAppContext, text: &str| {
+        app.type_text(cx, text);
+        app.act(cx, Save);
+        settle(cx);
+        app.git_commit(cx, text);
+        assert_eq!(app.git_error(cx), None);
+    };
+    app.git_do(cx, GitEvent::NewBranch("draft".into()));
+    write(cx, "草稿");
+    app.git_do(cx, GitEvent::Switch(branch("main")));
+    assert_eq!(app.text(cx), "x");
+    let delete = |cx: &mut TestAppContext, detail: &str, answer: Msg| {
+        app.git_do(cx, GitEvent::DeleteBranch("draft".into()));
+        let (_, said) = cx.pending_prompt().expect("先问");
+        assert_eq!(said, detail);
+        cx.simulate_prompt_answer(t(answer));
+        app.git_done(cx);
+    };
+    delete(cx, &fill(t(Msg::GitDeleteLost), &[("n", &1)]), Msg::PromptCancel);
+    app.git_do(cx, GitEvent::Merge(branch("draft")));
+    assert_eq!((app.git_error(cx), app.text(cx)), (None, "草稿x".into()), "打开的文件跟着变");
+
+    app.git_do(cx, GitEvent::Switch(branch("draft")));
+    write(cx, "甲");
+    app.git_do(cx, GitEvent::Switch(branch("main")));
+    write(cx, "乙");
+    app.git_do(cx, GitEvent::Merge(branch("draft")));
+    assert_eq!(app.git_files(cx), [("x.md".to_owned(), Change::Conflict)]);
+    let message = |cx: &mut TestAppContext| app.git(cx).read_with(cx, |git, cx| git.message(cx));
+    assert_eq!(message(cx), fill(t(Msg::GitMergeBranchMessage), &[("name", &"draft")]));
+    app.git(cx).update(cx, |_, cx| cx.emit(GitEvent::AbortMerge));
+    settle(cx);
+    cx.simulate_prompt_answer(t(Msg::GitAbort));
+    app.git_done(cx);
+    assert_eq!(message(cx), "");
+    git(&dir, &["merge", "-q", "-X", "ours", "draft"]);
+    delete(cx, t(Msg::GitDeleteSafe), Msg::GitDeleteOk);
+    assert_eq!(app.git_error(cx), None);
+    assert_eq!(git(&dir, &["branch", "--format=%(refname:short)"]), "main");
+
+    app.act(cx, CloneRepository);
+    assert!(app.git(cx).read_with(cx, |git, _| git.asking() == Some(overglyph::git::Form::Clone)));
+    app.git_do(cx, GitEvent::Clone("nothing".into()));
+    assert_eq!(app.git_error(cx).as_deref(), Some(t(Msg::GitNoAddress)));
+    app.git_do(cx, GitEvent::Clone(format!("git clone {}", dir.display())));
+    let place = to.clone();
+    cx.simulate_path_prompt_response(move |_| Some(vec![place]));
+    app.git_done(cx);
+    settle(cx);
+    assert_eq!(app.git_error(cx), None);
+    let root = app.git(cx).read_with(cx, |git, _| git.ready().expect("直接可用").0.root.clone());
+    assert_eq!(root, to.join("a"));
+}
+
 /// Lines that differ from the last commit are marked next to the line numbers; the marks change while typing and are
 /// gone after committing.
 #[gpui_kit::test]

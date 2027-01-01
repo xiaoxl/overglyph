@@ -230,6 +230,8 @@ pub struct Workspace {
     /// Checking for changes right now; whether to check again afterwards.
     git_looking: bool,
     git_look_again: bool,
+    /// A commit waits for the name and email.
+    git_commit_waits: bool,
     diff: Option<Entity<DiffView>>,
     diff_task: Task<()>,
     history_task: Task<()>,
@@ -384,6 +386,7 @@ impl Workspace {
             git_cancel: Cancel::default(),
             git_looking: false,
             git_look_again: false,
+            git_commit_waits: false,
             diff: None,
             diff_task: Task::ready(()),
             history_task: Task::ready(()),

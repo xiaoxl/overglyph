@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex,
 };
@@ -45,6 +45,12 @@ pub enum GitEvent {
     Discard(File),
     /// Switch to this branch.
     Switch(Branch),
+    /// Merge this branch into the current one.
+    Merge(Branch),
+    /// Delete this local branch.
+    DeleteBranch(String),
+    /// Clone the repository at this URL.
+    Clone(String),
     /// Create a branch with this name and switch to it.
     NewBranch(String),
     /// Show what changed in a file.
@@ -80,6 +86,8 @@ pub enum Form {
     Remote,
     /// The name of a new branch.
     Branch,
+    /// The URL of the repository to clone.
+    Clone,
 }
 
 /// The Git panel.
@@ -97,6 +105,8 @@ pub struct GitPanel {
     /// What is being done, and whether it can be stopped.
     busy: Option<(Msg, bool)>,
     error: Option<SharedString>,
+    /// A commit message that was put there for a merge, not written by the user.
+    suggested: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -135,6 +145,7 @@ impl GitPanel {
             left_out: HashSet::new(),
             busy: None,
             error: None,
+            suggested: None,
             _subscriptions: subscriptions,
         }
     }
@@ -202,7 +213,7 @@ impl GitPanel {
         self.form = form;
         let first = match form {
             Some(Form::Identity) => &self.name,
-            Some(Form::Remote) => &self.url,
+            Some(Form::Remote | Form::Clone) => &self.url,
             Some(Form::Branch) => &self.branch,
             None => return cx.notify(),
         };
@@ -223,6 +234,21 @@ impl GitPanel {
     /// Replaces the commit message.
     pub fn set_message(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.message.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+    }
+
+    /// Puts a message for the merge there, unless the user has written one.
+    pub fn suggest_message(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.message(cx).is_empty() {
+            self.set_message(&text, window, cx);
+            self.suggested = Some(text);
+        }
+    }
+
+    /// The merge was abandoned, so its message goes too.
+    pub fn drop_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.suggested.take().is_some_and(|text| text.trim() == self.message(cx)) {
+            self.set_message("", window, cx);
+        }
     }
 
     /// The files to commit. During a merge they all have to be committed together.
@@ -285,15 +311,7 @@ impl GitPanel {
             .tooltip(t(Msg::GitSwitch))
             .disabled(self.busy() || status.merging || status.empty)
             .dropdown_menu(move |menu, _, _| {
-                let new = PopupMenuItem::new(t(Msg::GitNewBranch)).on_click({
-                    let panel = panel.clone();
-                    move |_, window, cx| {
-                        let _ = panel.update(cx, |this, cx| {
-                            this.branch.update(cx, |input, cx| input.set_value("", window, cx));
-                            this.ask(Some(Form::Branch), window, cx);
-                        });
-                    }
-                });
+                let new = Self::new_branch_item(&panel);
                 branches.iter().fold(menu.scrollable(true).item(new).separator(), |menu, branch| {
                     let (panel, to) = (panel.clone(), branch.clone());
                     let here = !branch.remote && current.as_ref() == Some(&branch.name);
@@ -305,7 +323,10 @@ impl GitPanel {
                     menu.item(item)
                 })
             });
-        let row = h_flex().gap_1().child(h_flex().flex_1().min_w_0().overflow_hidden().child(switch));
+        let row = h_flex()
+            .gap_1()
+            .child(h_flex().flex_1().min_w_0().overflow_hidden().child(switch))
+            .child(self.branch_menu(status, cx));
         if status.remote.is_none() {
             let connect = Button::new("git-remote").small().ghost().label(t(Msg::GitConnect)).disabled(self.busy());
             return row.child(connect.on_click(cx.listener(|this, _, window, cx| {
@@ -322,6 +343,58 @@ impl GitPanel {
         )
     }
 
+    /// Everything else that can be done with branches.
+    fn branch_menu(&self, status: &Status, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (current, panel) = (status.branch.clone(), cx.entity().downgrade());
+        let here = |branch: &&Branch| branch.remote || current.as_ref() != Some(&branch.name);
+        let others: Vec<_> = status.branches.iter().filter(here).cloned().collect();
+        let locals: Vec<_> = others.iter().filter(|branch| !branch.remote).cloned().collect();
+        Button::new("git-branches")
+            .small()
+            .ghost()
+            .icon(IconName::Ellipsis)
+            .tooltip(t(Msg::GitBranches))
+            .disabled(self.busy() || status.merging || status.empty)
+            .dropdown_menu(move |menu, window, cx| {
+                let list = |branches: &[Branch], event: fn(Branch) -> GitEvent| {
+                    let (branches, panel) = (branches.to_vec(), panel.clone());
+                    move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                        branches.iter().fold(menu.scrollable(true), |menu, branch| {
+                            let (panel, branch) = (panel.clone(), branch.clone());
+                            menu.item(PopupMenuItem::new(branch.name.clone()).on_click(move |_, _, cx| {
+                                let _ = panel.update(cx, |_, cx| cx.emit(event(branch.clone())));
+                            }))
+                        })
+                    }
+                };
+                let mut menu = menu.item(Self::new_branch_item(&panel));
+                if !others.is_empty() {
+                    menu = menu.submenu(t(Msg::GitMergeInto), window, cx, list(&others, GitEvent::Merge));
+                }
+                if !locals.is_empty() {
+                    let delete = list(&locals, |branch| GitEvent::DeleteBranch(branch.name));
+                    menu = menu.submenu(t(Msg::GitDeleteBranch), window, cx, delete);
+                }
+                menu
+            })
+    }
+
+    fn new_branch_item(panel: &WeakEntity<Self>) -> PopupMenuItem {
+        let panel = panel.clone();
+        PopupMenuItem::new(t(Msg::GitNewBranch)).on_click(move |_, window, cx| {
+            let _ = panel.update(cx, |this, cx| {
+                this.branch.update(cx, |input, cx| input.set_value("", window, cx));
+                this.ask(Some(Form::Branch), window, cx);
+            });
+        })
+    }
+
+    /// Asks for the address of a repository to clone.
+    pub fn ask_clone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.url.update(cx, |input, cx| input.set_value("", window, cx));
+        self.ask(Some(Form::Clone), window, cx);
+    }
+
     fn form(&self, form: Form, cx: &mut Context<Self>) -> impl IntoElement {
         let value = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
         let muted = cx.theme().muted_foreground;
@@ -330,6 +403,7 @@ impl GitPanel {
                 (Msg::GitIdentityHint, vec![&self.name, &self.email], vec![value(&self.name), value(&self.email)])
             }
             Form::Branch => (Msg::GitBranchHint, vec![&self.branch], vec![value(&self.branch)]),
+            Form::Clone => (Msg::GitCloneHint, vec![&self.url], vec![value(&self.url)]),
             Form::Remote => (Msg::GitRemoteHint, vec![&self.url], vec![value(&self.url)]),
         };
         let ready = !self.busy() && values.iter().all(|value| !value.is_empty());
@@ -338,6 +412,7 @@ impl GitPanel {
                 cx.emit(match form {
                     Form::Identity => GitEvent::Identity(values[0].clone(), values[1].clone()),
                     Form::Remote => GitEvent::Connect(values[0].clone()),
+                    Form::Clone => GitEvent::Clone(values[0].clone()),
                     Form::Branch => GitEvent::NewBranch(values[0].clone()),
                 });
             }),
@@ -521,27 +596,36 @@ impl Panel for GitPanel {
 impl Render for GitPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
-        let say = |text: String, button: Option<Button>, progress: Option<AnyElement>| {
+        let form = self.form.filter(|form| *form == Form::Clone);
+        let clone = Button::new("git-clone").small().label(t(Msg::GitClone)).disabled(self.busy());
+        let clone = clone.on_click(cx.listener(|this, _, window, cx| this.ask_clone(window, cx)));
+        // Without a repository here, the user may want one from elsewhere
+        let clone = (form.is_none() && matches!(self.state, State::NoFolder | State::NoRepo)).then_some(clone);
+        let form = form.map(|form| self.form(form, cx).into_any_element());
+        let progress = self.progress(cx);
+        let say = |text: String, button: Option<Button>| {
+            let buttons = button.map(|button| button.primary()).into_iter().chain(clone);
             v_flex()
                 .p_3()
                 .gap_2()
                 .text_sm()
                 .child(div().text_color(muted).child(text))
-                .children(button.map(|button| h_flex().child(button.primary())))
+                .child(h_flex().flex_wrap().gap_2().children(buttons))
+                .children(form)
                 .children(progress)
                 .into_any_element()
         };
         let content = match self.state.clone() {
-            State::NoFolder => say(t(Msg::FilesEmpty).to_owned(), None, None),
+            State::NoFolder => say(t(Msg::FilesEmpty).to_owned(), None),
             State::NoRepo => {
                 let button = self.button("git-init", t(Msg::GitInit), || GitEvent::Init, cx);
-                say(t(Msg::GitNoRepo).to_owned(), Some(button), self.progress(cx))
+                say(t(Msg::GitNoRepo).to_owned(), Some(button))
             }
             State::NotAllowed(repo) => {
                 let button = self.button("git-allow", t(Msg::GitAllow), || GitEvent::Allow, cx);
-                say(fill(t(Msg::GitNotAllowed), &[("path", &repo.root.display())]), Some(button), None)
+                say(fill(t(Msg::GitNotAllowed), &[("path", &repo.root.display())]), Some(button))
             }
-            State::Failed(why) => say(why, None, None),
+            State::Failed(why) => say(why, None),
             State::Ready(_, status) => self.ready_view(&status, cx),
         };
         v_flex().size_full().track_focus(&self.focus).child(content)

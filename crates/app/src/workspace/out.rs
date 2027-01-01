@@ -326,6 +326,7 @@ pub(super) fn commands(element: Div, workspace: WeakEntity<Workspace>, main: Any
         .on(|this, _: &ShowInPdf, window, cx| this.show_in_pdf(window, cx))
         .on(|this, _: &PreviewPicture, window, cx| this.preview_picture(window, cx))
         .on(|this, _: &CheckUpdate, window, cx| this.check_update(window, cx))
+        .on(|this, _: &CloneRepository, window, cx| this.ask_clone(window, cx))
         .on(|this, _: &FindInFiles, window, cx| this.find_in_files(window, cx))
         .on(|this, _: &ShowGit, window, cx| this.show_git(window, cx))
         .on(|this, _: &ShowHistory, window, cx| this.show_history(window, cx))

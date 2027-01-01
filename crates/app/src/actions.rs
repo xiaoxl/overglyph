@@ -71,6 +71,8 @@ actions!(
         FindInFiles,
         /// Opens the Git panel.
         ShowGit,
+        /// Clones a Git repository.
+        CloneRepository,
         /// Looks for a newer version.
         CheckUpdate,
         /// Lists the earlier versions of the current file.
@@ -240,6 +242,7 @@ pub fn set_menus(cx: &mut App) {
                         .disabled(recent.is_empty()),
                 ),
                 item(Msg::CommandAddReference, &AddReference),
+                item(Msg::CommandCloneRepository, &CloneRepository),
                 sep(),
                 item(Msg::CommandSave, &Save),
                 item(Msg::CommandSaveAs, &SaveAs),
