@@ -538,7 +538,7 @@ pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
             for file in index.paths.iter().filter(fits).filter(|file| path != Some(file)) {
                 let Some(from) = from else { break };
                 // With a folder typed, the user is going there step by step
-                let short = Some(file).filter(|_| language == Language::Latex && !typed.contains('/'));
+                let short = (language == Language::Latex && !typed.contains('/')).then_some(file);
                 let short = short.and_then(|file| found_as(file, folders, &index.paths));
                 let name = short.unwrap_or_else(|| relative(from, file));
                 // By convention `\input` leaves out .tex

@@ -193,7 +193,7 @@ pub struct Typesetter {
     /// Only the `.tex` Quarto generates is wanted, no typesetting.
     pub(crate) capture: Option<Capture>,
     /// Whether swapping the text is reliable for this document (file, format, settings).
-    pub(crate) proven: Option<((PathBuf, String, String), bool)>,
+    pub(crate) proven: Option<((PathBuf, String, String, crate::Tool), bool)>,
     /// The `.tex` of the document being rendered, spelled the way the user opened it.
     pub(crate) tex: PathBuf,
     /// Which generation the last render used.

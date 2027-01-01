@@ -221,7 +221,7 @@ impl Typesetter {
             return None;
         }
         *step = "filling the output back in";
-        let filled = self.convert(&input, &to, &vars, Some(&record), None, cancel).ok().filter(|_| same())?.1;
+        let filled = self.convert(Tool::Q2, &input, &to, &vars, Some(&record), None, cancel).ok().filter(|_| same())?.1;
         *step = "the LaTeX is not the same";
         record.check(std::str::from_utf8(&tex).ok()?, std::str::from_utf8(&filled).ok()?)?;
         record.save(&out, input.parent()?).ok()
@@ -424,8 +424,9 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
         if let Some(to) = to {
             command.args(["--to", to]);
         }
-        // Quarto 1 starts R even when no code is run, and it can't tell which parts are code, so this is no use there
-        if let Some(hook) = hook.filter(|_| tool == Tool::Q2) {
+        // Quarto 1 starts R even when no code is run, and it can't tell which parts are code, so there it can only
+        // replace the text
+        if let Some(hook) = hook.filter(|hook| tool == Tool::Q2 || hook.text.is_some()) {
             hook.add(&mut command);
         }
         if let Some(to) = to

@@ -13,10 +13,12 @@ use std::time::UNIX_EPOCH;
 use serde_json::{Value, json};
 
 use crate::parts::{self, Parts, front, included};
-use crate::{Vars, preview};
+use crate::{Tool, Vars, preview};
 
 /// The filter that exports the structure and puts the results back.
 pub(crate) const FILTER: &str = include_str!("fill.lua");
+/// The one for Quarto 1, which only replaces the text.
+pub(crate) const TEXT_FILTER: &str = include_str!("quarto1.lua");
 
 /// A group of adjacent code cells and their output.
 #[derive(Debug, Clone, PartialEq)]
@@ -430,9 +432,11 @@ pub(crate) struct Draft {
 
 impl Draft {
     /// Returns `None` if it cannot be typeset correctly without saving.
-    pub fn new(input: &Path, text: &str) -> Option<Self> {
+    pub fn new(input: &Path, text: &str, tool: Tool) -> Option<Self> {
         // Bibliography and styles are outside the text, so the filter cannot replace them
-        const TEXTS: [&str; 7] = ["title", "subtitle", "author", "date", "abstract", "keywords", "thanks"];
+        const TEXTS: [&str; 7] = ["title", "subtitle", "abstract", "author", "date", "keywords", "thanks"];
+        // Quarto 1 has already worked on the others before the filter gets its turn
+        let texts = if tool == Tool::Quarto1 { &TEXTS[..3] } else { &TEXTS };
         let (head, body) = front(text);
         let mut codes = vec![];
         collect(input, input, body, &mut codes, 0)?;
@@ -440,7 +444,7 @@ impl Draft {
             return None;
         }
         let parts = Some(Parts::new(input, text)).filter(|parts| parts.whole)?;
-        Some(Self { settings: settings(head, &TEXTS), parts, runs: !codes.is_empty() })
+        Some(Self { settings: settings(head, texts), parts, runs: !codes.is_empty() })
     }
 }
 

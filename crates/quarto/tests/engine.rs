@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use host::process::Cancel;
 use overglyph_quarto::engine::Typesetter;
-use overglyph_quarto::{Output, Setup, Vars, run};
+use overglyph_quarto::{Output, Setup, Tool, Vars, prefer, run};
 use overglyph_tex::quicktex::Why;
 
 fn has(program: &str) -> bool {
@@ -224,10 +224,20 @@ fn quarto_uses_tex_live() {
 /// Unsaved text is typeset too: the document on disk is left alone, and so is the PDF while something is half-written.
 #[test]
 fn unsaved_text_is_typeset() {
-    use overglyph_quarto::{Later, Live};
-    if !has("q2") || !has("lualatex") {
-        return;
+    if has("q2") && has("lualatex") {
+        write_unsaved(Tool::Q2);
     }
+}
+
+#[test]
+fn quarto_1_typesets_unsaved_text() {
+    if has("quarto") && has("lualatex") {
+        write_unsaved(Tool::Quarto1);
+    }
+}
+
+fn write_unsaved(tool: Tool) {
+    use overglyph_quarto::{Later, Live};
     let dir = tempfile::tempdir().unwrap();
     let mut typesetter =
         Typesetter::new(Path::new(env!("CARGO_BIN_EXE_quarto-tex-stand-in")), &dir.path().join("cache")).unwrap();
@@ -251,7 +261,8 @@ fn unsaved_text_is_typeset() {
     };
     let saved = doc("Old", "Before.");
     fs::write(&file, &saved).unwrap();
-    let (vars, cancel) = (Vars::new(), Cancel::default());
+    let (mut vars, cancel) = (Vars::new(), Cancel::default());
+    prefer(&mut vars, Some(tool));
     let save = |typesetter: &mut Typesetter| {
         let setup = Setup { execute: true, vars: &vars, typesetter: Some(typesetter) };
         let output = run(&file, Some("pdf"), setup, &cancel).unwrap();
@@ -299,6 +310,10 @@ fn unsaved_text_is_typeset() {
     let settings = new.replace("format: pdf", "format: pdf\ntoc: true");
     assert!(matches!(live(&mut typesetter, &settings), Live::Later(Later::Save)));
     assert!(matches!(live(&mut typesetter, &doc("New", "Again.")), Live::Made { .. }));
+    if tool == Tool::Quarto1 {
+        let code = doc("New", "Again.") + "\n```{python}\n1 + 1\n```\n";
+        assert!(matches!(live(&mut typesetter, &code), Live::Later(Later::Save)), "一代跑代码要等存盘");
+    }
 
     // After saving it is the same as when unsaved, and typing can go on
     fs::write(&file, doc("New", "Again.")).unwrap();

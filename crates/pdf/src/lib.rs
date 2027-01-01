@@ -151,7 +151,8 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
     // Pages whose text has not been sent yet
     let mut unread: Vec<bool> = vec![true; pages.len()];
     // Where each page has pictures, and whether they are photos once that is known
-    let pictures: RefCell<HashMap<usize, Vec<(Area, Option<bool>)>>> = RefCell::default();
+    type Pictures = Vec<(Area, Option<bool>)>;
+    let pictures: RefCell<HashMap<usize, Pictures>> = RefCell::default();
     let mut outlined = false;
     let read = |index: usize, unread: &mut Vec<bool>| {
         if std::mem::replace(&mut unread[index], false) {
