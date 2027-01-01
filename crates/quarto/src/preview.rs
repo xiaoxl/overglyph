@@ -194,6 +194,7 @@ impl Runner {
             if tool == Tool::Q2 {
                 std::fs::create_dir_all(&self.data).map_err(Failure::Io)?;
                 command.arg("--data-dir").arg(&self.data);
+                crate::jupyter::apply(&mut command);
             }
             if let Some(to) = &self.to {
                 command.args(["--to", to]);

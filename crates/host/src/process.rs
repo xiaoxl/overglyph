@@ -244,6 +244,14 @@ fn run_to_end(mut command: Command, paced: bool, cancel: &Cancel) -> Result<(boo
     Ok((ok, output))
 }
 
+/// Keeps a console program started by a program without one from opening a window. Only needed on Windows.
+pub fn hide(command: &mut Command) {
+    #[cfg(windows)]
+    own_group(command);
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 #[cfg(windows)]
 fn own_group(command: &mut Command) {
     std::os::windows::process::CommandExt::creation_flags(command, NO_WINDOW);

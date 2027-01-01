@@ -16,12 +16,12 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 use std::{env, fs, thread};
 
-use host::process::Cancel;
+use host::process::{self, Cancel};
 use host::tools;
 use overglyph_tex::quicktex::{Engine, Job, Keep, Mode, Session, Why};
 
 use crate::cells::Record;
-use crate::{Pending, Tool};
+use crate::{Pending, Tool, jupyter};
 
 /// How the stand-in finds us, and the real engine.
 const ADDRESS: &str = "OVERGLYPH_TEX";
@@ -64,6 +64,9 @@ pub fn stand_in() -> Option<i32> {
     let mut args = env::args_os();
     let name = args.next().map(PathBuf::from)?;
     let name = name.file_stem()?.to_str()?.to_lowercase();
+    if name == jupyter::NAME {
+        return Some(jupyter::stand_in(&args.collect::<Vec<_>>()));
+    }
     let engine = ENGINES.iter().any(|(engine, _)| *engine == name);
     if !engine && !COMPANIONS.contains(&name.as_str()) {
         let _ = READY.set(());
@@ -78,8 +81,10 @@ pub fn stand_in() -> Option<i32> {
         _ => {}
     }
     let Some(real) = find(&name, &path) else { return Some(1) };
-    let real = Command::new(real).args(&args).env("PATH", path).env_remove(ADDRESS).env_remove(REAL_PATH).status();
-    Some(real.ok().and_then(|status| status.code()).unwrap_or(1))
+    let mut real = Command::new(real);
+    process::hide(&mut real);
+    let real = real.args(&args).env("PATH", path).env_remove(ADDRESS).env_remove(REAL_PATH);
+    Some(real.status().ok().and_then(|status| status.code()).unwrap_or(1))
 }
 
 /// Where the real program is. On Windows `tlmgr` is a `.bat`.
@@ -88,6 +93,42 @@ pub(crate) fn find(name: &str, path: &OsStr) -> Option<PathBuf> {
     let folders: Vec<_> = env::split_paths(path).collect();
     let files = folders.iter().flat_map(|folder| ends.iter().map(move |end| folder.join(format!("{name}{end}"))));
     files.into_iter().find(|file| file.is_file())
+}
+
+/// The `PATH` that `command` will get.
+pub(crate) fn path_of(command: &Command) -> OsString {
+    let set = command.get_envs().find(|(name, _)| name.eq_ignore_ascii_case("PATH"));
+    let path = set.and_then(|(_, path)| path).map(OsString::from).or_else(tools::path);
+    path.or_else(|| env::var_os("PATH")).unwrap_or_default()
+}
+
+/// The folder in `cache` for stand-ins of this kind. After a program update they must be replaced too, so it gets a new
+/// one.
+pub(crate) fn folder(program: &Path, cache: &Path, kind: &str) -> io::Result<PathBuf> {
+    let made = fs::metadata(program)?.modified()?.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    let folder = cache.join(format!("{kind}-{}", made.as_millis()));
+    if folder.is_dir() {
+        return Ok(folder);
+    }
+    fs::create_dir_all(&folder)?;
+    for old in fs::read_dir(cache)?.flatten().map(|entry| entry.path()) {
+        let ours = old.file_name().is_some_and(|name| name.to_string_lossy().starts_with(&format!("{kind}-")));
+        if ours && old != folder {
+            // Ones in use can't be deleted; leave them for next time
+            let _ = fs::remove_dir_all(old);
+        }
+    }
+    Ok(folder)
+}
+
+/// Puts a stand-in called `name` there, unless it is there already.
+pub(crate) fn put(program: &Path, folder: &Path, name: &str) -> io::Result<()> {
+    let to = folder.join(format!("{name}{}", env::consts::EXE_SUFFIX));
+    if to.exists() {
+        return Ok(());
+    }
+    // Another window may be putting it there at the same time
+    link(program, &to).or_else(|e| if to.exists() { Ok(()) } else { Err(e) })
 }
 
 /// Asks Overglyph to typeset. If it exits, the connection drops too.
@@ -182,17 +223,7 @@ impl Typesetter {
 
     /// `program` is a program that calls [`stand_in`] at startup; its stand-ins go in `cache`.
     pub fn new(program: &Path, cache: &Path) -> io::Result<Self> {
-        let made = fs::metadata(program)?.modified()?.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
-        // After a program update the stand-ins must be replaced too
-        let folder = cache.join(format!("engines-{}", made.as_millis()));
-        fs::create_dir_all(&folder)?;
-        for old in fs::read_dir(cache)?.flatten().map(|entry| entry.path()) {
-            let ours = old.file_name().is_some_and(|name| name.to_string_lossy().starts_with("engines-"));
-            if ours && old != folder {
-                // Ones in use can't be deleted; leave them for next time
-                let _ = fs::remove_dir_all(old);
-            }
-        }
+        let folder = folder(program, cache, "engines")?;
         Ok(Self {
             program: program.to_owned(),
             folder,
@@ -315,8 +346,7 @@ impl Typesetter {
                 }
             }
             match (real.is_some(), to.exists()) {
-                // Another window may be putting it there at the same time
-                (true, false) => link(&self.program, &to).or_else(|e| if to.exists() { Ok(()) } else { Err(e) })?,
+                (true, false) => put(&self.program, &self.folder, name)?,
                 (false, true) => fs::remove_file(&to)?,
                 _ => {}
             }
@@ -328,9 +358,7 @@ impl Typesetter {
     fn listen(&self, command: &mut Command, key: &str) -> io::Result<TcpListener> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
-        let set = command.get_envs().find(|(name, _)| name.eq_ignore_ascii_case("PATH"));
-        let path = set.and_then(|(_, path)| path).map(OsString::from).or_else(tools::path);
-        let path = path.or_else(|| env::var_os("PATH")).unwrap_or_default();
+        let path = path_of(command);
         self.arrange(&path)?;
         let all = env::join_paths([self.folder.clone()].into_iter().chain(env::split_paths(&path)));
         let (all, port) = (all.map_err(io::Error::other)?, listener.local_addr()?.port());

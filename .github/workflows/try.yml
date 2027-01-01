@@ -1,4 +1,4 @@
-# Tries something out on real Windows; runs whenever this file changes. This time: the engine kept for saving.
+# Tries something out on real Windows; runs whenever this file changes. This time: remembering what Jupyter says.
 name: Try
 
 on:
@@ -51,19 +51,29 @@ jobs:
             if ($n -eq 5) { throw "packages were not installed" }
             Start-Sleep 10
           }
+      - name: q2 and Python
+        shell: pwsh
+        run: |
+          pip install -q quarto2==2.0.56 jupyter matplotlib 2>&1 | Select-Object -Last 3
+          q2 --version; python --version
+          curl.exe -fsSL -o pandoc.zip https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-windows-x86_64.zip
+          7z x pandoc.zip -oC:/pandoc -y | Select-Object -Last 1
+          $exe = (Get-ChildItem C:/pandoc -Recurse -Filter pandoc.exe | Select-Object -First 1)
+          if (-not $exe) { throw "no pandoc" }
+          $exe.DirectoryName >> $env:GITHUB_PATH
       - name: Run
         shell: pwsh
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
         run: |
-          cargo build -q -p quicktex --example rush
-          $busy = [Environment]::ProcessorCount * 2; "busy threads: $busy"
-          foreach ($case in @("lualatex", 0, 4, 1), @("lualatex", $busy, 5, 1), @("pdflatex", $busy, 5, 1), @("xelatex", $busy, 4, 1), @("lualatex", $busy, 4, 15)) {
-            foreach ($spare in "none", "spare") {
-              "==== $case $spare"
-              target/debug/examples/rush.exe @case $spare
-            }
-          }
-          "==== tests"
+          cargo test -q -p overglyph-quarto -p quicktex --no-run
+          "==== jupyter"
+          cargo test --no-fail-fast -p overglyph-quarto --test jupyter -- --nocapture --test-threads 1
+          $one = $LASTEXITCODE
+          "==== quarto"
+          cargo test --no-fail-fast -p overglyph-quarto --lib --test engine -- --test-threads 1
+          $two = $LASTEXITCODE
+          "==== quicktex"
           cargo test --no-fail-fast -p quicktex -- --test-threads 2
-          "exit $LASTEXITCODE"; exit $LASTEXITCODE
+          $all = $one + $two + $LASTEXITCODE
+          "exit $all"; exit $all

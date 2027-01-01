@@ -1943,17 +1943,25 @@ async fn shows_the_contents_of_a_pdf(cx: &mut TestAppContext) {
     let source = "\\documentclass{article}\\usepackage{hyperref}\\begin{document}\n\\section{One}a\\newpage\\subsection{Two}b\\newpage c\\newpage d\n\\end{document}";
     let path = app.file("a.tex", source);
     for _ in 0..2 {
-        std::process::Command::new("lualatex")
+        let made = std::process::Command::new("lualatex")
             .args(["-interaction=batchmode", "a.tex"])
             .current_dir(app.dir.path())
             .output()
             .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stdout));
     }
     app.open(cx, &[&path.with_extension("pdf")]);
     settle(cx);
-    settle(cx);
     let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
-    let titles = pdf.read_with(cx, |pdf, _| pdf.outline().iter().map(|e| e.title.clone()).collect::<Vec<_>>());
+    let titles = |cx: &mut TestAppContext| {
+        pdf.read_with(cx, |pdf, _| pdf.outline().iter().map(|e| e.title.clone()).collect::<Vec<_>>())
+    };
+    // On a busy machine, reading the file takes a while
+    let begun = std::time::Instant::now();
+    while titles(cx).is_empty() && begun.elapsed() < Duration::from_secs(20) {
+        settle(cx);
+    }
+    let titles = titles(cx);
     assert_eq!(titles, ["One", "Two"]);
     pdf.update(cx, |pdf, cx| pdf.toggle_outline(cx));
     cx.run_until_parked();
