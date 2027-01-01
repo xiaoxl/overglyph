@@ -96,8 +96,8 @@ jobs:
             cargo test @arguments 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch "Compiling|Download" }
             if ($LASTEXITCODE) { $script:failed += $name }
           }
-          Tests "a single picture" @("-p", "quicktex", "--test", "real", "draws_one_picture", "--", "--nocapture")
           Tests "a single picture in the window" @("-p", "overglyph", "--test", "window", "previews_one_picture")
+          Tests "a single picture" @("-p", "quicktex", "--test", "real", "picture", "--", "--nocapture")
           Tests "updating" @("-p", "host", "update")
           Tests "updating in the window" @("-p", "overglyph", "--test", "window", "updates_itself")
           $env:OVERGLYPH_UPDATES = "http://127.0.0.1:8123"

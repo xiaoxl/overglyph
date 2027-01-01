@@ -339,11 +339,18 @@ impl Sketcher {
         let (standby, plan) = match waiting.zip(plan) {
             Some(found) => found,
             None => {
-                let Some(standby) = Standby::prepare(&self.job, &seen, None, files.clone(), cancel).map_err(failure)?
-                else {
-                    return Ok(Drawn::Unable);
-                };
-                let Some(plan) = standby.fits(&self.job, &now_files) else { return Ok(Drawn::Unable) };
+                // The first time a font is used, LuaLaTeX writes its own file about it while starting, which makes that
+                // engine look outdated. The next one only reads it
+                let mut found = None;
+                for _ in 0..2 {
+                    let standby = Standby::prepare(&self.job, &seen, None, files.clone(), cancel).map_err(failure)?;
+                    let Some(standby) = standby else { return Ok(Drawn::Unable) };
+                    found = standby.fits(&self.job, &now_files).map(|plan| (standby, plan));
+                    if found.is_some() {
+                        break;
+                    }
+                }
+                let Some((standby, plan)) = found else { return Ok(Drawn::Unable) };
                 (standby, plan)
             }
         };

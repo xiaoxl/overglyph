@@ -951,6 +951,32 @@ fn draws_one_picture() {
     }
 }
 
+/// LuaLaTeX writes down what it finds out about a font the first time it is used.
+#[test]
+fn draws_a_picture_with_a_new_font() {
+    if !has("latexmk") || !has("lualatex") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.tex");
+    let text = "\\documentclass{article}\n\\begin{document}\n\\begin{pgfpicture}x\\end{pgfpicture}\n\\end{document}\n"
+        .replace(
+            "\n\\begin{document}",
+            "\n\\usepackage{pgf}\\font\\new{file:lmromandunh10-regular.otf}\n\\begin{document}",
+        );
+    write(&main, "main.tex", &text);
+    // A font that no other test uses, since they run at the same time
+    let cache = Command::new("kpsewhich").args(["-var-value", "TEXMFVAR"]).output().unwrap();
+    let cache = PathBuf::from(String::from_utf8_lossy(&cache.stdout).trim()).join("luatex-cache/generic/fonts/otl");
+    for end in ["lua", "luc"] {
+        let _ = std::fs::remove_file(cache.join(format!("lmromandunh10-regular.{end}")));
+    }
+    let mut sketcher = Sketcher::new(session(&main, Engine::LuaLatex).job(), None);
+    let sketch = Sketch::at(&main, &text, text.find("x\\end").unwrap()).unwrap();
+    let drawn = sketcher.draw(&sketch, Default::default(), &Cancel::default()).unwrap();
+    assert!(matches!(drawn, Drawn::Made(_)), "{drawn:?} {}", quicktex::notes::all().join("\n"));
+}
+
 /// The files in `dir` except in our own folders.
 fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
     let all = std::fs::read_dir(dir).unwrap().flatten().filter(|entry| entry.path().is_file());

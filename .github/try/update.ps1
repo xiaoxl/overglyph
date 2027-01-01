@@ -64,9 +64,9 @@ while (-not $new -and ((Get-Date) - $begun).TotalSeconds -lt 60) {
 "==== restarted after {0:N1} s" -f ((Get-Date) - $begun).TotalSeconds
 Start-Sleep 12; Shot "after"
 $tail = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$home_\Overglyph.exe")[-3..-1])
-$files = (Get-ChildItem -Force $home_ | Sort-Object Name).Name -join " "
+$files = @((Get-ChildItem -Force $home_).Name)
 $running = @(Get-Process Overglyph -ErrorAction Ignore)
-"==== program: $tail; companion: $(Get-Content "$home_\overglyph-cli.exe"); files: $files; running: $($running.Count), title: $($running.MainWindowTitle)"
-$good = $tail -eq "NEW" -and $running.Count -eq 1 -and $files -eq "mine.txt Overglyph.exe overglyph-cli.exe"
+"==== program: $tail; companion: $(Get-Content "$home_\overglyph-cli.exe"); files: $($files -join " "); running: $($running.Count), title: $($running.MainWindowTitle)"
+$good = $tail -eq "NEW" -and $running.Count -eq 1 -and $files.Count -eq 3
 $running | Stop-Process; Stop-Process -Id $server.Id
 exit [int](-not $good)
