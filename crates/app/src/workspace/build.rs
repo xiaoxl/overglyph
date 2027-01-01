@@ -37,6 +37,8 @@ struct Built {
     old: bool,
     /// 为什么完整地编译。
     why: Option<Why>,
+    /// Quarto 文档里的代码没有运行，用的是上次的输出。
+    reused: bool,
 }
 
 /// 没能开始，或者被取消。
@@ -61,7 +63,7 @@ impl From<quicktex::Output> for Built {
         let time = |path: &Option<PathBuf>| std::fs::metadata(path.as_ref()?).ok()?.modified().ok();
         let early = |(pdf, log): (SystemTime, SystemTime)| pdf + Duration::from_secs(1) < log;
         let old = !ok && time(&pdf).zip(time(&log)).is_none_or(early);
-        Built { ok, result: pdf, log, problems, sync: None, no_jupyter: false, old, why }
+        Built { ok, result: pdf, log, problems, sync: None, no_jupyter: false, old, why, reused: false }
     }
 }
 
@@ -82,7 +84,7 @@ fn render(
                 }
                 quarto::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
             })?;
-    let quarto::Output { ok, result, problems, sync, no_jupyter, .. } = output;
+    let quarto::Output { ok, result, problems, sync, no_jupyter, reused, .. } = output;
     Ok(Built {
         ok,
         result,
@@ -92,6 +94,7 @@ fn render(
         no_jupyter,
         old: !ok,
         why: typesetter.and_then(|typesetter| typesetter.why),
+        reused,
     })
 }
 
@@ -219,6 +222,7 @@ impl Workspace {
             && let Job::Quarto { path, .. } = &job
             && !quick(path)
             && self.active.as_ref().is_some_and(has_code)
+            && !self.code_is_known(&job, cx)
         {
             return;
         }
@@ -314,8 +318,6 @@ impl Workspace {
             let started = Instant::now();
             let (result, typesetter) = result.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                // 渲染时可能关掉了加速
-                this.typesetter = typesetter.filter(|_| Self::speeds_latex(cx));
                 // 已经有新的一次在等着，状态由它来改
                 if !cancel.cancelled() {
                     if let Some(path) = page.filter(|_| result.as_ref().is_ok_and(|r| r.ok)) {
@@ -324,12 +326,31 @@ impl Workspace {
                             Some(made) => this.rendered_pdfs.insert(path.clone(), made),
                             None => this.rendered_pdfs.remove(&path),
                         };
-                        this.render_time = Some((path, started.elapsed()));
+                        // 没有运行代码的，不知道代码要跑多久
+                        if !result.as_ref().is_ok_and(|r| r.reused) {
+                            this.render_time = Some((path, started.elapsed()));
+                        }
                     }
                     this.built(result, asked, started.elapsed(), window, cx);
                 }
             });
+            // 结果已经显示了，再把代码的输出记下来
+            let Some(mut typesetter) = typesetter else { return };
+            let learn = cx.background_spawn(async move {
+                typesetter.learn(&cancel);
+                typesetter
+            });
+            let typesetter = learn.await;
+            // 渲染时可能关掉了加速
+            let _ = this.update(cx, |this, cx| this.typesetter = Self::speeds_latex(cx).then_some(typesetter));
         });
+    }
+
+    /// 代码以前运行过，也没有改，渲染时不用再运行。
+    fn code_is_known(&self, job: &Job, cx: &App) -> bool {
+        let Job::Quarto { path, to: Some(to) } = job else { return false };
+        let text = self.active.as_ref().map(|tab| tab.read(cx).text(cx).to_string()).unwrap_or_default();
+        Self::speeds_latex(cx) && quarto::remembers(path, &text, to, &self.quarto_vars(path))
     }
 
     /// 前面的停下以后做这件事；做完了，看这期间有没有别的要做。
@@ -546,7 +567,7 @@ impl Workspace {
                         let time = started.elapsed();
                         let slow = this.learn_time(&main, time);
                         this.rest_after(&main, ready);
-                        this.spent = Some(Spent { time, saved: false, old: false, why: None, slow });
+                        this.spent = Some(Spent { time, saved: false, old: false, why: None, slow, reused: false });
                         this.problems.update(cx, |list, cx| list.set(output.problems, output.log, cx));
                         this.mark_faults(&this.tabs, cx);
                         if let Some(pdf) = output.pdf {
@@ -712,7 +733,7 @@ impl Workspace {
         self.build = if output.ok { BuildState::Done } else { BuildState::Failed };
         let main = self.main.clone().filter(|_| latex && output.why.is_none());
         let slow = main.and_then(|main| self.learn_time(&main, time));
-        self.spent = Some(Spent { time, saved: true, old: output.old, why: output.why, slow });
+        self.spent = Some(Spent { time, saved: true, old: output.old, why: output.why, slow, reused: output.reused });
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
         self.mark_faults(&self.tabs, cx);

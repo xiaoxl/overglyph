@@ -19,12 +19,19 @@ use host::process::Cancel;
 use host::tools;
 use overglyph_tex::quicktex::{Engine, Job, Mode, Session, Why};
 
+use crate::Pending;
+use crate::cells::Record;
+
 /// 替身靠它们找到我们，以及真的引擎。
 const ADDRESS: &str = "OVERGLYPH_TEX";
 const REAL_PATH: &str = "OVERGLYPH_TEX_PATH";
 
 const ENGINES: [(&str, Engine); 3] =
     [("lualatex", Engine::LuaLatex), ("xelatex", Engine::XeLatex), ("pdflatex", Engine::PdfLatex)];
+
+/// 我们的回答：排好了；不用排了，这次渲染已经没有用。别的都是请用真的引擎。
+const DONE: &str = "done";
+const STOP: &str = "stop";
 
 /// q2 只在 `tlmgr` 旁边找引擎，所以它们也要有替身。我们不插手，原样交给真的程序。
 const COMPANIONS: [&str; 11] = [
@@ -61,8 +68,10 @@ pub fn stand_in() -> Option<i32> {
     // 没有说找谁，也不能打开窗口
     let (Some(address), Some(path)) = (env::var(ADDRESS).ok(), env::var_os(REAL_PATH)) else { return Some(1) };
     let args: Vec<OsString> = args.collect();
-    if engine && ask(&address, &name, &args).unwrap_or(false) {
-        return Some(0);
+    match if engine { ask(&address, &name, &args) } else { None }.as_deref() {
+        Some(DONE) => return Some(0),
+        Some(STOP) => return Some(1),
+        _ => {}
     }
     let Some(real) = find(&name, &path) else { return Some(1) };
     let real = Command::new(real).args(&args).env("PATH", path).env_remove(ADDRESS).env_remove(REAL_PATH).status();
@@ -78,7 +87,7 @@ fn find(name: &str, path: &OsStr) -> Option<PathBuf> {
 }
 
 /// 请 Overglyph 来排。它退出了，连接也就断了。
-fn ask(address: &str, name: &str, args: &[OsString]) -> Option<bool> {
+fn ask(address: &str, name: &str, args: &[OsString]) -> Option<String> {
     let (port, key) = address.split_once(' ')?;
     let folder = env::current_dir().ok()?;
     let mut words = vec![key, name, folder.to_str()?];
@@ -90,7 +99,7 @@ fn ask(address: &str, name: &str, args: &[OsString]) -> Option<bool> {
     stream.shutdown(Shutdown::Write).ok()?;
     let mut answer = String::new();
     stream.read_to_string(&mut answer).ok()?;
-    Some(answer == "done")
+    Some(answer)
 }
 
 /// 替身问的。
@@ -124,7 +133,15 @@ pub struct Typesetter {
     folder: PathBuf,
     session: Option<Session>,
     /// 上次排好的 `.tex`。Quarto 会连着排几遍，内容没变就不用再排。
-    last: Option<(PathBuf, Vec<u8>)>,
+    pub(crate) last: Option<(PathBuf, Vec<u8>)>,
+    /// 这次没有运行代码，用的是以前的记录。
+    pub(crate) record: Option<Record>,
+    /// 只想看 Quarto 生成的 `.tex`，不用排。
+    pub(crate) probe: Option<Vec<u8>>,
+    /// 记录用不上，这次渲染不算。
+    pub(crate) broken: bool,
+    /// 刚运行过代码，还没有记下来。
+    pub(crate) pending: Option<Pending>,
     /// 总是完整地编译。
     pub full: bool,
     /// 为什么完整地编译；`None` 时最近一次用的是等着的引擎。
@@ -151,7 +168,18 @@ impl Typesetter {
                 let _ = fs::remove_dir_all(old);
             }
         }
-        Ok(Self { program: program.to_owned(), folder, session: None, last: None, full: false, why: None })
+        Ok(Self {
+            program: program.to_owned(),
+            folder,
+            session: None,
+            last: None,
+            record: None,
+            probe: None,
+            broken: false,
+            pending: None,
+            full: false,
+            why: None,
+        })
     }
 
     /// 提前要准备的都准备好了，给测试和测速度用。
@@ -162,27 +190,43 @@ impl Typesetter {
     /// 排这一份，把结果放在 `.tex` 旁边。做不好就是 `false`，由真的引擎来。
     fn typeset(&mut self, request: Request, cancel: &Cancel) -> Option<()> {
         let Request { engine, main } = request;
-        let text = fs::read(&main).ok()?;
+        let job = job(&main, Some(engine))?;
+        let mut text = fs::read(&main).ok()?;
+        let put = || {
+            for end in ["pdf", "log", "synctex.gz"] {
+                let made = job.folder().join(main.file_name()?).with_extension(end);
+                if let Err(e) = fs::copy(made, main.with_extension(end))
+                    && (end != "synctex.gz" || e.kind() != io::ErrorKind::NotFound)
+                {
+                    return None;
+                }
+            }
+            Some(())
+        };
+        if let Some(probe) = &mut self.probe {
+            *probe = text;
+            return put();
+        }
         if self.last.as_ref().is_some_and(|(last, same)| *last == main && *same == text) {
-            return Some(());
+            return put();
         }
         self.last = None;
-        let stem = main.file_stem()?.to_str()?;
-        let job = Job { out: format!(".quarto/overglyph/{stem}"), ..Job::new(main.clone(), Some(engine)) };
+        if let Some(record) = &self.record {
+            let whole = std::str::from_utf8(&text).ok().and_then(|tex| record.complete(tex));
+            self.broken = whole.is_none();
+            text = whole?.into_bytes();
+            fs::write(&main, &text).ok()?;
+        }
         fs::create_dir_all(job.folder()).ok()?;
         let session = self.session.take().filter(|session| *session.job() == job);
-        let mut session = session.unwrap_or_else(|| Session::resume(job));
+        let mut session = session.unwrap_or_else(|| Session::resume(job.clone()));
         let mut made = None;
         let mode = if self.full { Mode::Full } else { Mode::Quick };
         let built = session.build(mode, true, cancel, &mut |output| made = Some(output));
         self.session = Some(session);
         built.ok()?;
-        let output = made.filter(|output| output.ok && output.last)?;
-        let pdf = output.pdf?;
-        for (from, end) in [(Some(&pdf), "pdf"), (output.log.as_ref(), "log")] {
-            fs::copy(from?, main.with_extension(end)).ok()?;
-        }
-        let _ = fs::copy(pdf.with_extension("synctex.gz"), main.with_extension("synctex.gz"));
+        let output = made.filter(|output| output.ok && output.last && output.pdf.is_some())?;
+        put()?;
         self.why = output.why;
         self.last = Some((main, text));
         Some(())
@@ -197,6 +241,7 @@ impl Typesetter {
     ) -> T {
         self.last = None;
         self.why = None;
+        self.broken = false;
         let key = key();
         let Ok(listener) = self.listen(&mut command, &key) else { return work(command) };
         thread::scope(|scope| {
@@ -247,13 +292,20 @@ impl Typesetter {
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         let mut text = String::new();
         (&mut stream).take(1 << 20).read_to_string(&mut text)?;
-        if let Some(request) = Request::read(&text, key)
-            && self.typeset(request, cancel).is_some()
-        {
-            stream.write_all(b"done")?;
+        let Some(request) = Request::read(&text, key) else { return Ok(()) };
+        if self.typeset(request, cancel).is_some() {
+            stream.write_all(DONE.as_bytes())?;
+        } else if self.broken {
+            stream.write_all(STOP.as_bytes())?;
         }
         Ok(())
     }
+}
+
+/// 怎么排 Quarto 写出来的这个 `.tex`。输出放在 `.quarto` 里，不和项目自己的输出文件夹撞上。
+pub(crate) fn job(tex: &Path, engine: Option<Engine>) -> Option<Job> {
+    let out = format!(".quarto/overglyph/{}", tex.file_stem()?.to_str()?);
+    Some(Job { out, ..Job::new(tex.to_owned(), engine) })
 }
 
 /// 别的程序猜不到的一串字，免得它们来找我们编译。

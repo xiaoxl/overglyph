@@ -6134,6 +6134,7 @@ dependencies = [
  "host",
  "overglyph-core",
  "overglyph-tex",
+ "serde_json",
  "similar",
  "tempfile",
 ]

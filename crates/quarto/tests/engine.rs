@@ -72,3 +72,104 @@ fn quarto_uses_the_waiting_engine() {
     write("Good again.");
     assert!(render(&file, Some(&mut typesetter)).ok);
 }
+
+fn runs(program: &str, args: &[&str]) -> bool {
+    let found = std::process::Command::new(program).args(args).output().is_ok_and(|said| said.status.success());
+    if !found {
+        eprintln!("没有 {program} {args:?}，跳过");
+    }
+    found
+}
+
+/// 有代码的文档：改文字不再运行代码，结果和运行过的一样；改了代码就重新运行。
+fn code_runs_once(lang: &str, [figure, hidden, table, output, shown]: [&str; 5]) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let mut typesetter = Typesetter::new(Path::new(env!("CARGO_BIN_EXE_quarto-tex-stand-in")), &cache).unwrap();
+    // q2 自己不支持有空格的名字
+    let file = dir.path().join("doc/cells.qmd");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let write = |words: &str, output: &str| {
+        let cell = |options: &str, code: &str| format!("```{{{lang}}}\n{options}{code}\n```\n\n");
+        let text = [
+            "---\ntitle: T\nformat:\n  pdf:\n    documentclass: article\n---\n\n".to_owned(),
+            format!("{words}\n\nSee @fig-a. Inline `{{{lang}}} 40 + 2` value.\n\n"),
+            cell("#| label: fig-a\n#| fig-cap: \"A *figure*\"\n#| echo: false\n", figure),
+            cell("#| include: false\n", hidden),
+            cell("#| label: tbl-b\n#| tbl-cap: \"A table\"\n", table),
+            format!("::: {{.callout-note}}\n{}:::\n\n", cell("#| output: asis\n", output)),
+            cell("#| eval: false\n", shown),
+            format!("```{lang}\nonly_shown()\n```\n\nEnd, {words}.\n"),
+        ];
+        fs::write(&file, text.concat()).unwrap();
+    };
+    let run = |typesetter: Option<&mut Typesetter>| {
+        let begun = Instant::now();
+        let setup = Setup { execute: true, vars: &Vars::new(), typesetter };
+        let output = run(&file, Some("pdf"), setup, &Cancel::default()).unwrap();
+        eprintln!("{lang} {:.2} 秒，沿用 {}", begun.elapsed().as_secs_f32(), output.reused);
+        assert!(output.ok, "{:?}", output.problems);
+        output
+    };
+    write("First words", output);
+    assert!(!run(Some(&mut typesetter)).reused);
+    let begun = Instant::now();
+    typesetter.learn(&Cancel::default());
+    eprintln!("记下来 {:.2} 秒", begun.elapsed().as_secs_f32());
+    typesetter.settle();
+
+    write("Other *words* and a list:\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nThen", output);
+    fs::remove_dir_all(dir.path().join("doc/cells_files")).ok();
+    let ours = run(Some(&mut typesetter));
+    assert!(ours.reused, "改文字不用运行代码");
+    assert!(ours.sync.is_some());
+    let ours = text(&ours.result.unwrap());
+    assert!(ours.contains("42") || ours.is_empty(), "{ours}");
+    assert_eq!(ours, text(&run(None).result.unwrap()), "和真正运行的一样");
+
+    // 改了代码
+    let changed = output.replace("bold", "other");
+    write("Other words", &changed);
+    assert!(!run(Some(&mut typesetter)).reused);
+    typesetter.learn(&Cancel::default());
+    write("Third words", &changed);
+    assert!(run(Some(&mut typesetter)).reused);
+    // 用户点的总是真的运行
+    typesetter.full = true;
+    assert!(!run(Some(&mut typesetter)).reused);
+}
+
+#[test]
+fn r_code_runs_once() {
+    if (has("q2") || has("quarto"))
+        && has("lualatex")
+        && runs("Rscript", &["-e", "stopifnot(requireNamespace('rmarkdown'))"])
+    {
+        code_runs_once(
+            "r",
+            [
+                "Sys.sleep(1); plot(1:3)",
+                "x <- 5; invisible(knitr::knit_meta_add(list(rmarkdown::latex_dependency('multirow'))))",
+                "knitr::kable(head(cars, 2))",
+                "cat('**bold** $x^2$', x)",
+                "never()",
+            ],
+        );
+    }
+}
+
+#[test]
+fn python_code_runs_once() {
+    if has("q2") && has("lualatex") && runs("python3", &["-c", "import ipykernel, matplotlib"]) {
+        code_runs_once(
+            "python",
+            [
+                "import matplotlib.pyplot as plt\nplt.plot([1, 2]); plt.show()",
+                "x = 5",
+                "from IPython.display import Markdown\nMarkdown('| a | b |\\n|---|---|\\n| 1 | *2* |')",
+                "print('**bold** $x^2$', x)",
+                "never()",
+            ],
+        );
+    }
+}

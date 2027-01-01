@@ -97,6 +97,8 @@ struct Spent {
     why: Option<overglyph_tex::quicktex::Why>,
     /// 机器忙，比平时慢得多。
     slow: Option<wait::Slow>,
+    /// 没有运行 Quarto 文档里的代码。
+    reused: bool,
 }
 
 /// 怎么保存。
@@ -1950,6 +1952,7 @@ impl Spent {
             }
             None => label,
         };
+        let label = if self.reused { fill(t(Msg::StatusCodeReused), &[("label", &label)]) } else { label };
         let why = match self.why {
             None | Some(Why::Asked | Why::Unfinished) => return label,
             Some(Why::First) => Msg::StatusWhyFirst,
