@@ -20,8 +20,27 @@ use crate::stops::{self, Deep, Walk};
 use crate::texts::Texts;
 use crate::{Engine, Failure, Job, Output, Why, latexmk};
 
-/// If a standby engine hasn't been used for this long, end it and free its memory.
-const REST: Duration = Duration::from_secs(600);
+/// Which engines stand by besides the one stopped at the start of the body, and for how long.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Keep {
+    /// One stopped shortly before the place being edited, if that saves enough time.
+    pub near: bool,
+    /// One more that only [`Session::build`] may use, so that a save doesn't have to wait when typing has just used up
+    /// the others. Kept only while the machine is [`busy`](Self::busy), and not for XeLaTeX, which needs the most
+    /// memory and gained nothing on Windows.
+    pub saving: bool,
+    /// The machine is busy. When this turns false, a spare engine that is already there stays until used or retired.
+    pub busy: bool,
+    /// An engine that hasn't been used for this long ends, which frees its memory. Applies to engines prepared from
+    /// now on.
+    pub rest: Duration,
+}
+
+impl Default for Keep {
+    fn default() -> Self {
+        Self { near: true, saving: true, busy: false, rest: Duration::from_secs(600) }
+    }
+}
 
 /// If numbers and page breaks won't settle, run at most this many passes before handing over to `latexmk`.
 const PASSES: usize = 4;
@@ -64,6 +83,7 @@ impl Slot {
         given: numbers::State,
         list: Option<Vec<u8>>,
         (seen, files): (Arc<Seen>, HashMap<PathBuf, Vec<u8>>),
+        rest: Duration,
         prepare: impl FnOnce(&Cancel) -> Option<Standby> + Send + 'static,
     ) -> Self {
         let state = Arc::new((Mutex::new(State::Preparing), Condvar::new()));
@@ -80,7 +100,7 @@ impl Slot {
             }
             *now = made.map_or(State::Gone, |made| State::Ready(Box::new(made)));
             changed.notify_all();
-            let (mut now, _) = changed.wait_timeout_while(now, REST, |now| matches!(now, State::Ready(_))).unwrap();
+            let (mut now, _) = changed.wait_timeout_while(now, rest, |now| matches!(now, State::Ready(_))).unwrap();
             // Ending the program takes a moment; don't hold the lock meanwhile
             let old = std::mem::replace(&mut *now, State::Gone);
             drop(now);
@@ -265,8 +285,8 @@ pub struct Session {
     /// Another one stopped at the start, which only saving may use: typing keeps using up the others, and on a busy
     /// machine the next one takes long to get ready.
     spare: Option<Slot>,
-    /// Whether to keep a spare.
-    reserve: bool,
+    /// Which of them are wanted.
+    keep: Keep,
     /// The engine stopped before the place being edited, and how many lines come before it.
     deep: Option<(Slot, usize)>,
     /// The other programs, such as for the bibliography, and the files they read.
@@ -306,7 +326,7 @@ impl Session {
             job,
             start: None,
             spare: None,
-            reserve: false,
+            keep: Keep::default(),
             deep: None,
             others: None,
             owed: vec![],
@@ -379,12 +399,15 @@ impl Session {
         latexmk::is_plain(&self.job)
     }
 
-    /// From the next build on, keep one more engine that only [`build`](Self::build) may use, so that a save doesn't
-    /// have to wait when typing has just used up the others. Worth its memory when the machine is busy; not
-    /// done for XeLaTeX, which needs the most memory and gained nothing on Windows. Turning this
-    /// off leaves one that is already there until it is used or retired.
-    pub fn reserve(&mut self, reserve: bool) {
-        self.reserve = reserve;
+    /// Chooses which engines stand by from now on. Those no longer wanted end at once.
+    pub fn keep(&mut self, keep: Keep) {
+        if !keep.near {
+            self.deep = None;
+        }
+        if !keep.saving {
+            self.spare = None;
+        }
+        self.keep = keep;
     }
 
     /// How long preparing an engine takes, going by the fastest time.
@@ -392,7 +415,7 @@ impl Session {
         Some(self.ready.load(Relaxed)).filter(|ms| *ms != u64::MAX).map(Duration::from_millis)
     }
 
-    /// Everything to be prepared ahead of time is ready, apart from the [spare](Self::reserve) one.
+    /// Everything to be prepared ahead of time is ready, apart from the [spare](Keep::saving) one.
     pub fn is_ready(&self) -> bool {
         !self.start.iter().chain(self.deep.iter().map(|(slot, _)| slot)).any(Slot::preparing)
     }
@@ -854,7 +877,7 @@ impl Session {
         let list = self.list(&given).cloned();
         let ready = self.ready.clone();
         let after = after.map(|slot| slot.state.clone());
-        Some(Slot::new(state, list, (seen.clone(), given.clone()), move |cancel| {
+        Some(Slot::new(state, list, (seen.clone(), given.clone()), self.keep.rest, move |cancel| {
             let place = match (&deep, &after) {
                 (Some(_), _) => "in the text",
                 (_, Some(_)) => "kept for saving",
@@ -904,7 +927,7 @@ impl Session {
         if !kept {
             self.start = self.prepare(seen, None, now.files.clone(), None);
         }
-        let deep = self.edited.zip(walk).and_then(|(line, walk)| {
+        let deep = self.edited.filter(|_| self.keep.near).zip(walk).and_then(|(line, walk)| {
             let stop = walk.before(line, MARGIN)?.clone();
             let saves = self.took?.mul_f64(stop.at as f64 / walk.len().max(1) as f64);
             (saves >= WORTH).then(|| walk.read_until(stop))
@@ -912,7 +935,7 @@ impl Session {
         if deep.is_some() {
             // Typing uses up that one, and the one at the start is left for saving
             self.spare = None;
-        } else if self.reserve && self.job.engine != Some(Engine::XeLatex) {
+        } else if self.keep.saving && self.keep.busy && self.job.engine != Some(Engine::XeLatex) {
             // While it is being prepared we can't tell, but what suits the other one suits it too
             let fits = |standby: &Standby| standby.fits(&self.job, &now);
             let usable = |slot: &Slot| if slot.preparing() { kept } else { slot.look(false, fits).is_some() };

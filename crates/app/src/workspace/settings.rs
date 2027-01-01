@@ -65,6 +65,24 @@ impl Workspace {
         self.change_settings(&[Key::EditorFontSize], change, window, cx);
     }
 
+    /// Keeps the LaTeX session for the next build, with the engines the settings allow now; they may have changed while
+    /// it was building.
+    pub(super) fn keep_latex(&mut self, session: overglyph_tex::quicktex::Session, cx: &App) {
+        self.latex = Some(session);
+        self.follow_standby(cx);
+    }
+
+    /// Ends the standby engines the settings no longer allow.
+    pub(super) fn follow_standby(&mut self, cx: &App) {
+        if !Self::speeds_latex(cx) {
+            // This also ends the standby engines inside
+            (self.latex, self.typesetter) = (None, None);
+        }
+        let keeps = self.keeps(cx);
+        self.latex.iter_mut().for_each(|session| session.keep(keeps));
+        self.typesetter.iter_mut().for_each(|typesetter| typesetter.keep(keeps));
+    }
+
     /// The settings changed; makes this window follow.
     pub(crate) fn follow_settings(&mut self, old: &Settings, window: &mut Window, cx: &mut Context<Self>) {
         let new = cx.global::<Session>().settings().clone();
@@ -90,11 +108,7 @@ impl Workspace {
                 tab.update(cx, |tab, cx| tab.recolor(cx));
             }
         }
-        if !Self::speeds_latex(cx) {
-            // This also ends the standby engines inside
-            self.latex = None;
-            self.typesetter = None;
-        }
+        self.follow_standby(cx);
         if new.sync != old.sync {
             self.sync_changed(new.sync, window, cx);
         }

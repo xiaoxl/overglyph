@@ -4,7 +4,7 @@
 //! Only says so when the wait is longer than usual, to avoid constant flicker.
 
 use host::urgency::{self, Load};
-use overglyph_tex::quicktex::notes::note;
+use overglyph_tex::quicktex::{Keep, notes::note};
 
 use super::*;
 
@@ -64,9 +64,15 @@ impl Workspace {
         }
     }
 
-    /// Whether the machine was busy lately, so that it is worth keeping one more engine for saving.
-    pub(super) fn is_busy(&self) -> bool {
-        self.wait.was_busy || self.wait.cpu >= BUSY
+    /// Which LaTeX engines may stand by, according to the settings and to how busy the machine was lately.
+    pub(super) fn keeps(&self, cx: &App) -> Keep {
+        let settings = cx.global::<Session>().settings();
+        Keep {
+            near: settings.latex_standby_edit,
+            saving: settings.latex_standby_save,
+            busy: self.wait.was_busy || self.wait.cpu >= BUSY,
+            rest: Duration::from_secs(settings.latex_standby_minutes as u64 * 60),
+        }
     }
 
     /// Starts a piece of work and watches whether the machine is busy.

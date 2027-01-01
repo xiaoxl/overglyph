@@ -18,7 +18,7 @@ use std::{env, fs, thread};
 
 use host::process::Cancel;
 use host::tools;
-use overglyph_tex::quicktex::{Engine, Job, Mode, Session, Why};
+use overglyph_tex::quicktex::{Engine, Job, Keep, Mode, Session, Why};
 
 use crate::cells::Record;
 use crate::{Pending, Tool};
@@ -169,8 +169,8 @@ pub struct Typesetter {
     pub full: bool,
     /// Why it was a full build; `None` if the most recent one used the standby engine.
     pub why: Option<Why>,
-    /// Keep one more engine that only saving may use; see [`Session::reserve`].
-    pub reserve: bool,
+    /// Which engines stand by.
+    pub(crate) keep: Keep,
 }
 
 impl Typesetter {
@@ -209,8 +209,14 @@ impl Typesetter {
             missing: None,
             full: false,
             why: None,
-            reserve: false,
+            keep: Keep::default(),
         })
+    }
+
+    /// Chooses which engines stand by. Those no longer wanted end at once.
+    pub fn keep(&mut self, keep: Keep) {
+        self.keep = keep;
+        self.session.iter_mut().for_each(|session| session.keep(keep));
     }
 
     /// Waits until everything prepared ahead of time is ready. For tests and benchmarks.
@@ -255,7 +261,7 @@ impl Typesetter {
         fs::create_dir_all(job.folder()).ok()?;
         let session = self.session.take().filter(|session| *session.job() == job);
         let mut session = session.unwrap_or_else(|| Session::resume(job.clone()));
-        session.reserve(self.reserve);
+        session.keep(self.keep);
         let mut made = None;
         let mode = if self.full { Mode::Full } else { Mode::Quick };
         let built = session.build(mode, true, cancel, &mut |output| made = Some(output));

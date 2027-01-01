@@ -166,7 +166,7 @@ impl Typesetter {
         let job = engine::job(&tex, Some(engine)).ok_or(NEVER)?;
         let session = self.session.take().filter(|session| *session.job() == job);
         let mut session = session.unwrap_or_else(|| Session::resume(job.clone()));
-        session.reserve(self.reserve);
+        session.keep(self.keep);
         if session.is_new() {
             self.session = Some(session);
             return Err(Stop::Later(Later::First));

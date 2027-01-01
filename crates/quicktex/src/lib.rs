@@ -24,7 +24,7 @@ use std::path::{Component, Path, PathBuf};
 
 pub use latexmk::Failure;
 pub use naming::{Evidence, Kind, Named, NumberedHeading, Numbers};
-pub use session::{Held, Mode, Session, Unsaved};
+pub use session::{Held, Keep, Mode, Session, Unsaved};
 
 /// Unless told otherwise, all files produced by a build go in this folder next to the main file.
 pub const OUT: &str = "out";
