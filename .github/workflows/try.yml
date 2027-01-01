@@ -1,4 +1,4 @@
-# Tries something out on real Windows; runs whenever this file changes. This time: TEXINPUTS and -shell-escape.
+# Tries something out on real Windows; runs whenever this file changes. This time: how long TEXINPUTS takes.
 name: Try
 
 on:
@@ -68,9 +68,23 @@ jobs:
         run: |
           & tlmgr.bat install minted latex2pydata fvextra pgfopts catchfile newfloat float 2>&1 | Select-Object -Last 3
           latexminted --version | Select-Object -First 1
-          "==== quicktex"
-          cargo test -p quicktex -- rc:: shell:: standby:: follows_texinputs runs_minted leaves_other
-          $one = $LASTEXITCODE
-          cargo test -p overglyph-tex --test latexmk follows
-          $one += $LASTEXITCODE
-          "exit $one"; exit $one
+          New-Item -ItemType Directory C:/t/tex/sty | Out-Null
+          Set-Content C:/t/latexmkrc "ensure_path('TEXINPUTS', './tex//');"
+          Set-Content C:/t/tex/sty/own.sty '\newcommand\own{Own}'
+          Set-Content C:/t/a.tex "\documentclass{article}`n\usepackage{own}`n\begin{document}`nText \own.`n\end{document}"
+          cargo build -q -p quicktex --example watch
+          foreach ($engine in "lualatex", "pdflatex") {
+            foreach ($way in "with TEXINPUTS", "without") {
+              "==== $engine $way"
+              if ($way -eq "without") { Set-Content C:/t/latexmkrc "1;"; Copy-Item C:/t/tex/sty/own.sty C:/t }
+              else { Set-Content C:/t/latexmkrc "ensure_path('TEXINPUTS', './tex//');"; Remove-Item C:/t/own.sty -ErrorAction Ignore }
+              Remove-Item -Recurse C:/t/out -ErrorAction Ignore
+              $exe = Get-ChildItem target/debug/examples/watch.exe
+              $p = Start-Process $exe -ArgumentList $engine, "C:/t/a.tex" -PassThru -RedirectStandardOutput C:/t/log.txt
+              Start-Sleep 45
+              foreach ($n in 1..3) { Add-Content C:/t/a.tex "% $n"; Start-Sleep 8 }
+              taskkill /T /F /PID $p.Id | Out-Null
+              Get-Content C:/t/log.txt
+            }
+          }
+          exit 0
