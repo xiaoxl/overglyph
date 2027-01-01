@@ -11,10 +11,6 @@ pub use quicktex::{self, log, tidy};
 /// Builds this file with this engine; if `None`, `latexmkrc` decides. The output folder is
 /// the one it names, if any.
 pub fn job(main: &Path, engine: Option<Engine>) -> quicktex::Job {
-    let engine = engine.map(|engine| match engine {
-        Engine::LuaLatex => quicktex::Engine::LuaLatex,
-        Engine::XeLatex => quicktex::Engine::XeLatex,
-        Engine::PdfLatex => quicktex::Engine::PdfLatex,
-    });
+    let engine = engine.map(target::ours);
     quicktex::Job::new(main.to_owned(), engine).with_out(&quicktex::rc::out(main)).with_path(host::tools::path())
 }

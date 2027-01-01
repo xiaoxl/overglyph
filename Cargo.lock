@@ -6109,6 +6109,7 @@ dependencies = [
  "encoding_rs",
  "host",
  "ignore",
+ "quicktex",
  "regex",
  "serde",
  "serde_json",
@@ -6860,6 +6861,17 @@ dependencies = [
  "flate2",
  "runner",
  "sysinfo 0.37.2",
+ "tempfile",
+]
+
+[[package]]
+name = "quicktex-cli"
+version = "0.1.16"
+dependencies = [
+ "quicktex",
+ "runner",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

@@ -1,9 +1,9 @@
 //! A layer around LaTeX that makes repeated builds of the same document faster. It changes neither the engine nor the
 //! packages; see `docs/QUICKTEX.md` for the design.
 //!
-//! To use it, give each document a [`Session`], and let a [`queue::Queue`] decide when to build. Between builds it has an engine read the packages ahead of time and
-//! stand by (`standby`), and before a build it works out the numbers that changed (`numbers`). Whenever it is unsure,
-//! it falls back to [`latexmk`].
+//! To use it, give each document a [`Session`], and let a [`queue::Queue`] decide when to build. Between builds it has
+//! an engine read the packages ahead of time and stand by (`standby`), and before a build it works out the numbers that
+//! changed (`numbers`). Whenever it is unsure, it falls back to [`latexmk`].
 
 mod bib;
 mod bookmarks;
@@ -24,6 +24,7 @@ mod shell;
 mod sketch;
 mod standby;
 mod stops;
+pub mod target;
 mod texts;
 
 use std::ffi::OsString;
@@ -35,6 +36,7 @@ pub use latexmk::Failure;
 pub use naming::{Evidence, Kind, Named, NumberedHeading, Numbers};
 pub use session::{Held, Keep, Mode, Refusal, Session, Unsaved};
 pub use sketch::{Drawn, Sketch, Sketcher};
+pub use standby::wait_ended;
 
 /// Unless told otherwise, all files produced by a build go in this folder next to the main file.
 pub const OUT: &str = "out";
@@ -54,7 +56,8 @@ pub enum Engine {
 }
 
 impl Engine {
-    fn program(self) -> &'static str {
+    /// The name of its program.
+    pub fn program(self) -> &'static str {
         match self {
             Engine::LuaLatex => "lualatex",
             Engine::XeLatex => "xelatex",

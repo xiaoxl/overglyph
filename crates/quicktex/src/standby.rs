@@ -16,7 +16,7 @@ use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use flate2::Compression;
@@ -187,9 +187,29 @@ pub(crate) struct Made {
 
 struct Folder(PathBuf);
 
+/// How many engines' folders there are now.
+static FOLDERS: AtomicUsize = AtomicUsize::new(0);
+
+impl Folder {
+    fn new(path: PathBuf) -> Self {
+        FOLDERS.fetch_add(1, Ordering::Relaxed);
+        Self(path)
+    }
+}
+
 impl Drop for Folder {
     fn drop(&mut self) {
         let _ = patient(|| fs::remove_dir_all(&self.0));
+        FOLDERS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Engines end in the background. Before the program itself ends, drop all sessions and call this to wait until their
+/// engines are really gone and have left nothing behind, or until `most` has passed.
+pub fn wait_ended(most: Duration) {
+    let begun = Instant::now();
+    while FOLDERS.load(Ordering::Relaxed) > 0 && begun.elapsed() < most {
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -444,7 +464,7 @@ impl Standby {
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
         let folder = job.inside(&format!("{PRIVATE}/{}-{number}", std::process::id()));
         crate::claim::make(&job.private());
-        let own = Folder(dir.join(&folder));
+        let own = Folder::new(dir.join(&folder));
         fs::create_dir_all(&own.0).map_err(Failure::Io)?;
         for (name, bytes) in &given {
             put(&own.0, name, bytes).map_err(Failure::Io)?;

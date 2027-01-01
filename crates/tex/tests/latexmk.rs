@@ -65,7 +65,9 @@ fn compiles_reports_and_locates() {
     let (a, b, c) = (spot(&main, 3), spot(&one, 1), spot(&one, 3));
     assert!(a.page < b.page && b.page == c.page && b.y < c.y, "{a:?} {b:?} {c:?}");
     for (file, line, s) in [(&main, 3, a), (&one, 1, b), (&one, 3, c)] {
-        assert_eq!(sync.at(s.page, s.x + 5., s.y + s.h / 2.), Some((&**file, line)));
+        // For folders with Chinese names, TeX on Windows writes the short names
+        let (found, at) = sync.at(s.page, s.x + 5., s.y + s.h / 2.).unwrap();
+        assert_eq!((found.canonicalize().unwrap(), at), (file.canonicalize().unwrap(), line));
     }
 }
 

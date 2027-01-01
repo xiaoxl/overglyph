@@ -1,5 +1,5 @@
-# Tries something out on real Windows; runs whenever this file changes. This time: the LaTeX speed-up as a module of its
-# own, with results next to the main file and a document open in two programs.
+# Tries something out on real Windows; runs whenever this file changes. This time: the program that other
+# editors use for the LaTeX speed-up.
 name: Try
 
 on:
@@ -96,11 +96,9 @@ jobs:
             cargo test @arguments 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch "Compiling|Download" }
             if ($LASTEXITCODE) { $script:failed += $name }
           }
-          # Few at a time: every test runs several engines
-          Tests "the speed-up" @("-p", "quicktex", "--no-fail-fast", "--", "--test-threads=3")
-          Tests "main file and settings" @("-p", "overglyph-tex")
-          Tests "in the window" @("-p", "overglyph", "--test", "window", "saving_uses_the_waiting_engine")
-          Tests "unsaved text in the window" @("-p", "overglyph", "--test", "window", "builds_unsaved_text_after_a_pause")
-          Tests "a single picture in the window" @("-p", "overglyph", "--test", "window", "previews_one_picture")
+          Tests "the program for editors" @("-p", "quicktex-cli")
+          cargo run -q -p quicktex-cli -- doctor demo/latex.tex
+          Tests "main file, settings, sync" @("-p", "overglyph-tex")
+          Tests "what is shared" @("-p", "quicktex", "--test", "real", "share", "--", "--nocapture")
           "failed: $failed"
           if ($failed) { exit 1 }

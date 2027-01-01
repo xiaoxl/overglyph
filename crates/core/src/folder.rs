@@ -24,7 +24,7 @@ pub fn list(dir: &Path) -> io::Result<Vec<Entry>> {
             let path = e.path();
             Entry { name: e.file_name().to_string_lossy().into_owned(), is_dir: path.is_dir(), path }
         })
-        .filter(|e| !matches!(e.name.as_str(), ".git" | ".hg" | ".svn" | ".quarto" | ".DS_Store"))
+        .filter(|e| !matches!(e.name.as_str(), ".git" | ".hg" | ".svn" | ".quarto" | ".quicktex" | ".DS_Store"))
         .collect();
     entries.sort_by_cached_key(|e| (Reverse(e.is_dir), e.name.to_lowercase(), e.name.clone()));
     Ok(entries)

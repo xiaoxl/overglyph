@@ -77,6 +77,7 @@ overglyph/
 │   ├── cli/       命令行程序 overglyph-cli，目前只有列出工具
 │   ├── lsp/       语言服务器的启动、通信和退出
 │   ├── quicktex/  LaTeX 加速，以后单独拿出去
+│   ├── quicktex-cli/ 给别的编辑器用的独立程序，Overglyph 自己不用
 │   ├── runner/    启动、取消外部程序，调整优先级；跟 quicktex 一起拿出去
 │   ├── host/      程序目录、原子写文件、程序状态、诊断日志
 │   ├── i18n/      中英文界面文字，编译时检查
