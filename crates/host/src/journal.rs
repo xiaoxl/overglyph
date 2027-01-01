@@ -1,8 +1,10 @@
-//! 诊断日志：一个 jsonl 文件，每行一个 JSON，`t` 是种类。程序崩溃时记下位置和调用栈。
+//! The diagnostic log: a jsonl file with one JSON object per line, where `t` is the kind. When the program crashes, the
+//! location and backtrace are recorded.
 //!
-//! 日志只留在本机。**不要写进用户文档的内容。**
+//! The log stays on this computer. **Never write the contents of user documents to it.**
 //!
-//! 改自 bg-kit 的 `diag.rs`：去掉了对局状态和问题报告包；文件一直开着，不用每行重新打开（那样在 Windows 上很慢）。
+//! Adapted from `diag.rs` in bg-kit: game state and problem report bundles are gone, and the file stays open instead of
+//! being reopened for every line (which is slow on Windows).
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -14,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::files::open_lines;
 
-/// 一个诊断日志文件。复制出来的几份写的是同一个文件。
+/// A diagnostic log file. Clones write to the same file.
 #[derive(Debug, Clone)]
 pub struct Journal {
     path: PathBuf,
@@ -22,7 +24,7 @@ pub struct Journal {
 }
 
 impl Journal {
-    /// 在 `dir` 里开一个新的日志，写好文件头，只留最近 `keep` 个（含这一个）。
+    /// Starts a new log in `dir`, writes its header, and keeps only the latest `keep` logs (including this one).
     pub fn start(dir: &Path, version: &str, keep: usize) -> io::Result<Journal> {
         let path = dir.join(format!("{}-{}.jsonl", stamp(SystemTime::now()), std::process::id()));
         let journal = Journal { file: Arc::new(Mutex::new(open_lines(&path)?)), path };
@@ -32,19 +34,20 @@ impl Journal {
         Ok(journal)
     }
 
-    /// 日志文件的位置。
+    /// The location of the log file.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// 写一行：`t`、`time`，加上 `data`（一个 JSON 对象）里的字段。写不进去就算了，程序不能因为日志出错。
+    /// Writes a line: `t`, `time`, and the fields in `data` (a JSON object). Write failures are ignored, since the log
+    /// must never make the program fail.
     pub fn event(&self, t: &str, data: Value) {
-        // 崩溃时锁可能正被占着：用 try_lock，宁可丢一行也不能卡死。
+        // The lock may be held during a crash: use try_lock, because losing a line is better than hanging.
         let Ok(mut file) = self.file.try_lock() else { return };
         let _ = file.write_all(line(t, data).as_bytes());
     }
 
-    /// 从现在起，程序崩溃时往这个日志里写一行 `panic`；原来的处理照常进行。
+    /// From now on, writes a `panic` line to this log when the program crashes; the previous handler still runs.
     pub fn record_panics(&self) {
         let journal = self.clone();
         let previous = std::panic::take_hook();
@@ -70,7 +73,7 @@ fn line(t: &str, data: Value) -> String {
     format!("{v}\n")
 }
 
-/// 只留最近 `keep` 个日志。文件名以时间开头，按名字排就是按时间排。
+/// Keeps only the latest `keep` logs. File names start with the time, so sorting by name sorts by time.
 fn prune(dir: &Path, keep: usize) {
     let mut logs: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
@@ -85,11 +88,11 @@ fn prune(dir: &Path, keep: usize) {
     }
 }
 
-/// UTC 时间，给文件名和每行用：`20261222-153012`。
+/// UTC time for file names and log lines: `20261222-153012`.
 fn stamp(time: SystemTime) -> String {
     let secs = time.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs();
     let (days, rem) = (secs / 86_400, secs % 86_400);
-    // 公历日期（Howard Hinnant 的 civil_from_days）。
+    // Gregorian date (Howard Hinnant's civil_from_days).
     let z = days + 719_468;
     let era = z / 146_097;
     let doe = z % 146_097;

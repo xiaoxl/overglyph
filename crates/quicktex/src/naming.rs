@@ -1,4 +1,4 @@
-//! 给界面看的编号：大纲里的“2.1”，补全里的“公式 (2.4)”。
+//! Numbers for the UI: "2.1" in the outline, "Equation (2.4)" in completions.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -7,71 +7,71 @@ use crate::numbers::{State, braced};
 use crate::scan::{self, LEVELS, Scan};
 use crate::{OUT, standby};
 
-/// 编号说的是什么。
+/// What a number refers to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// 部分。
+    /// A part.
     Part,
-    /// 章。
+    /// A chapter.
     Chapter,
-    /// 各级小节。
+    /// A section of any level.
     Section,
-    /// 附录。
+    /// An appendix.
     Appendix,
-    /// 公式。
+    /// An equation.
     Equation,
-    /// 图。
+    /// A figure.
     Figure,
-    /// 表。
+    /// A table.
     Table,
-    /// 列表里的一项。
+    /// An item in a list.
     Item,
-    /// 定理一类，带着文档里给它起的名字。
+    /// A theorem or similar, with the name the document gives it.
     Theorem(String),
-    /// 别的。
+    /// Something else.
     Other,
 }
 
-/// 一个标签指的是什么。
+/// What a label refers to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
-    /// 是什么。
+    /// What it is.
     pub kind: Kind,
-    /// 编号，例如 `2.4`。
+    /// The number, e.g. `2.4`.
     pub number: String,
 }
 
-/// 一个有编号的标题。
+/// A numbered heading.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumberedHeading {
-    /// 在哪个文件。
+    /// Which file it is in.
     pub file: PathBuf,
-    /// 第几行，从 0 开始。
+    /// The line number, counting from 0.
     pub line: usize,
-    /// 编号。
+    /// The number.
     pub number: String,
 }
 
-/// 一份文档里的编号。
+/// The numbers in a document.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Numbers {
-    /// 标题，按文档里的顺序。
+    /// Headings, in document order.
     pub headings: Vec<NumberedHeading>,
-    /// 标签。
+    /// Labels.
     pub labels: HashMap<String, Named>,
 }
 
-/// 编译出来的真的编号，用来看我们数得对不对。
+/// The real numbers from a build, used to check whether we count correctly.
 #[derive(Clone, Debug, Default)]
 pub struct Evidence {
     real: HashMap<String, String>,
-    /// 数得不对的标签种类和标题层级。
+    /// The kinds of labels and levels of headings we count wrong.
     wrong: HashSet<(String, String)>,
     wrong_levels: HashSet<usize>,
 }
 
 impl Evidence {
-    /// `scan` 是编译时的源码，`files` 是编译出来的文件。
+    /// `scan` is the source at the time of the build, `files` are the files it produced.
     pub(crate) fn new(scan: &Scan, job: &str, files: &HashMap<PathBuf, Vec<u8>>) -> Self {
         let real = State::read(job, files).numbers();
         let mut wrong = HashSet::new();
@@ -87,13 +87,13 @@ impl Evidence {
             ours.map(|heading| heading.number.join("."))
                 .eq(titles.iter().filter(|(real, _)| real == level).map(|(_, number)| number.clone()))
         };
-        // 还没有编译出来的，谈不上对不对
+        // If nothing has been built yet, there is no right or wrong
         let built = files.contains_key(Path::new(&format!("{job}.aux")));
         let wrong_levels = (0..LEVELS.len()).filter(|level| built && !same(level)).collect();
         Self { real, wrong, wrong_levels }
     }
 
-    /// 以前编译的还在，而且之后没有改过源文件，就用它。
+    /// Uses an earlier build if it is still there and no source file has changed since.
     pub fn from_disk(main: &Path) -> Option<Self> {
         let out = main.with_file_name(OUT);
         let job = main.file_stem()?.to_str()?;
@@ -104,11 +104,11 @@ impl Evidence {
     }
 }
 
-/// `.aux` 里要写进目录的、有编号的标题，按文件的顺序。
+/// The numbered headings in the `.aux` that go in the table of contents, in file order.
 fn titles(job: &str, files: &HashMap<PathBuf, Vec<u8>>) -> Vec<(usize, String)> {
     let (mut found, mut seen) = (vec![], HashSet::new());
     let mut next = vec![(PathBuf::from(format!("{job}.aux")), 0)];
-    // \include 的 .aux 夹在中间，读完它再接着读
+    // The .aux of an \include sits in the middle; read it, then carry on
     while let Some((name, from)) = next.pop() {
         let Some(bytes) = files.get(&name) else { continue };
         let text = String::from_utf8_lossy(bytes);
@@ -134,9 +134,9 @@ fn titles(job: &str, files: &HashMap<PathBuf, Vec<u8>>) -> Vec<(usize, String)> 
 }
 
 impl Numbers {
-    /// 数一遍 `main` 里的编号；`unsaved` 是还没有保存的文字。
+    /// Counts the numbers in `main`; `unsaved` is text that hasn't been saved yet.
     ///
-    /// 有 `evidence` 时，数得不对的那几类只用编译出来的，新加的就没有编号。
+    /// With `evidence`, the kinds we count wrong only use what the build produced, so newly added ones have no number.
     pub fn read(main: &Path, unsaved: HashMap<PathBuf, String>, evidence: Option<&Evidence>) -> Option<Self> {
         let (scan, places) = scan::scan_unsaved(main, unsaved)?;
         let mut found = Self::default();
@@ -152,7 +152,7 @@ impl Numbers {
                 Some(evidence) => evidence.real.get(&label.key).cloned(),
                 None => label.number.as_ref().map(|number| number.join(".")),
             };
-            // 里面有命令的，不排版就没法看
+            // With commands in it, it can't be read without typesetting
             let Some(number) = number.filter(|n| !n.is_empty() && !n.contains(['\\', '{', '$'])) else { continue };
             let kind = theorem.filter(|title| !title.contains(['\\', '{', '$'])).map(Kind::Theorem);
             let kind = kind.unwrap_or_else(|| kind_of(&label.kind.0, label.number.as_deref().unwrap_or_default()));
@@ -162,7 +162,7 @@ impl Numbers {
     }
 }
 
-/// `number` 是我们数的：只有 `\appendix` 后面才会是字母。
+/// `number` is our own count: it only contains letters after `\appendix`.
 fn kind_of(name: &str, number: &[String]) -> Kind {
     let letters = number.first().is_some_and(|top| top.starts_with(|c: char| c.is_ascii_uppercase()));
     match name {
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(label("e"), Some((Kind::Equation, "1")));
         assert_eq!(label("t"), None, "没法直接显示的");
 
-        // 小节的编号改了样子，公式没有
+        // The section numbers have a changed style, the equations don't
         let aux = "\\@writefile{toc}{\\contentsline {section}{\\numberline {I}A}{1}{}\\protected@file@percent }\n\
             \\newlabel{a}{{I}{1}}\n\\newlabel{b}{{II}{1}}\n";
         let files = HashMap::from([(PathBuf::from("a.aux"), aux.as_bytes().to_vec())]);

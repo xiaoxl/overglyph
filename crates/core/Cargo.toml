@@ -1,6 +1,6 @@
 [package]
 name = "overglyph-core"
-description = "文档的读写、语言识别、大纲和崩溃恢复，不依赖界面"
+description = "Reading and writing documents, language detection, outline and crash recovery, independent of the UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

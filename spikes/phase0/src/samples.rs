@@ -1,4 +1,4 @@
-//! 自动生成的测试文档，不需要用户准备。
+//! Generated test documents, so the user doesn't have to prepare any.
 
 const HANZI: &str = "本文研究了在噪声条件下非参数回归估计量的收敛速度并给出了相应的置信区间构造方法";
 
@@ -6,7 +6,7 @@ fn hanzi(n: usize, seed: usize) -> String {
     HANZI.chars().cycle().skip(seed % 37).take(n).collect()
 }
 
-/// 至少 `lines` 行、至少 `bytes` 字节的 LaTeX。
+/// LaTeX with at least `lines` lines and at least `bytes` bytes.
 pub fn latex(lines: usize, bytes: usize) -> String {
     let mut s = String::from("\\documentclass{ctexart}\n\\usepackage{amsmath}\n\\begin{document}\n");
     let mut n = 3;
@@ -31,12 +31,12 @@ pub fn latex(lines: usize, bytes: usize) -> String {
     s
 }
 
-/// 中间一行有 `n` 个汉字。
+/// One line in the middle has `n` Chinese characters.
 pub fn long_line(n: usize) -> String {
     format!("第一行\n{}\n最后一行\n", hanzi(n, 0))
 }
 
-/// 有 `n` 个行内公式和 `n` 个独立公式的 Markdown。
+/// Markdown with `n` inline formulas and `n` display formulas.
 pub fn markdown(n: usize) -> String {
     let mut s = String::from(MARKDOWN_HEAD);
     for i in 1..=n {

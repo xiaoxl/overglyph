@@ -1,4 +1,4 @@
-//! 终端：打开 R、Python 和命令行，把正文里的代码送过去运行。
+//! Terminals: opens R, Python and the command line, and sends code from the text to run there.
 
 use gpui_kit::component::IconName;
 use overglyph_terminal::program::{Kind, Program};
@@ -7,16 +7,16 @@ use super::*;
 use crate::console::ConsoleEvent;
 use crate::run::{self, Extent};
 
-/// 打开哪一个。
+/// Which one to open.
 #[derive(Clone)]
 enum Which {
-    /// 这一种里的第一个。
+    /// The first one of this kind.
     Kind(Kind),
-    /// 用户在菜单里选的。
+    /// The one the user chose in the menu.
     Program(Program),
 }
 
-/// 底部标签后面的加号：列出本机有的程序。
+/// The plus button after the bottom tabs: lists the programs installed on this machine.
 pub(super) fn put_button(dock: &Entity<Dock>, cx: &mut Context<Workspace>) {
     let this = cx.weak_entity();
     dock.update(cx, |dock, _| {
@@ -42,12 +42,12 @@ pub(super) fn put_button(dock: &Entity<Dock>, cx: &mut Context<Workspace>) {
 }
 
 impl Workspace {
-    /// 打开着的终端，最近用过的在后。
+    /// The open terminals, most recently used last.
     pub fn consoles(&self) -> &[Entity<Console>] {
         &self.consoles
     }
 
-    /// 终端在哪个文件夹里打开。
+    /// The folder terminals are opened in.
     pub(super) fn console_folder(&self, cx: &App) -> Option<PathBuf> {
         let beside = || self.active.as_ref()?.read(cx).path.as_deref()?.parent().map(Path::to_owned);
         self.root(cx).map(Path::to_owned).or_else(beside)
@@ -57,7 +57,7 @@ impl Workspace {
         self.open_console(Which::Kind(kind), None, window, cx);
     }
 
-    /// 打开一个终端。有 `code` 时马上运行它，焦点留在正文。
+    /// Opens a terminal. If `code` is given, it runs right away and the focus stays in the text.
     fn open_console(&mut self, which: Which, code: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let kind = match &which {
             Which::Kind(kind) => *kind,
@@ -73,16 +73,17 @@ impl Workspace {
         let folder = self.console_folder(cx);
         let root = self.root(cx).map(Path::to_owned);
         cx.spawn_in(window, async move |this, cx| {
-            // 控制台启动时会运行文件夹里的 .Rprofile 这些
+            // A console runs things like .Rprofile from the folder when it starts
             let trusted = match &folder {
                 Some(folder) => Self::ask_trust(&this, folder, root, true, cx).await.unwrap_or(false),
                 None => true,
             };
             if trusted {
-                // 找过的先用着，打开以后再找一遍，变了终端自己会说
+                // Use what was found earlier for now and search again after opening; if it changed, the terminal will
+                // say so itself
                 let known = this.read_with(cx, |this, cx| this.known(kind, cx)).ok().flatten();
                 let known = match known {
-                    // 刚建好的 `.venv` 要马上用上
+                    // A newly created `.venv` should be used right away
                     Some((environment, path)) => {
                         let right = move || path.is_file() && (kind == Kind::Shell || environment.still_right());
                         cx.background_spawn(async move { right() }).await
@@ -124,7 +125,7 @@ impl Workspace {
         .detach();
     }
 
-    /// 在这个文件夹里已经找到过的：环境，和要启动的程序。
+    /// What has already been found for this folder: the environment, and the program to start.
     fn known(&self, kind: Kind, cx: &App) -> Option<(overglyph_terminal::environment::Environment, PathBuf)> {
         let environment = &self.found.environment;
         let program = self.found.programs.iter().find(|program| program.kind == kind)?;
@@ -168,7 +169,7 @@ impl Workspace {
         }
     }
 
-    /// 一个终端没有了：没有别的了就收起底部，回到正文。
+    /// A terminal is gone: if there are no others, folds the bottom area and returns to the text.
     fn leave_console(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.consoles.is_empty() && self.problems.read(cx).items().is_empty() {
             self.dock.update(cx, |dock, cx| dock.set_open(Edge::Bottom, false, cx));
@@ -198,7 +199,8 @@ impl Workspace {
         });
     }
 
-    /// 正在用终端时收起来，回到正文；否则换到终端，一个都没有就打开一个合适的。
+    /// Folds the terminal and returns to the text if it is in use; otherwise switches to a terminal, opening a suitable
+    /// one if there is none.
     pub(super) fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(console) = self.consoles.last().cloned() else {
             let likely = self.active.as_ref().and_then(|tab| {
@@ -215,7 +217,7 @@ impl Workspace {
         }
     }
 
-    /// 把正文里的代码送到控制台，光标移到下一条。
+    /// Sends code from the text to the console and moves the cursor to the next statement.
     pub(super) fn run_code(&mut self, extent: Extent, window: &mut Window, cx: &mut Context<Self>) {
         let found = self.active.as_ref().and_then(|tab| {
             let (language, editor) = (tab.read(cx).language, tab.read(cx).editor.read(cx));

@@ -1,7 +1,7 @@
-//! 引擎以外的程序：参考文献和索引。
+//! Programs other than the engine: bibliography and index.
 //!
-//! 第一次由 `latexmk` 编译，它记下了用过哪些程序、它们读了什么。以后哪个的输入变了就只运行哪个，运行的办法和
-//! `latexmk` 一样。
+//! The first build is done by `latexmk`, which records which programs were used and what they read. After that, only
+//! the programs whose input changed are run, in the same way `latexmk` does it.
 
 use std::env;
 use std::ffi::OsString;
@@ -32,7 +32,7 @@ impl Tool {
         }
     }
 
-    /// 它做出来的文件。
+    /// The file it makes.
     pub fn makes(self) -> &'static str {
         match self {
             Tool::Bibtex | Tool::Biber => "bbl",
@@ -40,17 +40,17 @@ impl Tool {
         }
     }
 
-    /// 在输出文件夹里运行它，返回成功了没有。
+    /// Runs it in the output folder and returns whether it succeeded.
     fn run(self, job: &Job, cancel: &Cancel) -> Result<bool, Failure> {
         let dir = std::path::absolute(job.main.parent().unwrap_or(Path::new(""))).map_err(Failure::Io)?;
         let stem = job.main.file_stem().unwrap_or_default().to_string_lossy();
         let mut command = tools::command(self.program());
         match self {
-            // 它自己找得到输出文件夹里的东西
+            // It finds things in the output folder by itself
             Tool::Biber => {
                 command.arg(format!("{}/{stem}.bcf", job.out)).current_dir(&dir);
             }
-            // 旧的 bibtex 在别的文件夹里找不到各章的 .aux，而且不肯往那里写
+            // Older bibtex versions can't find the chapters' .aux files from another folder, and refuse to write there
             Tool::Bibtex => {
                 command.arg(format!("{stem}.aux")).current_dir(dir.join(&job.out));
                 for name in ["BIBINPUTS", "BSTINPUTS"] {
@@ -66,7 +66,8 @@ impl Tool {
     }
 }
 
-/// 先在 `dir` 里找，然后是原来的；原来的里面相对的路径从 `dir` 算起。空的一项是 TeX 自己的地方。
+/// Searches `dir` first, then the original places; relative paths in those start from `dir`. An empty entry stands for
+/// TeX's own places.
 fn search(dir: &Path, old: Option<OsString>) -> OsString {
     let old = old.unwrap_or_default();
     let places = env::split_paths(&old).map(|path| if path.as_os_str().is_empty() { path } else { dir.join(path) });
@@ -75,14 +76,14 @@ fn search(dir: &Path, old: Option<OsString>) -> OsString {
     env::join_paths(all).unwrap_or_else(|_| dir.into())
 }
 
-/// 别的程序读过的文件，和它读的时候的样子。
+/// A file read by another program, and what it was like when it was read.
 #[derive(Debug, Clone, PartialEq)]
 struct Source {
     name: String,
-    /// 1970 年以来的秒数。
+    /// Seconds since 1970.
     time: f64,
     size: u64,
-    /// 哪个程序读的；不是我们会运行的就是 `None`。
+    /// Which program read it; `None` if it isn't one we can run.
     tool: Option<Tool>,
 }
 
@@ -93,14 +94,14 @@ impl Source {
     }
 
     fn same(&self, dir: &Path) -> bool {
-        // 有的 Perl 只记到秒
+        // Some Perl versions only record whole seconds
         let near =
             |time: f64| (time - self.time).abs() < 0.01 || self.time == self.time.floor() && time.floor() == self.time;
         self.now(dir).is_some_and(|(time, size)| size == self.size && near(time))
     }
 }
 
-/// 这份文档用到的程序，和它们读的文件，例如 `.bib`。
+/// The programs this document uses, and the files they read, such as `.bib`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Others {
     tools: Vec<Tool>,
@@ -108,7 +109,7 @@ pub(crate) struct Others {
 }
 
 impl Others {
-    /// 刚用 `latexmk` 编译完，看它记下了什么。没有记录就是 `None`。
+    /// Looks at what `latexmk` recorded right after a build with it. `None` if there is no record.
     pub fn after_latexmk(job: &Job) -> Option<Self> {
         let record = job.folder().join(job.main.with_extension("fdb_latexmk").file_name()?);
         let stem = job.main.file_stem()?.to_str()?;
@@ -121,7 +122,7 @@ impl Others {
         for line in record.lines() {
             if line.starts_with('[') {
                 any = true;
-                // latexmk 把 pdfLaTeX 那一步叫作 pdflatex，XeLaTeX 的叫 xelatex
+                // latexmk calls the pdfLaTeX step pdflatex, and the XeLaTeX one xelatex
                 let rule = quoted(line)?;
                 outside = rule != engine;
                 tool = Tool::ALL.into_iter().find(|tool| {
@@ -146,7 +147,8 @@ impl Others {
         Some(job.folder().join(format!("overglyph-{}.last", job.main.file_stem()?.to_str()?)))
     }
 
-    /// 输出文件夹里的结果是完整的，记下来，下次打开还能接着用。写法跟 `latexmk` 的一样。
+    /// The results in the output folder are complete; records that so the next session can carry on from them. Written
+    /// the same way as `latexmk` does.
     pub fn remember(&self, job: &Job) {
         let (Some(path), Some(engine), Some(stem)) = (Self::record(job), job.engine, job.main.file_stem()) else {
             return;
@@ -166,18 +168,18 @@ impl Others {
                 text += &format!("  \"{name}\" {time} {size}\n");
             }
         }
-        // 写不了就算了，下次完整地编译
+        // If it can't be written, never mind: next time will be a full build
         let _ = fs::write(path, text);
     }
 
-    /// 结果不完整了。
+    /// The results are no longer complete.
     pub fn forget(job: &Job) {
         if let Some(path) = Self::record(job) {
             let _ = fs::remove_file(path);
         }
     }
 
-    /// 以前记下的；没有、不完整，或者是别的引擎的，就是 `None`。
+    /// What was recorded earlier; `None` if there is nothing, it is incomplete, or it is from a different engine.
     pub fn recall(job: &Job) -> Option<Self> {
         let text = fs::read_to_string(Self::record(job)?).ok()?;
         let engine = job.engine?.program();
@@ -185,7 +187,7 @@ impl Others {
         Self::read(&text, engine, &job.out, job.main.file_stem()?.to_str()?).filter(|_| whole)
     }
 
-    /// 用过的程序。
+    /// The programs used.
     pub fn tools(&self) -> impl Iterator<Item = Tool> {
         self.tools.iter().copied()
     }
@@ -194,7 +196,7 @@ impl Others {
         self.tools.contains(&tool)
     }
 
-    /// 读的文件变了，要重新运行的。不知道该怎么办就是 `None`。
+    /// The programs to run again because files they read changed. `None` if we don't know what to do.
     pub fn stale(&self, job: &Job) -> Option<Vec<Tool>> {
         let dir = job.main.parent()?;
         let mut stale = vec![];
@@ -207,10 +209,10 @@ impl Others {
         Some(stale)
     }
 
-    /// 运行这个程序，返回成功了没有。
+    /// Runs the program and returns whether it succeeded.
     pub fn run(&mut self, tool: Tool, job: &Job, cancel: &Cancel) -> Result<bool, Failure> {
         let dir = job.main.parent().unwrap_or(Path::new(""));
-        // 运行的时候可能又改了，所以先看
+        // It may change again while running, so look first
         for source in self.sources.iter_mut().filter(|source| source.tool == Some(tool)) {
             if let Some(now) = source.now(dir) {
                 (source.time, source.size) = now;
@@ -220,7 +222,7 @@ impl Others {
     }
 }
 
-/// 清掉别的程序突然结束时留下的文件夹；新的可能是别的窗口正在用的。
+/// Cleans up folders left behind when another program ended abruptly; recent ones may be in use by another window.
 pub(crate) fn sweep(folder: &Path, old: Duration) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let time: Option<SystemTime> = entry.metadata().and_then(|data| data.modified()).ok();

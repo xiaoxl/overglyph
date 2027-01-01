@@ -1,4 +1,5 @@
-//! 控制台里画的图：启动时带上一小段脚本，让 R 和 Python 把图存成文件，再从这里取。
+//! Plots drawn in the console: a small script added at startup makes R and Python save plots as files, which are picked
+//! up here.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -8,22 +9,22 @@ use tempfile::TempDir;
 
 use crate::program::{Kind, Program};
 
-/// 一张图。再收到同一个 `number`，是它更新了。
+/// A plot. Receiving the same `number` again means it was updated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plot {
-    /// 控制台里的第几张。
+    /// Which plot of the console it is.
     pub number: u32,
-    /// PNG 的内容。
+    /// The PNG data.
     pub png: Vec<u8>,
 }
 
-/// 一个控制台放图的临时文件夹，不要了就删掉。
+/// The temporary folder for a console's plots, deleted when no longer needed.
 pub struct Plots {
     folder: TempDir,
 }
 
 impl Plots {
-    /// 让这个控制台把图存过来；命令行没有图。
+    /// Makes this console save its plots for us; shells have no plots.
     pub fn attach(program: &mut Program) -> io::Result<Option<Plots>> {
         let (var, own, name, script) = match program.kind {
             Kind::Shell => return Ok(None),
@@ -34,20 +35,20 @@ impl Plots {
         let path = folder.path().join(name);
         std::fs::write(&path, script)?;
         let slashes = |path: PathBuf| path.to_string_lossy().replace('\\', "/");
-        // 用户自己的启动文件由脚本接着运行
+        // Our script goes on to run the user's own startup file
         let before = program.env.insert(var.into(), slashes(path)).or_else(|| std::env::var(var).ok());
         program.env.insert(own.into(), before.unwrap_or_default());
         program.env.insert("OVERGLYPH_PLOTS".into(), slashes(folder.path().to_owned()));
         Ok(Some(Plots { folder }))
     }
 
-    /// 放图的文件夹。
+    /// The folder for the plots.
     pub fn folder(&self) -> PathBuf {
         self.folder.path().to_owned()
     }
 }
 
-/// 取走新的图，按先后排好；同一张更新了几次的只要最后一次。
+/// Takes the new plots, in order; if one was updated several times, only the last version is returned.
 pub fn take(folder: &std::path::Path) -> Vec<Plot> {
     let mut found: BTreeMap<u32, Vec<(u32, PathBuf)>> = BTreeMap::new();
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {

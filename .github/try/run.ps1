@@ -23,7 +23,7 @@ $dir = "C:\work\论文 一"; $tex = "$dir\main.tex"; $out = "$dir\out"
 New-Item -ItemType Directory -Force "$dir\ch" | Out-Null
 [IO.File]::WriteAllText($tex, "\documentclass{article}`r`n\begin{document}`r`nFirst paragraph.`r`n`r`n\include{ch/one}`r`n\end{document}`r`n")
 [IO.File]::WriteAllText("$dir\ch\one.tex", "Chapter text.`r`n")
-# 先让 TeX 建好字体缓存
+# Let TeX build its font cache first.
 New-Item -ItemType Directory -Force C:\work\warm | Out-Null
 [IO.File]::WriteAllText("C:\work\warm\a.tex", "\documentclass{article}\begin{document}x\end{document}")
 Push-Location C:\work\warm; latexmk -lualatex -outdir=out -synctex=1 -interaction=nonstopmode -pvc- -pv- ./a.tex > said.txt 2> err.txt; Get-Content said.txt | Select-String "Latexmk|targets|output|log"; Get-Content err.txt; Pop-Location

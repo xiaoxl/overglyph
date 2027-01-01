@@ -1,6 +1,6 @@
 [package]
 name = "overglyph-math"
-description = "数学公式：收集宏、预处理、用 RaTeX 排版，不依赖界面"
+description = "Math formulas: collects macros, preprocesses, and typesets with RaTeX, independent of the UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

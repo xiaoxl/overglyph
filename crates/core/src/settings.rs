@@ -1,79 +1,79 @@
-//! 用户的设置，写在一个可以手动编辑的 TOML 文件里。
+//! The user's settings, kept in a TOML file that can be edited by hand.
 //!
-//! 程序改一项时只动那一项，用户写的注释和顺序都留着。
+//! When the app changes a setting it touches only that one; the user's comments and ordering are kept.
 
 use toml_edit::{Decor, Document, DocumentMut, Item, Value, value};
 
 use crate::project::Engine;
 
-/// 界面语言。
+/// The UI language.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Interface {
-    /// 跟着系统。
+    /// Follow the system.
     #[default]
     Auto,
-    /// 中文。
+    /// Chinese.
     Zh,
-    /// 英文。
+    /// English.
     En,
 }
 
-/// 浅色还是深色。
+/// Light or dark.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Look {
-    /// 跟着系统。
+    /// Follow the system.
     #[default]
     Auto,
-    /// 浅色。
+    /// Light.
     Light,
-    /// 深色。
+    /// Dark.
     Dark,
 }
 
-/// 所有设置。
+/// All settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
-    /// 界面语言。
+    /// The UI language.
     pub language: Interface,
-    /// 浅色还是深色。
+    /// Light or dark.
     pub theme: Look,
-    /// 界面的字体；空的是系统字体。
+    /// The UI font; empty means the system font.
     pub ui_font: String,
-    /// 界面的字号。
+    /// The UI font size.
     pub ui_font_size: f64,
-    /// 正文的字体；空的是系统的等宽字体。
+    /// The editor font; empty means the system monospace font.
     pub editor_font: String,
-    /// 正文的字号。
+    /// The editor font size.
     pub editor_font_size: f64,
-    /// 缩进几个空格。
+    /// The number of spaces per indent.
     pub tab_width: usize,
-    /// 显示行号。
+    /// Show line numbers.
     pub line_numbers: bool,
-    /// 自动换行。
+    /// Wrap long lines.
     pub wrap: bool,
-    /// 写了左边的括号、`$`、`\begin`，自动补上右边的。
+    /// Insert the closing bracket, `$` or `\end` after the opening one is typed.
     pub auto_close: bool,
-    /// 停止输入后自动保存。
+    /// Save automatically when typing stops.
     pub auto_save: bool,
-    /// 停下几秒后保存。
+    /// Seconds without typing before saving.
     pub auto_save_delay: f64,
-    /// 保存后自动编译。
+    /// Build after saving.
     pub auto_build: bool,
-    /// 项目和文件都没有说用哪个引擎时，用这个。
+    /// The engine to use when neither the project nor the file names one.
     pub latex_engine: Engine,
-    /// 编译完就让引擎读好宏包等着，下次更快，但是占内存。
+    /// After a build, have an engine load the packages and stand by; the next build is faster, but this takes memory.
     pub latex_standby: bool,
-    /// 停下来就把没存盘的也排出来。
+    /// Typeset unsaved changes too whenever typing pauses.
     pub latex_live: bool,
-    /// 粘贴的图片存在哪个文件夹，从主文件或正文所在的地方算起。
+    /// The folder for pasted pictures, relative to the main file or the document.
     pub picture_folder: String,
-    /// 终端里的 R 用哪个程序；空的是自动找。
+    /// The program to use for R in the terminal; empty means find it automatically.
     pub r: String,
-    /// 终端里的 Python 用哪个程序；空的是自动找。
+    /// The program to use for Python in the terminal; empty means find it automatically.
     pub python: String,
-    /// 打开 Markdown 时自动显示预览。
+    /// Show the preview automatically when a Markdown file is opened.
     pub preview: bool,
-    /// 选中时标出正文和 PDF 里对应的行。
+    /// Highlight the matching lines in the text and the PDF on selection.
     pub sync: bool,
 }
 
@@ -105,7 +105,7 @@ impl Default for Settings {
     }
 }
 
-/// 设置的名字，也是文件里的顺序。
+/// The names of the settings, in the order used in the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(missing_docs)]
 pub enum Key {
@@ -126,9 +126,9 @@ pub enum Key {
     LatexStandby,
     LatexLive,
     PictureFolder,
-    /// 终端里的 R。
+    /// R in the terminal.
     R,
-    /// 终端里的 Python。
+    /// Python in the terminal.
     Python,
     Preview,
     Sync,
@@ -139,51 +139,51 @@ const LOOKS: &[(&str, Look)] = &[("auto", Look::Auto), ("light", Look::Light), (
 const ENGINES: &[(&str, Engine)] =
     &[("lualatex", Engine::LuaLatex), ("xelatex", Engine::XeLatex), ("pdflatex", Engine::PdfLatex)];
 
-/// 应该写什么。
+/// What should have been written.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expected {
-    /// `true` 或 `false`。
+    /// `true` or `false`.
     Bool,
-    /// 引号里的文字。
+    /// Text in quotes.
     Text,
-    /// 这个范围里的数。
+    /// A number in this range.
     Number(f64, f64),
-    /// 这个范围里的整数。
+    /// A whole number in this range.
     Whole(usize, usize),
-    /// 其中一个。
+    /// One of these.
     OneOf(Vec<&'static str>),
 }
 
-/// 文件里的一个问题；行号从 0 开始。
+/// A problem in the file; lines are counted from 0.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Problem {
-    /// 格式不对，整个文件都读不了。
+    /// Invalid syntax; the whole file cannot be read.
     Syntax {
-        /// 第几行。
+        /// The line.
         line: usize,
-        /// 原因，英文。
+        /// The reason, in English.
         message: String,
     },
-    /// 没有这项设置。
+    /// There is no such setting.
     Unknown {
-        /// 第几行。
+        /// The line.
         line: usize,
-        /// 名字。
+        /// The name.
         key: String,
     },
-    /// 值不对，这一项没有生效。
+    /// The value is wrong, so this setting was not applied.
     Bad {
-        /// 第几行。
+        /// The line.
         line: usize,
-        /// 名字。
+        /// The name.
         key: String,
-        /// 应该写什么。
+        /// What should have been written.
         expected: Expected,
     },
 }
 
 impl Problem {
-    /// 在第几行，从 0 开始。
+    /// The line it is on, counted from 0.
     pub fn line(&self) -> usize {
         match self {
             Problem::Syntax { line, .. } | Problem::Unknown { line, .. } | Problem::Bad { line, .. } => *line,
@@ -192,7 +192,7 @@ impl Problem {
 }
 
 impl Key {
-    /// 所有设置，按文件里的顺序。
+    /// All settings, in the order used in the file.
     pub const ALL: [Key; 21] = [
         Key::Language,
         Key::Theme,
@@ -217,7 +217,7 @@ impl Key {
         Key::Sync,
     ];
 
-    /// 文件里的名字。
+    /// The name used in the file.
     pub fn name(self) -> &'static str {
         match self {
             Key::Language => "language",
@@ -323,7 +323,8 @@ impl Settings {
         }
     }
 
-    /// 读文件的内容。没写的用默认值；写错的保持 `self` 里现在的值，整个文件都读不了时什么也不变。
+    /// Reads the contents of the file. Missing settings get their defaults; invalid ones keep their current value from
+    /// `self`. If the whole file cannot be read, nothing changes.
     pub fn read(&self, text: &str) -> (Settings, Vec<Problem>) {
         let line = |at: Option<std::ops::Range<usize>>| {
             text.get(..at.map_or(0, |at| at.start)).map_or(0, |before| before.matches('\n').count())
@@ -350,8 +351,9 @@ impl Settings {
         (out, problems)
     }
 
-    /// 把 `changed` 这几项写进文件的内容里；文件里没有的设置也补上，带着 `comment` 给的说明。
-    /// 文件读不懂时是 `None`，不能覆盖用户写的东西。
+    /// Writes the settings in `changed` into the contents of the file. Settings missing from the file are added too,
+    /// with the description given by `comment`. Returns `None` if the file cannot be parsed, since what the user wrote
+    /// must not be overwritten.
     pub fn write(&self, text: &str, changed: &[Key], comment: impl Fn(Key) -> String) -> Option<String> {
         let mut document: DocumentMut = text.parse().ok()?;
         for key in Key::ALL {
@@ -378,9 +380,9 @@ impl Settings {
     }
 }
 
-/// 正文的字号最小和最大多少。
+/// The smallest editor font size; [`MAX_FONT`] is the largest.
 pub const MIN_FONT: f64 = 6.;
-/// 见 [`MIN_FONT`]。
+/// See [`MIN_FONT`].
 pub const MAX_FONT: f64 = 60.;
 
 #[cfg(test)]

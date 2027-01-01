@@ -1,13 +1,13 @@
-//! 本机服务，和界面库无关：
+//! Services of the local machine, independent of the UI library:
 //!
-//! - [`dirs`]：设置、数据、缓存放在哪；
-//! - [`files`]：写到一半断电也不损坏的写文件；
-//! - [`state`]：程序自己记的状态（窗口大小、最近打开的文件）；
-//! - [`journal`]：诊断日志和崩溃记录。
-//! - [`tools`]：外部工具在哪里，启动时都用同一个；
-//! - [`urgency`]：编译用的程序该有多急。
+//! - [`dirs`]: where settings, data and caches go;
+//! - [`files`]: writing files so that a power failure midway does no damage;
+//! - [`state`]: state the app records itself (window size, recently opened files);
+//! - [`journal`]: the diagnostic log and crash records.
+//! - [`tools`]: where external tools are, so that the same one is always started;
+//! - [`urgency`]: how urgent the programs used for building are.
 //!
-//! 改自 bg-kit 的 `bg_host`（xiaoxl/bg-kit 2d7a6c8）；只留下我们需要的部分。
+//! Adapted from `bg_host` in bg-kit (xiaoxl/bg-kit 2d7a6c8); only the parts we need are kept.
 
 pub mod dirs;
 pub mod files;

@@ -1,4 +1,4 @@
-//! 要编译哪个文件，用什么引擎。
+//! Which file to build, and with which engine.
 
 use std::fs::File;
 use std::io::{BufRead as _, BufReader};
@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 
 use overglyph_core::project::{self, Engine};
 
-/// 特殊注释只在开头这么多行里找。
+/// Magic comments are only looked for in this many lines at the start.
 const MAGIC_LINES: usize = 20;
 
-/// 文件开头的 `% !TEX 名字 = 值`。
+/// `% !TEX name = value` at the start of the file.
 fn magic(path: &Path, names: &[&str]) -> Option<String> {
     let mut reader = BufReader::new(File::open(path).ok()?);
     let mut line = vec![];
@@ -32,7 +32,8 @@ fn magic(path: &Path, names: &[&str]) -> Option<String> {
     None
 }
 
-/// 用户正在写 `active` 时应该编译哪个主文件。`entry` 是用户指定的，只要还在就总是它；`last` 是上次编译的。
+/// Which main file to build while the user is editing `active`. `entry` was chosen by the user and always wins as long
+/// as it exists; `last` is the one built last time.
 pub fn main_file(
     entry: Option<&Path>,
     active: Option<&Path>,
@@ -56,12 +57,13 @@ pub fn main_file(
     }
     let last = last.filter(|p| p.is_file()).map(Path::to_owned);
     let mains = || last.iter().cloned().chain(root.map(project::main_files).into_iter().flatten());
-    // 几个主文件时，读它的那个才对；都没有读就接着上次的
+    // With several main files, the right one is the one that reads it; if none does, stay with the last one
     let reads = |main: &PathBuf| active.is_some_and(|active| quicktex::latexmk::sources(main).contains(active));
     mains().find(reads).or_else(|| mains().next())
 }
 
-/// 用哪个引擎；都没有说时用 `usual`。`None` 表示项目的 `.latexmkrc` 自己有规定，不要干涉。
+/// Which engine to use; `usual` if nothing says otherwise. `None` means that the project's own `.latexmkrc` decides and
+/// we should not interfere.
 pub fn engine(main: &Path, chosen: Option<Engine>, usual: Engine) -> Option<Engine> {
     let named = magic(main, &["program", "ts-program"]).and_then(|name| match name.to_ascii_lowercase().as_str() {
         "lualatex" => Some(Engine::LuaLatex),

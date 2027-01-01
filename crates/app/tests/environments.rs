@@ -1,5 +1,6 @@
-//! 用各种工具真的建环境，看终端和 Quarto 是不是都用它。要联网，很慢，所以只在 `OVERGLYPH_ENVIRONMENTS`
-//! 列出要试哪些时才运行，例如 `uv,venv,conda`。没有装 Quarto 也不运行。
+//! Creates real environments with various tools and checks that the terminal and Quarto both use them. This needs the
+//! network and is slow, so it only runs when `OVERGLYPH_ENVIRONMENTS` lists which ones to try, for example
+//! `uv,venv,conda`. It does not run without Quarto either.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,9 +14,10 @@ fn wanted(name: &str) -> bool {
     std::env::var("OVERGLYPH_ENVIRONMENTS").is_ok_and(|all| all.split(',').any(|other| other == name))
 }
 
-/// 输出接到管道里时，Windows 上的 Python 打不出中文路径，所以要设 `PYTHONUTF8`；在终端里没有这个问题。
+/// With output going to a pipe, Python on Windows can't print paths with Chinese characters, so `PYTHONUTF8` must be
+/// set; in a terminal this problem does not exist.
 fn call(folder: &Path, name: &str, args: &[&str]) {
-    // Windows 上的 `conda` 可能是 `.bat`
+    // On Windows `conda` may be a `.bat`
     let name = if cfg!(windows) && name == "conda" { "conda.bat" } else { name };
     let output = Command::new(name)
         .args(args)
@@ -46,7 +48,7 @@ impl Project {
         project
     }
 
-    /// 名字里有空格和中文。
+    /// The name contains a space and Chinese characters.
     fn folder(&self) -> PathBuf {
         self.dir.path().join("论文 one")
     }
@@ -56,7 +58,7 @@ impl Project {
         Environment::find(Some(&self.folder()), &chosen, &Wanted::default())
     }
 
-    /// 渲染 `inside` 文件夹里的一份文档，返回网页。
+    /// Renders a document in the folder `inside` and returns the web page.
     fn render(&self, found: &Environment, inside: &str, code: &str) -> (quarto::Output, String) {
         let folder = self.folder().join(inside);
         std::fs::create_dir_all(&folder).unwrap();
@@ -77,25 +79,25 @@ impl Project {
     fn check(&self, name: &str, found: &Environment, prefix: &Path, sort: Sort) {
         let python = found.python.as_ref().unwrap_or_else(|| panic!("{name}：没有找到"));
         assert_eq!(python.sort, sort, "{name}");
-        // 终端里的
+        // The one in the terminal
         let programs = program::find(found, &Wanted::default());
         let console = programs.into_iter().find(|program| program.kind == Kind::Python).unwrap();
         let console = Program { args: vec!["-c".into(), SAY.into()], ..console };
         let output =
             Command::new(&console.path).args(&console.args).envs(&console.env).env("PYTHONUTF8", "1").output().unwrap();
         self.same(name, &String::from_utf8_lossy(&output.stdout), prefix);
-        // 在终端里打字时用的
+        // The one used when typing in the terminal
         for shell in program::find(found, &Wanted::default()).iter().filter(|program| program.kind == Kind::Shell) {
             assert_eq!(shell.env, found.vars, "{name}");
         }
-        // Quarto 里的
+        // The one in Quarto
         let (output, page) = self.render(found, "", &format!("```{{python}}\n{SAY}\n```"));
         assert!(output.ok && !output.no_jupyter, "{name}：{:?}", output.problems);
         self.same(name, &page, prefix);
         println!("{name}：{:?} 用的是 {}（{}）", output.tool, python.name, python.choice);
     }
 
-    /// 只比较最后两层，系统可能把临时文件夹写成别的样子。
+    /// Compares only the last two levels; the system may write the temporary folder in a different way.
     fn same(&self, name: &str, text: &str, prefix: &Path) {
         let end = |path: &str| {
             let path = path.replace('\\', "/");
@@ -109,7 +111,7 @@ impl Project {
     }
 }
 
-/// 源码里不能有整个 `PREFIX[…]END`，网页上会先看到源码。
+/// The source must not contain the whole `PREFIX[…]END`, because the source comes first on the page.
 const SAY: &str = "import sys; print('PREFIX' + '[' + sys.prefix + ']' + 'END')";
 
 fn have_quarto() -> bool {
@@ -126,7 +128,7 @@ fn uv() {
     call(&folder, "uv", &["init", "--bare", "--name", "paper"]);
     call(&folder, "uv", &["add", "ipython"]);
     let found = project.find("");
-    // 没有 Jupyter 时要认出来，文字照样渲染；装完就能运行
+    // A missing Jupyter must be recognized, with the text still rendered; once installed, the code runs
     let (output, _) = project.render(&found, "", &format!("```{{python}}\n{SAY}\n```"));
     assert!(output.no_jupyter && found.lacks_jupyter(), "{output:?}");
     let install = found.install_jupyter().unwrap();
@@ -136,7 +138,7 @@ fn uv() {
     assert!(std::fs::read_to_string(folder.join("pyproject.toml")).unwrap().contains("jupyter"));
     project.check("uv 项目", &found, &folder.join(".venv"), Sort::Venv);
 
-    // 只有 `uv venv`，没有 `pyproject.toml`；里面没有 pip
+    // Only `uv venv`, without `pyproject.toml`; there is no pip inside
     let project = Project::new();
     let folder = project.folder();
     call(&folder, "uv", &["venv"]);
@@ -154,13 +156,13 @@ fn venv() {
     let folder = project.folder();
     let python = if cfg!(windows) { "python" } else { "python3" };
     call(&folder, python, &["-m", "venv", "venv"]);
-    // Poetry 这样的工具把环境放在项目外面，要用路径指定
+    // Tools like Poetry put the environment outside the project, so it must be given by path
     let outside = project.dir.path().join("cache/paper-x1-py3");
     call(&folder, python, &["-m", "venv", outside.to_str().unwrap()]);
     let inside = project.find("");
     let mut own = inside.install_jupyter().unwrap();
     if own.args[0] != "-m" {
-        // 装了 uv 时会用它，这里要试的是 pip
+        // If uv is installed it would be used, but this is to test pip
         own = Program {
             path: inside.python.clone().unwrap().path,
             args: ["-m", "pip", "install", "jupyter"].map(String::from).into(),
@@ -214,7 +216,7 @@ fn renv() {
         assert!(output.status.success(), "{text}");
         text
     };
-    // 用电脑上已经装好的包，不用重新下载
+    // Use the packages already installed on this computer, so nothing is downloaded again
     r(
         "options(renv.consent = TRUE); renv::init(bare = TRUE, restart = FALSE); renv::hydrate(c('knitr', 'rmarkdown', 'reticulate'))",
     );

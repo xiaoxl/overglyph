@@ -1,6 +1,6 @@
-//! 补全：命令、环境、标签、文献和文件名。
+//! Completion: commands, environments, labels, citations and file names.
 //!
-//! 只看文字，不运行 TeX；整个项目里的标签和文献由 [`Index`] 收集。
+//! Only looks at the text and never runs TeX; [`Index`] collects the labels and citations of the whole project.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -13,9 +13,9 @@ use regex::Regex;
 
 use crate::language::Language;
 
-/// 菜单里最多列出几条。
+/// The most entries listed in the menu.
 const LIMIT: usize = 100;
-/// 一个项目里最多看这么多文件。
+/// The most files looked at in one project.
 const MAX_FILES: usize = 20_000;
 
 const COMMANDS: &str = include_str!("latex.txt");
@@ -140,25 +140,25 @@ const CLASSES: &[&str] = &[
 ];
 const IMAGES: &[&str] = &["pdf", "png", "jpg", "jpeg", "eps", "svg"];
 
-/// 一个文件里定义的名字，后一项是说明。
+/// The names defined in a file; the second item is a description.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Symbols {
-    /// 可以引用的标签。
+    /// Labels that can be referenced.
     pub labels: Vec<(String, String)>,
-    /// 文献。
+    /// Citations.
     pub citations: Vec<(String, String)>,
-    /// 自己定义的命令和参数个数。
+    /// User-defined commands and their number of arguments.
     pub commands: Vec<(String, usize)>,
-    /// 自己定义的环境。
+    /// User-defined environments.
     pub environments: Vec<String>,
 }
 
 fn regex(text: &str) -> Regex {
-    Regex::new(text).expect("写死的表达式")
+    Regex::new(text).expect("fixed expression")
 }
 
 impl Symbols {
-    /// 读一份文本里的。
+    /// Reads those in a text.
     pub fn read(text: &str, language: Language) -> Symbols {
         let mut found = Symbols::default();
         match language {
@@ -238,7 +238,7 @@ impl Symbols {
     }
 }
 
-/// `%` 之前的部分，`\%` 不算。
+/// The part before `%`; `\%` doesn't count.
 fn uncommented(line: &str) -> &str {
     let mut escaped = false;
     for (i, c) in line.char_indices() {
@@ -251,7 +251,7 @@ fn uncommented(line: &str) -> &str {
     line
 }
 
-/// `\section{题目}` 里的题目。
+/// The title in `\section{title}`.
 fn inner(text: &str) -> String {
     let text = text.trim();
     let title = text.strip_suffix('}').and_then(|text| Some(text.strip_prefix('\\')?.split_once('{')?.1));
@@ -262,7 +262,7 @@ fn short(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect()
 }
 
-/// `.bib` 里的条目：键，以及“作者 年份 题目”。
+/// The entries in a `.bib`: the key, and "author year title".
 fn bib_entries(text: &str) -> Vec<(String, String)> {
     static ENTRY: LazyLock<Regex> = LazyLock::new(|| regex(r"(?m)^\s*@(\w+)\s*[{(]\s*([^\s,{}]+)\s*,"));
     static FIELD: LazyLock<Regex> = LazyLock::new(|| {
@@ -294,16 +294,16 @@ fn bib_entries(text: &str) -> Vec<(String, String)> {
     found
 }
 
-/// 整个项目里的名字和文件。改动时换新的，正在用旧的不受影响。
+/// The names and files of the whole project. Changes create a new one, so whoever is using the old one is not affected.
 #[derive(Clone, Default)]
 pub struct Index {
     files: HashMap<PathBuf, (SystemTime, u64, Arc<Symbols>)>,
-    /// 可以插入的文件：文档、图片和文献库。
+    /// Files that can be inserted: documents, pictures and bibliographies.
     paths: Vec<PathBuf>,
 }
 
 impl Index {
-    /// 重新看一遍 `root`，没变的文件不再读。
+    /// Scans `root` again; unchanged files are not read again.
     pub fn refresh(&self, root: &Path) -> Index {
         let mut new = Index::default();
         for entry in WalkBuilder::new(root).require_git(false).build().filter_map(Result::ok).take(MAX_FILES) {
@@ -344,36 +344,36 @@ impl Index {
     }
 }
 
-/// 正在写的文件。
+/// The file being written.
 pub struct Document<'a> {
-    /// 全部内容。
+    /// The whole content.
     pub text: &'a str,
-    /// 光标的字节位置。
+    /// The byte offset of the cursor.
     pub cursor: usize,
-    /// 格式。
+    /// The format.
     pub language: Language,
-    /// 在磁盘上的位置。
+    /// Where it is on disk.
     pub path: Option<&'a Path>,
-    /// LaTeX 的相对路径从哪里算起：主文件所在的文件夹。
+    /// What relative paths in LaTeX start from: the folder of the main file.
     pub base: Option<&'a Path>,
-    /// 一层缩进。
+    /// One level of indentation.
     pub unit: &'a str,
-    /// LaTeX 的标签指的是什么，例如“公式 (2.4)”。
+    /// What the LaTeX labels refer to, for example "Equation (2.4)".
     pub numbers: &'a HashMap<String, String>,
 }
 
-/// 菜单里的一条。
+/// An entry in the menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Suggestion {
-    /// 显示的名字。
+    /// The name shown.
     pub label: String,
-    /// 后面的说明。
+    /// The description after it.
     pub detail: String,
-    /// 换掉哪些字节。
+    /// Which bytes to replace.
     pub replace: Range<usize>,
-    /// 换成什么，光标停在它后面。
+    /// What to replace them with; the cursor stops after it.
     pub insert: String,
-    /// 光标后面再插入什么。
+    /// What else to insert after the cursor.
     pub after: String,
 }
 
@@ -383,13 +383,13 @@ enum Want {
     End,
     Label,
     Citation,
-    /// Quarto 的 `@`：标签和文献都行。
+    /// Quarto's `@`: both labels and citations work.
     At,
     File(&'static [&'static str]),
     Name(&'static [&'static str]),
 }
 
-/// 光标前面在写什么，已经写了的部分从哪里开始。
+/// What is being written before the cursor, and where the part already written starts.
 fn want(line: &str, language: Language) -> Option<(Want, usize)> {
     static COMMAND: LazyLock<Regex> = LazyLock::new(|| regex(r"\\[A-Za-z@]*$"));
     static ARGUMENT: LazyLock<Regex> = LazyLock::new(|| regex(r"\\([A-Za-z]+)\*?\s*(?:\[[^\]]*\]\s*)*\{([^{}]*)$"));
@@ -401,7 +401,7 @@ fn want(line: &str, language: Language) -> Option<(Want, usize)> {
         return None;
     }
     if let Some(found) = COMMAND.find(line) {
-        // `\\` 是换行
+        // `\\` is a line break
         let slashes = line[..found.start()].bytes().rev().take_while(|b| *b == b'\\').count();
         return (slashes % 2 == 0).then_some((Want::Command, found.start()));
     }
@@ -418,7 +418,7 @@ fn want(line: &str, language: Language) -> Option<(Want, usize)> {
     }
     let found = ARGUMENT.captures(line)?;
     let argument = found.get(2).unwrap();
-    // `\cite{a,b` 里正在写的是最后一个
+    // In `\cite{a,b` the last one is being written
     let last = argument.start() + argument.as_str().rfind(',').map_or(0, |i| i + 1);
     let last = last + line[last..].len() - line[last..].trim_start().len();
     let name = &found[1];
@@ -437,12 +437,12 @@ fn want(line: &str, language: Language) -> Option<(Want, usize)> {
     })
 }
 
-/// 光标前这一行的内容值不值得去找补全，很快。
+/// Whether the text before the cursor on this line is worth looking up completions for; fast.
 pub fn worth_asking(line: &str, language: Language) -> bool {
     want(line, language).is_some()
 }
 
-/// 光标处可以补全什么，合适的在前。
+/// What can be completed at the cursor, best matches first.
 pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
     let Document { text, cursor, language, path, base, unit, numbers } = *document;
     let line_start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
@@ -458,7 +458,7 @@ pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
     let mut add = |label: String, detail: String, insert: String, after: String, replace: Range<usize>| {
         found.push(Suggestion { label, detail, replace, insert, after });
     };
-    // 括号里的名字：没有右括号时补上
+    // A name in braces: add the closing brace when it is missing
     let close = if rest.starts_with(['}', ',']) { "" } else { "}" };
     match want {
         Want::Command => {
@@ -481,7 +481,7 @@ pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
             for name in known.environments.into_iter().chain(ENVIRONMENTS.iter().map(|&name| name.to_owned())) {
                 let closing = format!("\\end{{{name}}}");
                 let opened = text.matches(&format!("\\begin{{{name}}}")).count();
-                // 后面已经有多出来的 \end，说明只是在改名字
+                // There is already an extra \end further down, so only the name is being changed
                 if text.matches(&closing).count() > opened
                     || !text[end..].lines().next().unwrap_or("").trim().is_empty()
                 {
@@ -535,7 +535,7 @@ pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
             };
             for file in index.paths.iter().filter(fits).filter(|file| path != Some(file)) {
                 let Some(from) = from else { break };
-                // `\input` 习惯上不写 .tex
+                // By convention `\input` leaves out .tex
                 let file = if extensions == ["tex"] { file.with_extension("") } else { file.clone() };
                 let name = relative(from, &file);
                 add(name.clone(), String::new(), name, close.to_owned(), start..cursor);
@@ -545,7 +545,7 @@ pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
     rank(found, typed)
 }
 
-/// 标签附近的文字里，除了环境和命令的名字还说了什么。
+/// What the text near a label says apart from the names of environments and commands.
 fn content<'a>(near: &'a str, text: &str) -> &'a str {
     let rest = near.strip_prefix("\\begin{").and_then(|rest| Some(rest.split_once('}')?.1));
     let rest = rest.or(near.strip_prefix("\\item")).unwrap_or(near).trim();
@@ -553,7 +553,7 @@ fn content<'a>(near: &'a str, text: &str) -> &'a str {
     if text.contains(&format!("\\begin{{{rest}}}")) { "" } else { rest }
 }
 
-/// 环境里第一行的开头。
+/// The start of the first line in an environment.
 fn body(name: &str, unit: &str) -> String {
     match name {
         "document" => String::new(),
@@ -562,7 +562,8 @@ fn body(name: &str, unit: &str) -> String {
     }
 }
 
-/// 刚写完 `\begin{名字}` 时，光标前后还要加上什么，`unit` 是一层缩进；已经有 `\end` 时是 `None`。
+/// What to add before and after the cursor when `\begin{name}` has just been written; `unit` is one level of
+/// indentation. `None` when there is already an `\end`.
 pub fn close_environment(text: &str, cursor: usize, language: Language, unit: &str) -> Option<(String, String)> {
     static OPENED: LazyLock<Regex> = LazyLock::new(|| regex(r"\\begin\s*\{([^{}\n]+)\}$"));
     if !matches!(language, Language::Latex | Language::Markdown | Language::Quarto) {
@@ -582,7 +583,7 @@ pub fn close_environment(text: &str, cursor: usize, language: Language, unit: &s
     Some((format!("\n{indent}{}", body(name, unit)), format!("\n{indent}{closing}")))
 }
 
-/// 还没有写 `\end` 的最里面一层。
+/// The innermost environment that has no `\end` yet.
 fn open_environment(before: &str) -> Option<String> {
     static MARK: LazyLock<Regex> = LazyLock::new(|| regex(r"\\(begin|end)\s*\{([^{}\n]*)\}"));
     let mut open: Vec<&str> = vec![];
@@ -599,7 +600,7 @@ fn open_environment(before: &str) -> Option<String> {
     open.last().map(|&name| name.to_owned())
 }
 
-/// 开头一样的在前，其次是名字或说明里有的。
+/// Those with the same start come first, then those containing it in the name or description.
 fn rank(found: Vec<Suggestion>, typed: &str) -> Vec<Suggestion> {
     let lower = typed.to_lowercase();
     let command = typed.starts_with('\\');
@@ -609,7 +610,7 @@ fn rank(found: Vec<Suggestion>, typed: &str) -> Vec<Suggestion> {
             () if s.label == typed => 0,
             () if s.label.starts_with(typed) => 1,
             () if label.starts_with(&lower) => 2,
-            // 命令很多，只按开头找
+            // There are many commands, so match only the start
             () if command => return None,
             () if label.contains(&lower) => 3,
             () if s.detail.to_lowercase().contains(&lower) => 4,
@@ -620,7 +621,7 @@ fn rank(found: Vec<Suggestion>, typed: &str) -> Vec<Suggestion> {
     let mut found: Vec<_> =
         found.into_iter().filter_map(|s| Some((score(&s)?, s))).filter(|(_, s)| seen.insert(s.label.clone())).collect();
     found.sort_by_key(|(score, s)| (*score, if command && !typed.is_empty() { s.label.len() } else { 0 }));
-    // 已经写完整了，不要挡住回车
+    // Already complete, so don't get in the way of Enter
     if let [(0, only)] = &found[..]
         && only.insert == typed
     {
@@ -629,7 +630,7 @@ fn rank(found: Vec<Suggestion>, typed: &str) -> Vec<Suggestion> {
     found.into_iter().map(|(_, s)| s).take(LIMIT).collect()
 }
 
-/// 从 `from` 文件夹到 `to` 的相对路径，用 `/` 分开。
+/// The relative path from the folder `from` to `to`, separated by `/`.
 pub(crate) fn relative(from: &Path, to: &Path) -> String {
     let (a, b): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
     let same = a.iter().zip(&b).take_while(|(a, b)| a == b).count();
@@ -659,7 +660,7 @@ mod tests {
         }
     }
 
-    /// `|` 是光标。返回补全后的样子和所有名字。
+    /// `|` is the cursor. Returns the text after completion and all names.
     fn run(text: &str, language: Language, index: &Index) -> (String, Vec<String>) {
         let cursor = text.find('|').unwrap();
         let text = text.replacen('|', "", 1);

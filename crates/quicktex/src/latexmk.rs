@@ -1,4 +1,4 @@
-//! 调用本机的 `latexmk`。
+//! Runs the installed `latexmk`.
 
 use std::collections::HashSet;
 use std::io;
@@ -10,22 +10,23 @@ use host::tools;
 use crate::log::{self, Level, Problem};
 use crate::{Engine, Job, Output};
 
-/// 没能编译。
+/// Could not build.
 #[derive(Debug)]
 pub enum Failure {
-    /// 没有装 `latexmk`。
+    /// `latexmk` is not installed.
     NoLatexmk,
-    /// MiKTeX 的 `latexmk` 需要 Perl。
+    /// MiKTeX's `latexmk` needs Perl.
     NoPerl,
-    /// 被取消。
+    /// Cancelled.
     Cancelled,
-    /// 其他原因。
+    /// Any other reason.
     Io(io::Error),
 }
 
-/// 完整地编译，直到完成。
+/// Does a full build, until finished.
 ///
-/// `again`：上次出了错。`latexmk` 只按秒看修改时间，马上改好而且长短一样时，它会以为没有变，所以让它一定再排。
+/// `again`: the last one had errors. `latexmk` only looks at modification times to the second, so if the fix comes
+/// right away and the length is the same, it thinks nothing changed. This forces it to typeset again.
 pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
     let main = job.main.as_path();
     let (Some(dir), Some(name)) = (main.parent(), main.file_name()) else {
@@ -40,7 +41,7 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
     if again {
         command.arg("-g");
     }
-    // 项目自己规定了放在哪里，就照它的
+    // If the project itself says where things go, follow that
     let own = settings(main).lines().any(|l| ["$out_dir", "$aux_dir"].iter().any(|v| l.trim_start().starts_with(v)));
     if !own {
         make_folders(main, &dir.join(&job.out)).map_err(Failure::Io)?;
@@ -48,10 +49,10 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
     }
     command
         .args(["-synctex=1", "-interaction=nonstopmode", "-file-line-error", "-pvc-", "-pv-"])
-        // 以 - 开头的文件名不能当成选项
+        // A file name starting with - must not be taken for an option
         .arg(Path::new(".").join(name))
         .current_dir(dir)
-        // 日志默认 79 列折行，会把路径和说明切断
+        // By default the log wraps at 79 columns, which cuts paths and messages apart
         .env("max_print_line", "2000");
     let console = process::run_paced(command, cancel).map_err(|e| match e {
         process::Failure::NotFound => Failure::NoLatexmk,
@@ -69,8 +70,8 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
         let name = console[from..].lines().next()?.split(after).next()?;
         existing(crate::tidy(dir, name))
     };
-    // Windows 上的 LuaLaTeX 在日志里只写 `main.pdf`，不说在 `out` 里；旁边要是还有以前的 PDF，就会认错。
-    // 所以自己定的位置最先看
+    // On Windows LuaLaTeX only writes `main.pdf` in the log and doesn't say it is in `out`; an old PDF next to the main
+    // file would be mistaken for it. So look first in the place we chose ourselves
     let pdf = existing(dir.join(&job.out).join(name).with_extension("pdf"))
         .filter(|_| !own)
         .or_else(|| named("All targets (", &[')', ',']))
@@ -82,26 +83,26 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
     let text = log.as_ref().and_then(|log| std::fs::read(log).ok()).unwrap_or_default();
     let mut problems = log::parse(&String::from_utf8_lossy(&text), main);
     if !ok && !problems.iter().any(|p| p.level == Level::Error) {
-        // 日志里看不出原因，例如参考文献程序出错，或者 TeX 没能启动
+        // The log doesn't show the reason, for example when the bibliography program failed or TeX couldn't start
         let message = reason(&console);
         problems.insert(0, Problem { level: Level::Error, message, file: None, line: None });
     }
     Ok(Output { ok, last: true, pdf, log, problems, why: None })
 }
 
-/// 主文件旁边的 `latexmk` 设置；没有就是空的。
+/// The `latexmk` settings next to the main file; empty if there are none.
 pub fn settings(main: &Path) -> String {
     let read = |name: &&str| std::fs::read(main.with_file_name(name)).ok();
     let texts = [".latexmkrc", "latexmkrc"].iter().filter_map(read);
     texts.map(|text| String::from_utf8_lossy(&text).into_owned()).collect::<Vec<_>>().join("\n")
 }
 
-/// `latexmk` 没有自己的设置。有的话我们不知道它要做什么，只能由它编译。
+/// `latexmk` has no settings of its own. If it does, we don't know what it will do, so it has to do the build.
 pub(crate) fn is_plain(job: &Job) -> bool {
     job.engine.is_some() && setting_files(&job.main).is_empty()
 }
 
-/// 会用到的 `latexmk` 设置：主文件旁边的和用户自己的。
+/// The `latexmk` settings that apply: those next to the main file and the user's own.
 pub fn setting_files(main: &Path) -> Vec<PathBuf> {
     let home = ["HOME", "USERPROFILE"].iter().filter_map(std::env::var_os).map(PathBuf::from);
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
@@ -113,14 +114,14 @@ pub fn setting_files(main: &Path) -> Vec<PathBuf> {
     own.into_iter().chain(places).filter(full).collect()
 }
 
-/// `main` 读的源码，包括它自己；按 `\input` 和 `\include` 一层层找。
+/// The sources `main` reads, including itself; follows `\input` and `\include` level by level.
 pub fn sources(main: &Path) -> HashSet<PathBuf> {
     let mut seen = HashSet::new();
     walk(main, |_, _| Ok(()), &mut seen).ok();
     seen
 }
 
-/// `\include{ch/one}` 要写 `out/ch/one.aux`，TeX 和 `latexmk` 都不会建 `out/ch`，所以先建好。
+/// `\include{ch/one}` writes `out/ch/one.aux`, but neither TeX nor `latexmk` creates `out/ch`, so create it first.
 fn make_folders(main: &Path, out: &Path) -> io::Result<()> {
     std::fs::create_dir_all(out)?;
     let make = |command: &str, path: &Path| match path.parent() {
@@ -135,7 +136,7 @@ fn make_folders(main: &Path, out: &Path) -> io::Result<()> {
     walk(main, make, &mut HashSet::new())
 }
 
-/// 从主文件开始，每个 `\input` 和 `\include` 都告诉 `each`；读过的放进 `seen`。
+/// Starting from the main file, reports every `\input` and `\include` to `each`; files already read go in `seen`.
 fn walk(
     main: &Path,
     mut each: impl FnMut(&str, &Path) -> io::Result<()>,
@@ -147,7 +148,7 @@ fn walk(
         if !seen.insert(file.clone()) {
             continue;
         }
-        // 读不到的，编译时 TeX 自己会报告
+        // If it can't be read, TeX reports that itself during the build
         let Ok(text) = std::fs::read(&file) else { continue };
         for (command, name) in inputs(&String::from_utf8_lossy(&text)) {
             let path = Path::new(&name);
@@ -165,7 +166,7 @@ fn walk(
     Ok(())
 }
 
-/// 文字里的 `\include{…}` 和 `\input{…}`，不管注释。
+/// The `\include{…}` and `\input{…}` in the text, ignoring comments.
 fn inputs(text: &str) -> impl Iterator<Item = (&str, String)> {
     text.lines().flat_map(|line| {
         let end = line.match_indices('%').find(|(i, _)| !line[..*i].ends_with('\\')).map_or(line.len(), |(i, _)| i);
@@ -178,13 +179,13 @@ fn inputs(text: &str) -> impl Iterator<Item = (&str, String)> {
     })
 }
 
-/// 从 `latexmk` 的输出里找出失败的那一步说了什么。
+/// Finds what the failed step said in `latexmk`'s output.
 fn reason(console: &str) -> String {
     let summary = console.rsplit_once("Collected error summary").map_or(console, |(_, rest)| rest);
     let failed = summary.lines().skip(1).find_map(|line| line.trim().split_once(':')).map(|(rule, _)| rule);
     let said = failed.and_then(|rule| {
         let step = &console[console.rfind(&format!("applying rule '{rule}'"))?..];
-        // 命令那一行之后，到 latexmk 自己再说话之前
+        // From after the command line until latexmk itself speaks again
         let (_, said) = step.split_once("\nRunning '")?.1.split_once('\n')?;
         said.split("\nLatexmk:").next()
     });

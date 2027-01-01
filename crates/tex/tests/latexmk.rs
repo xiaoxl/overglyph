@@ -1,4 +1,4 @@
-//! 用本机的 TeX 真的编译一遍。没有装 TeX 时跳过。
+//! Builds for real with the local TeX. Skipped if TeX is not installed.
 
 use std::path::Path;
 use std::process::Command;
@@ -28,13 +28,13 @@ fn compiles_reports_and_locates() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    // 空格和中文都要能用
+    // Spaces and Chinese must both work
     let dir = dir.path().join("我的 论文");
     std::fs::create_dir_all(dir.join("ch")).unwrap();
     let (main, one) = (dir.join("main.tex"), dir.join("ch/one.tex"));
     let text = "\\documentclass{article}\n\\begin{document}\nFirst line.\n\n\\include{ch/one}\n\\end{document}\n";
     std::fs::write(&main, text).unwrap();
-    // 以前编译在旁边的，不能当成这次的结果
+    // A file built next to the source earlier must not be taken for this result
     std::fs::write(dir.join("main.pdf"), "旧的").unwrap();
     std::fs::write(&one, "Chapter \\oops\n\nSecond \\ref{no}.\n").unwrap();
 
@@ -44,7 +44,7 @@ fn compiles_reports_and_locates() {
     assert_eq!((first.level, first.file.as_deref(), first.line), (Level::Error, Some(&*one), Some(1)));
     assert!(first.message.contains("\\oops"), "{first:?}");
 
-    // latexmk 发现文件没变就不再运行，错误仍然要显示
+    // latexmk doesn't run again when it finds that no file changed; the errors must still be shown
     let again = run(&job(&main, Some(Engine::LuaLatex)), false, &Cancel::default()).unwrap();
     assert_eq!((again.ok, &again.problems), (false, &out.problems));
 

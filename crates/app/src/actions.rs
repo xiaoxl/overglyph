@@ -1,4 +1,4 @@
-//! 所有命令，以及它们的快捷键和菜单。快捷键与 VS Code 一致。
+//! All commands, with their shortcuts and menus. Shortcuts match VS Code.
 
 use std::path::PathBuf;
 
@@ -13,120 +13,120 @@ use crate::session::Session;
 actions!(
     overglyph,
     [
-        /// 新建文件。
+        /// Creates a new file.
         NewFile,
-        /// 新建窗口。
+        /// Opens a new window.
         NewWindow,
-        /// 选择文件并打开。
+        /// Picks a file and opens it.
         OpenFile,
-        /// 选择文件夹并打开。
+        /// Picks a folder and opens it.
         OpenFolder,
-        /// 选择文件夹，加进参考。
+        /// Picks a folder and adds it to the references.
         AddReference,
-        /// 保存当前文件。
+        /// Saves the current file.
         Save,
-        /// 换个名字保存当前文件。
+        /// Saves the current file under another name.
         SaveAs,
-        /// 关闭当前标签。
+        /// Closes the current tab.
         CloseTab,
-        /// 同一组的下一个标签。
+        /// Next tab in the same group.
         NextTab,
-        /// 同一组的上一个标签。
+        /// Previous tab in the same group.
         PreviousTab,
-        /// 把当前标签移到右边的新分区。
+        /// Moves the current tab to a new split on the right.
         SplitRight,
-        /// 把当前标签移到下边的新分区。
+        /// Moves the current tab to a new split below.
         SplitDown,
-        /// 给选中的行加上或去掉注释。
+        /// Comments or uncomments the selected lines.
         ToggleComment,
-        /// 编译当前项目。
+        /// Builds the current project.
         Build,
-        /// 停止编译。
+        /// Stops the build.
         CancelBuild,
-        /// 打开命令面板。
+        /// Opens the command palette.
         ShowCommands,
-        /// 复制最近编译的记录。
+        /// Copies the record of recent builds.
         CopyBuildReport,
-        /// 边写边编译，保存时也编译。
+        /// Builds while typing, and also on save.
         BuildWhileTyping,
-        /// 只在保存时编译。
+        /// Builds only on save.
         BuildOnSave,
-        /// 点了“编译”才编译。
+        /// Builds only when the user clicks "Build".
         BuildByHand,
-        /// 写了左边的括号，自动补右边。
+        /// Inserts the closing bracket when the opening one is typed.
         ToggleAutoClose,
-        /// 在 PDF 里找到光标所在的行。
+        /// Finds the line with the cursor in the PDF.
         ShowInPdf,
-        /// 开关自动保存。
+        /// Turns auto save on or off.
         ToggleAutoSave,
-        /// 在 PDF 里搜索。
+        /// Searches in the PDF.
         FindPdf,
-        /// 复制 PDF 里选中的文字。
+        /// Copies the text selected in the PDF.
         CopyPdf,
-        /// 打开或关闭 Markdown 预览。
+        /// Opens or closes the Markdown preview.
         ToggleMarkdown,
-        /// 在整个项目里搜索。
+        /// Searches the whole project.
         FindInFiles,
-        /// 打开 Git 面板。
+        /// Opens the Git panel.
         ShowGit,
-        /// 显示文件树。
+        /// Shows the file tree.
         ShowFiles,
-        /// 打开或关闭 Quarto 的实时预览。
+        /// Opens or closes the Quarto live preview.
         ToggleLive,
-        /// 渲染成 PDF。
+        /// Renders to PDF.
         BuildPdf,
-        /// 打开或关闭网页面板。
+        /// Opens or closes the web panel.
         ToggleWeb,
-        /// 开关选中时标出对应的行。
+        /// Turns marking of the matching lines on selection on or off.
         ToggleSync,
-        /// 显示或隐藏问题面板。
+        /// Shows or hides the problems panel.
         ToggleProblems,
-        /// 显示终端，或者回到正文。
+        /// Shows the terminal, or goes back to the text.
         ShowTerminal,
-        /// 新建 R 控制台。
+        /// Opens a new R console.
         NewR,
-        /// 新建 Python 控制台。
+        /// Opens a new Python console.
         NewPython,
-        /// 新建命令行。
+        /// Opens a new shell.
         NewShell,
-        /// 运行选中的代码，或者光标所在的语句。
+        /// Runs the selected code, or the statement at the cursor.
         RunCode,
-        /// 运行整个代码块或整个文件。
+        /// Runs the whole code cell or the whole file.
         RunAll,
-        /// 显示或隐藏侧栏。
+        /// Shows or hides the sidebar.
         ToggleSidebar,
-        /// 开关自动换行。
+        /// Turns line wrapping on or off.
         ToggleWrap,
-        /// 切换浅色和深色。
+        /// Switches between light and dark.
         ToggleDark,
-        /// 打开设置文件。
+        /// Opens the settings file.
         OpenSettings,
-        /// 看看各种工具在哪里，重新找，或者指定。
+        /// Shows where the tools are, searches for them again, or lets the user set them.
         CheckTools,
-        /// 菜单里的版本号，点不了。
+        /// The version number in the menu; it can't be clicked.
         Version,
-        /// 正文的字大一点。
+        /// Makes the text larger.
         FontLarger,
-        /// 正文的字小一点。
+        /// Makes the text smaller.
         FontSmaller,
-        /// 正文的字号回到默认。
+        /// Resets the text to the default size.
         FontReset,
-        /// 切换界面语言。
+        /// Switches the UI language.
         SwitchLanguage,
-        /// 关闭所有窗口并退出。
+        /// Closes all windows and quits.
         Quit,
     ]
 );
 
-/// 打开一个最近的项目。
+/// Opens a recent project.
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = overglyph, no_json)]
 pub struct OpenRecent(pub PathBuf);
 
-/// 菜单里列出几个最近的项目。
+/// How many recent projects the menu lists.
 const RECENT: usize = 10;
 
-/// 主修饰键：macOS 上是 Cmd，别的系统上是 Ctrl。
+/// The main modifier key: Cmd on macOS, Ctrl elsewhere.
 #[cfg(target_os = "macos")]
 macro_rules! main {
     ($key:literal) => {
@@ -140,7 +140,7 @@ macro_rules! main {
     };
 }
 
-/// 登记快捷键。
+/// Registers the shortcuts.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(main!("n"), NewFile, None),
@@ -164,14 +164,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("shift-g"), ShowGit, None),
         KeyBinding::new(main!("shift-e"), ShowFiles, None),
         KeyBinding::new("f1", ShowCommands, None),
-        // 菜单里显示最后一个
+        // The menu shows the last one.
         KeyBinding::new(main!("shift-p"), ShowCommands, None),
         KeyBinding::new(main!("f"), FindPdf, Some("Pdf")),
         KeyBinding::new(main!("c"), CopyPdf, Some("Pdf && !Input")),
         KeyBinding::new(main!("alt-j"), ShowInPdf, None),
         KeyBinding::new(main!("shift-m"), ToggleProblems, None),
         KeyBinding::new("ctrl-`", ShowTerminal, None),
-        // Windows 上按着 Shift 时，这个键叫 ~
+        // On Windows this key is called ~ while Shift is held.
         KeyBinding::new("ctrl-~", NewShell, None),
         KeyBinding::new("ctrl-shift-~", NewShell, None),
         KeyBinding::new("ctrl-shift-`", NewShell, None),
@@ -188,7 +188,8 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// 按现在的语言和主题重建菜单。之后各窗口的菜单栏还要 `reload`。
+/// Rebuilds the menus for the current language and theme. The menu bar of each window still needs a `reload`
+/// afterwards.
 pub fn set_menus(cx: &mut App) {
     let session = cx.global::<Session>();
     let settings = session.settings();
@@ -207,7 +208,7 @@ pub fn set_menus(cx: &mut App) {
             item
         };
         let sep = MenuItem::separator;
-        // 只给人看的，点不了
+        // For display only; can't be clicked.
         let version = || {
             let mut item = MenuItem::action(concat!("Overglyph ", env!("CARGO_PKG_VERSION")), Version);
             if let MenuItem::Action { disabled, .. } = &mut item {
@@ -309,7 +310,7 @@ pub fn set_menus(cx: &mut App) {
     cx.set_menus(native);
 }
 
-/// 名字，后面是这个命令的快捷键。
+/// The name, followed by the command's shortcut.
 pub fn with_keys(name: &str, action: &dyn Action, cx: &App) -> SharedString {
     match keys_of(action, cx) {
         Some(keys) => format!("{name}  {keys}").into(),
@@ -317,7 +318,7 @@ pub fn with_keys(name: &str, action: &dyn Action, cx: &App) -> SharedString {
     }
 }
 
-/// 这个命令的快捷键。
+/// The command's shortcut.
 pub fn keys_of(action: &dyn Action, cx: &App) -> Option<SharedString> {
     let keymap = cx.key_bindings();
     let keymap = keymap.borrow();

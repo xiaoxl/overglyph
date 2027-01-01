@@ -1,6 +1,6 @@
 [package]
 name = "overglyph-git"
-description = "调用本机的 Git，不依赖界面"
+description = "Runs the installed Git, independent of the UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,4 +1,4 @@
-//! 文件树里的操作、搜索，以及发现别的程序改了文件。
+//! Operations in the file tree, search, and noticing files changed by other programs.
 
 use std::collections::HashSet;
 
@@ -7,11 +7,11 @@ use overglyph_core::folder;
 use super::*;
 use crate::watch::Watch;
 
-/// 有变化后等一会儿再看，别的程序常常连着写很多文件。
+/// How long to wait after a change before looking; other programs often write many files in a row.
 const WATCH_DELAY: Duration = Duration::from_millis(300);
 
 impl Workspace {
-    /// 开始盯着打开的文件夹。
+    /// Starts watching the open folder.
     pub(super) fn start_watching(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((watch, changes)) = Watch::start() else { return };
         self.watch = Some(watch);
@@ -30,7 +30,7 @@ impl Workspace {
         });
     }
 
-    /// 换成盯着现在显示的文件夹和打开的文件。
+    /// Switches to watching the folders shown now and the open files.
     pub(super) fn update_watch(&mut self, cx: &App) {
         let Some(watch) = &mut self.watch else { return };
         let mut dirs: HashSet<PathBuf> = self.files.read(cx).shown().collect();
@@ -38,7 +38,7 @@ impl Workspace {
         watch.set(dirs);
     }
 
-    /// 后台重新看一遍项目里的标签、文献和文件，给补全用。
+    /// Rescans the labels, citations and files in the project in the background, for completion.
     pub(super) fn update_library(&mut self, cx: &mut Context<Self>) {
         let root = self.root(cx).map(Path::to_owned);
         let (old, main) = (self.library.borrow().index.clone(), self.entry.clone().or(self.main.clone()));
@@ -61,7 +61,7 @@ impl Workspace {
         self.notify_user(NotificationType::Error, text, window, cx);
     }
 
-    /// 新建文件或文件夹，文件建好就打开。
+    /// Creates a file or folder; a new file is opened right away.
     pub(super) fn create_entry(&mut self, path: PathBuf, is_dir: bool, window: &mut Window, cx: &mut Context<Self>) {
         match folder::create(&path, is_dir) {
             Ok(()) if !is_dir => self.open_paths(vec![path], window, cx),
@@ -71,7 +71,7 @@ impl Workspace {
         self.refresh_files(cx);
     }
 
-    /// 改名，打开着的文件跟着换位置。
+    /// Renames; open files move along.
     pub(super) fn rename_entry(&mut self, from: PathBuf, to: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(watch) = &mut self.watch {
             watch.release(&from);
@@ -100,7 +100,7 @@ impl Workspace {
         self.update_watch(cx);
     }
 
-    /// 问过以后移到回收站。没保存的内容留在标签里。
+    /// Moves to the trash after asking. Unsaved content stays in its tab.
     pub(super) fn delete_entry(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let answer = window.prompt(
             PromptLevel::Warning,
@@ -139,14 +139,14 @@ impl Workspace {
         .detach();
     }
 
-    // ---- 搜索 ----
+    // ---- Search ----
 
-    /// 搜索面板。
+    /// The search panel.
     pub fn find_panel(&self) -> &Entity<Find> {
         &self.find
     }
 
-    /// 打开搜索面板，先填上选中的文字。
+    /// Opens the search panel, filled in with the selected text.
     pub(super) fn find_in_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.active.as_ref().map(|tab| {
             let editor = tab.read(cx).editor.read(cx);
@@ -182,7 +182,7 @@ impl Workspace {
     }
 }
 
-/// 系统给的说明不一定是界面的语言，常见的自己写。
+/// The system's message is not necessarily in the UI language, so the common ones are written here.
 fn reason(error: &std::io::Error) -> String {
     match error.kind() {
         std::io::ErrorKind::AlreadyExists => t(Msg::NoticeNameTaken).to_owned(),

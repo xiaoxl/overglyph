@@ -1,8 +1,9 @@
-//! 代码没有改，就不用再运行一遍。
+//! If the code has not changed, there is no need to run it again.
 //!
-//! 运行过一次以后，把 Quarto 刚运行完代码时的结构（`after`）和没有运行代码时的（`before`）对齐：
-//! 中间多出来的就是每段代码的输出。下次用 [`FILTER`] 填回去，让 Quarto 不运行代码。
-//! 两份结构对不上的，就没有记录，照常运行。
+//! After the code has run once, the document structure right after Quarto ran it (`after`) is aligned with the
+//! structure before running it (`before`): whatever is extra in between is the output of each piece of code. Next time
+//! [`FILTER`] puts it back, so that Quarto does not run the code. If the two structures don't match, there is no record
+//! and the code runs as usual.
 
 use std::fs;
 use std::io;
@@ -13,39 +14,39 @@ use serde_json::{Value, json};
 
 use crate::{Vars, preview};
 
-/// 导出结构和填回结果的过滤器。
+/// The filter that exports the structure and puts the results back.
 pub(crate) const FILTER: &str = include_str!("fill.lua");
 
-/// 一组连在一起的代码和它们的输出。
+/// A group of adjacent code cells and their output.
 #[derive(Debug, Clone, PartialEq)]
 struct Cell {
     code: Vec<String>,
     made: Vec<Value>,
 }
 
-/// 一份文档里的代码运行出了什么。
+/// What the code in a document produced.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct Cells {
     blocks: Vec<Cell>,
     inlines: Vec<Cell>,
 }
 
-/// 代码往导言区里加的。
+/// What the code adds to the preamble.
 #[derive(Debug, Clone, PartialEq)]
 struct Extra {
-    /// 加在这几行后面，它们在导言区里只出现一次。
+    /// Added after these lines, which occur only once in the preamble.
     after: String,
     lines: String,
 }
 
-/// 上次运行代码的记录，放在输出文件夹里。
+/// The record of the last time the code ran, kept in the output folder.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Record {
-    /// 决定输出的东西，变了就要重新运行。
+    /// What the output depends on; if it changes, the code must run again.
     key: Value,
     cells: Cells,
     extra: Vec<Extra>,
-    /// 代码画的图，从文档的文件夹算起。
+    /// Figures drawn by the code, relative to the document's folder.
     figures: Vec<String>,
 }
 
@@ -53,7 +54,7 @@ const RECORD: &str = "cells.json";
 const FIGURES: &str = "figures";
 
 impl Record {
-    /// 从运行前后的结构里找出每段代码的输出。
+    /// Finds the output of each piece of code from the structures before and after running.
     pub fn new(key: Value, before: &str, after: &str, folder: &Path) -> Option<Self> {
         let read = |text: &str| Some(plain(serde_json::from_str::<Value>(text).ok()?["blocks"].take()));
         let cells = Cells::find(&read(before)?, &read(after)?)?;
@@ -61,19 +62,20 @@ impl Record {
         for cell in cells.blocks.iter().chain(&cells.inlines) {
             cell.made.iter().for_each(|made| images(made, &mut figures));
         }
-        // 网址和用户自己的图不用管
+        // URLs and the user's own figures don't matter here
         figures.retain(|name| name.contains("_files/") && !name.contains("..") && folder.join(name).is_file());
         figures.sort();
         figures.dedup();
         Some(Self { key, cells, extra: vec![], figures })
     }
 
-    /// 没有代码，用不着它。
+    /// There is no code, so this is not needed.
     pub fn is_empty(&self) -> bool {
         self.cells.blocks.is_empty() && self.cells.inlines.is_empty()
     }
 
-    /// 运行代码得到的 `.tex` 和填回去得到的应该一样，只有导言区可以多几行，记下来以后补上。不一样就是 `None`。
+    /// The `.tex` from running the code and the one from putting the output back should be the same. Only the preamble
+    /// may have extra lines, which are recorded so they can be added later. Returns `None` if they differ.
     pub fn check(&mut self, ran: &str, filled: &str) -> Option<()> {
         let ((ran, body), (filled, same)) = (split(ran)?, split(filled)?);
         if body != same {
@@ -99,14 +101,14 @@ impl Record {
         }
         self.extra = vec![];
         for (at, lines) in extra {
-            // 前一行可能很常见，多带几行，直到只有一处
+            // The previous line may be common, so take more lines until there is only one match
             let after = (0..at).rev().map(|from| old[from..at].concat_lines()).find(|text| once(filled, text))?;
             self.extra.push(Extra { after, lines });
         }
         Some(())
     }
 
-    /// 把代码往导言区里加的补上；找不到该加在哪里就是 `None`。
+    /// Adds what the code puts in the preamble; `None` if the place for it cannot be found.
     pub fn complete(&self, tex: &str) -> Option<String> {
         let (head, body) = split(tex)?;
         let mut head = head.to_owned();
@@ -117,7 +119,7 @@ impl Record {
         Some(head + body)
     }
 
-    /// 给过滤器用的。
+    /// The form used by the filter.
     pub fn for_filter(&self) -> String {
         let list = |cells: &[Cell], inline: bool| -> Vec<Value> {
             let wrap = |made: &Vec<Value>| if inline { json!([{"t": "Plain", "c": made}]) } else { json!(made) };
@@ -127,7 +129,7 @@ impl Record {
         json!({"blocks": list(&self.cells.blocks, false), "inlines": list(&self.cells.inlines, true)}).to_string()
     }
 
-    /// 记在 `out` 里，图也留一份。
+    /// Saves the record in `out`, along with a copy of the figures.
     pub fn save(&self, out: &Path, folder: &Path) -> io::Result<()> {
         let pictures = out.join(FIGURES);
         let _ = fs::remove_dir_all(&pictures);
@@ -147,7 +149,7 @@ impl Record {
         fs::write(out.join(RECORD), all.to_string())
     }
 
-    /// 以前记下的。
+    /// Loads an earlier record.
     pub fn load(out: &Path) -> Option<Self> {
         let all: Value = serde_json::from_slice(&fs::read(out.join(RECORD)).ok()?).ok()?;
         let text = |value: &Value| value.as_str().map(str::to_owned);
@@ -176,7 +178,7 @@ impl Record {
         self.key == *key
     }
 
-    /// 图被删掉或者换掉了，就放回去。
+    /// Puts figures back if they were deleted or replaced.
     pub fn restore(&self, out: &Path, folder: &Path) -> io::Result<()> {
         for name in &self.figures {
             let (from, to) = (out.join(FIGURES).join(name), folder.join(name));
@@ -200,18 +202,18 @@ impl Lines for [&str] {
     }
 }
 
-/// 从一行的开头起，只出现一次。
+/// Returns whether it occurs exactly once, starting at the beginning of a line.
 fn once(text: &str, part: &str) -> bool {
     let starts = |at: usize| at == 0 || text.as_bytes()[at - 1] == b'\n';
     text.match_indices(part).filter(|(at, _)| starts(*at)).count() == 1 && text.matches(part).count() == 1
 }
 
-/// 导言区和正文。
+/// The preamble and the body.
 fn split(tex: &str) -> Option<(&str, &str)> {
     Some(tex.split_at(tex.find("\n\\begin{document}")? + 1))
 }
 
-/// 去掉源码位置，它们每次都不一样。
+/// Removes source positions, which differ every time.
 fn plain(value: Value) -> Value {
     match value {
         Value::Object(map) => {
@@ -244,7 +246,7 @@ enum Code {
     Inline,
 }
 
-/// 是要运行的代码的话，它写的是什么。判断的办法要和过滤器里的一样。
+/// If this is code to run, returns what it says. The test must be the same as in the filter.
 fn code(node: &Value) -> Option<(Code, &str)> {
     let text = node["c"][1].as_str()?;
     match node["t"].as_str()? {
@@ -297,7 +299,8 @@ impl Cells {
         }
     }
 
-    /// 里面直接有代码的一串。先记这一层的，再往里走，和过滤器的顺序一样。
+    /// A list that directly contains code. Records this level first and then goes deeper, in the same order as the
+    /// filter.
     fn list(&mut self, old: &[Value], new: &[Value]) -> Option<()> {
         let (mut i, mut j, mut inside) = (0, 0, vec![]);
         while i < old.len() {
@@ -308,7 +311,7 @@ impl Cells {
             };
             let codes: Vec<String> = old[i..].iter().map_while(|node| Some(code(node)?.1.to_owned())).collect();
             i += codes.len();
-            // 输出一直到后面那个没有变的为止
+            // The output goes on until the next item that did not change
             let end = match old.get(i) {
                 Some(next) => (j..new.len()).find(|&at| Cells::default().node(next, &new[at]).is_some())?,
                 None => new.len(),
@@ -327,15 +330,16 @@ impl Cells {
     }
 }
 
-/// 改了也不影响代码的。
+/// Settings that don't affect the code when changed.
 const WORDS: [&str; 9] =
     ["title", "subtitle", "author", "date", "abstract", "keywords", "bibliography", "csl", "thanks"];
 
-/// 决定代码输出的所有东西：代码、设置、格式和环境。文字不算。没有代码，或者说不清，就是 `None`。
+/// Everything the output of the code depends on: code, settings, format and environment. Text does not count. `None` if
+/// there is no code or it cannot be determined.
 pub(crate) fn key(input: &Path, text: &str, to: &str, vars: &Vars) -> Option<Value> {
     let (head, body) = front(text);
     let settings = settings(head, &WORDS);
-    // 设置里也有代码，结果不在正文里
+    // There is code in the settings too, and its result is not in the body
     if has_inline(head) {
         return None;
     }
@@ -361,13 +365,13 @@ pub(crate) fn key(input: &Path, text: &str, to: &str, vars: &Vars) -> Option<Val
     }))
 }
 
-/// 代码自己也会写文件，所以运行完以后，用那时候的时间。
+/// The code may write files itself, so after it has run, use the times from then.
 pub(crate) fn after_run(key: &mut Value, input: &Path) {
     let codes: Vec<String> = serde_json::from_value(key["code"].clone()).unwrap_or_default();
     key["read"] = json!(stamps(input, &codes));
 }
 
-/// 代码里提到的文件是什么时候改的：引号里的文件名，和 Python 引入的模块。
+/// When the files mentioned in the code were modified: file names in quotes, and modules imported by Python.
 fn stamps(input: &Path, codes: &[String]) -> Vec<(String, u64, u64)> {
     let mut names = vec![];
     for line in codes.iter().flat_map(|code| code.lines()) {
@@ -392,7 +396,7 @@ fn stamps(input: &Path, codes: &[String]) -> Vec<(String, u64, u64)> {
     names.into_iter().filter_map(find).collect()
 }
 
-/// 文件头里除了 `words` 以外的设置。
+/// The settings in the front matter other than `words`.
 fn settings(head: &str, words: &[&str]) -> String {
     let mut settings = String::new();
     let mut skip = false;
@@ -408,25 +412,25 @@ fn settings(head: &str, words: &[&str]) -> String {
     settings
 }
 
-/// 文件头里有代码。
+/// Returns whether there is code in the front matter.
 fn has_inline(head: &str) -> bool {
     head.contains("`r ") || head.contains("`{")
 }
 
-/// 编辑器里的样子，交给过滤器换进去。
+/// The document as it is in the editor, for the filter to put in.
 pub(crate) struct Draft {
-    /// 换不进去的设置。和磁盘上的不一样，就要等存盘。
+    /// Settings the filter cannot replace. If they differ from those on disk, it has to wait for a save.
     pub settings: String,
-    /// `include` 都换成了那个文件的内容。
+    /// The text, with every `include` replaced by the contents of that file.
     pub text: String,
-    /// 有要运行的代码。
+    /// There is code to run.
     pub runs: bool,
 }
 
 impl Draft {
-    /// 不存盘就排不对的是 `None`。
+    /// Returns `None` if it cannot be typeset correctly without saving.
     pub fn new(input: &Path, text: &str) -> Option<Self> {
-        // 参考文献和样式在文字以外，过滤器换不了
+        // Bibliography and styles are outside the text, so the filter cannot replace them
         const TEXTS: [&str; 7] = ["title", "subtitle", "author", "date", "abstract", "keywords", "thanks"];
         let (head, body) = front(text);
         let (folder, mut codes) = (input.parent()?, vec![]);
@@ -440,7 +444,7 @@ impl Draft {
     }
 }
 
-/// 一行里 `include` 的文件名。
+/// The file name of an `include` in a line.
 fn included(line: &str) -> Option<&str> {
     let (_, rest) = line.split_once("{{< include ")?;
     Some(rest.split(">}}").next()?.trim().trim_matches(['"', '\'']))
@@ -469,7 +473,7 @@ fn expand(folder: &Path, body: &str, deep: usize) -> Option<String> {
     Some(all)
 }
 
-/// 文件头和正文。
+/// The front matter and the body.
 fn front(text: &str) -> (&str, &str) {
     let text = text.trim_start_matches('\u{feff}');
     let start = text.strip_prefix("---").filter(|rest| rest.starts_with(['\n', '\r']));
@@ -480,7 +484,7 @@ fn front(text: &str) -> (&str, &str) {
     }
 }
 
-/// 正文里要运行的代码，包括 `include` 进来的文件里的。
+/// Collects the code to run in the body, including code in files brought in by `include`.
 fn collect(folder: &Path, body: &str, codes: &mut Vec<String>, deep: usize) -> Option<()> {
     let mut fence: Option<(usize, bool, String)> = None;
     for line in body.lines() {
@@ -509,7 +513,8 @@ fn collect(folder: &Path, body: &str, codes: &mut Vec<String>, deep: usize) -> O
         let inline = line.split('`').skip(1).step_by(2).filter(|code| is_inline(code));
         codes.extend(inline.map(str::to_owned));
         if let Some(name) = included(line) {
-            // 里面的路径从它自己算起，还是从主文件算起，说法不一；读不到就不冒险
+            // It is not consistent whether paths inside are relative to that file or to the main file; if it cannot be
+            // read, take no risks
             let path: PathBuf = folder.join(name.trim_start_matches('/'));
             let text = fs::read_to_string(&path).ok().filter(|_| deep < 8)?;
             collect(path.parent()?, front(&text).1, codes, deep + 1)?;
@@ -541,7 +546,7 @@ mod tests {
         let found: Vec<_> = cells.blocks.iter().map(|cell| (cell.code.join(","), cell.made.len())).collect();
         assert_eq!(found, [("one,two".to_owned(), 1), ("three".to_owned(), 2)]);
         assert_eq!(cells.inlines, [Cell { code: vec!["{r} 1".to_owned()], made: vec![json!({"t": "Str", "c": "1"})] }]);
-        // 代码以外的也变了
+        // Something other than code changed too
         assert_eq!(Cells::find(&before, &json!([word("z")])), None);
         assert_eq!(Cells::find(&json!([word("a"), cell("one")]), &json!([word("b")])), None);
     }
@@ -582,7 +587,7 @@ mod tests {
         let with = key("{{< include _b.qmd >}}\n").unwrap();
         fs::write(dir.path().join("_b.qmd"), "```{r}\n2\n```\n").unwrap();
         assert_ne!(key("{{< include _b.qmd >}}\n"), Some(with));
-        // 代码读的文件
+        // Files read by the code
         for (file, code) in [("d.csv", "read.csv('d.csv')"), ("help.py", "import numpy, help")] {
             let doc = format!("```{{python}}\n{code}\n```\n");
             fs::write(dir.path().join(file), "1").unwrap();

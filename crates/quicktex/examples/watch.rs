@@ -1,5 +1,5 @@
-//! 不开编辑器，看着一份 LaTeX 文档，改了就编译，并说出用了多久：
-//! `cargo run --release -p quicktex --example watch -- 引擎 主文件`。
+//! Watches a LaTeX document without opening the editor, builds it whenever it changes, and reports how long that took:
+//! `cargo run --release -p quicktex --example watch -- engine main-file`.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -10,7 +10,7 @@ use quicktex::{Engine, Job, Mode, Session};
 fn main() {
     let mut args = std::env::args().skip(1);
     let (Some(engine), Some(main)) = (args.next(), args.next()) else {
-        return eprintln!("用法：watch 引擎 主文件");
+        return eprintln!("usage: watch <engine> <main file>");
     };
     let engine = match engine.as_str() {
         "pdflatex" => Engine::PdfLatex,
@@ -31,21 +31,21 @@ fn main() {
         let (seen, start) = (modified(), Instant::now());
         let result = session.build(Mode::Quick, true, &Cancel::default(), &mut |output| {
             let state = if !output.ok {
-                "出错了"
+                "failed"
             } else if output.last {
-                "完成"
+                "done"
             } else {
-                "先给一份"
+                "early result"
             };
-            println!("{state} {:.2} 秒", start.elapsed().as_secs_f64());
+            println!("{state} {:.2} s", start.elapsed().as_secs_f64());
         });
         if let Err(e) = result {
-            return println!("没能编译：{e:?}");
+            return println!("could not build: {e:?}");
         }
         while modified() == seen {
             std::thread::sleep(Duration::from_millis(20));
         }
-        // 有的编辑器先清空再写，等它写完
+        // Some editors truncate the file before writing; wait until it is written
         std::thread::sleep(Duration::from_millis(50));
     }
 }

@@ -1,4 +1,4 @@
-//! PDF 面板：滚动、缩放、在 PDF 上选中几行，以及标出和正文对应的行。
+//! The PDF panel: scrolling, zooming, selecting lines in the PDF, and marking the lines that match the text.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -25,109 +25,113 @@ use crate::dock::{Panel, Zone};
 use crate::session::Session;
 use crate::sidebar::display_name;
 
-/// 页与页之间、页与边缘之间的空隙。
+/// The gap between pages, and between pages and the edges.
 const GAP: f32 = 12.;
-/// 整页的画面最多多少像素。页面更大时，看得见的那块另外画，叠在上面。
+/// The most pixels a whole-page picture may have. For larger pages, the visible part is drawn separately and laid on
+/// top.
 const WHOLE: f32 = 4e6;
-/// 100% 时一点有多少像素。
+/// Pixels per point at 100%.
 const PIXELS_PER_POINT: f32 = 96. / 72.;
 const ZOOM: Range<f32> = 0.25..5.;
 
-/// 用户在 PDF 上做的事。
+/// What the user does in the PDF.
 pub enum PdfEvent {
-    /// 跳到源码的这一行（从 1 开始）。
+    /// Jump to this source line (from 1).
     Jump(PathBuf, usize),
-    /// 选中的内容来自这些行；空的表示取消选中。
+    /// The selection comes from these lines; empty means the selection was cleared.
     Selected(Vec<(PathBuf, Vec<usize>)>),
-    /// 用户关掉了面板。
+    /// The user closed the panel.
     Closed,
 }
 
-/// 正在写源码的哪里。
+/// Where in the source the user is writing.
 pub struct Writing {
-    /// 哪个文件。
+    /// Which file.
     pub path: PathBuf,
-    /// 第几行，从 1 开始。
+    /// Which line, from 1.
     pub line: usize,
-    /// 在这一行的什么地方，0 是开头，1 是末尾。一段常常写成一行，排出来有很多行。
+    /// Where in the line: 0 is the start, 1 the end. A paragraph is often written as one line and typeset as many.
     pub part: f32,
 }
 
-/// 显示一份 PDF。
+/// Shows a PDF.
 pub struct PdfView {
     path: PathBuf,
     focus: FocusHandle,
     scroll: ScrollHandle,
     document: Option<Document>,
     error: Option<String>,
-    /// 编译出错，显示的可能不是最新的内容。
+    /// The build failed, so what is shown may not be the latest content.
     outdated: bool,
     pages: Vec<(f32, f32)>,
-    /// 渲染好的页，和它是按多宽要的；宽度是 0 表示内容已经过时，先顶着。
+    /// Rendered pages, and the width each was requested at; a width of 0 means the content is outdated and only fills
+    /// in for now.
     images: HashMap<usize, (u32, Arc<RenderImage>)>,
-    /// 放大时另外画的一块，叠在整页的画面上。
+    /// The part drawn separately when zoomed in, laid on top of the whole-page picture.
     details: HashMap<usize, Detail>,
     wanted: Vec<Want>,
-    /// `None` 是适合宽度。
+    /// `None` is fit to width.
     zoom: Option<f32>,
-    /// 正在用滚轮缩放，鼠标在面板里的位置。
+    /// Zooming with the wheel: where the mouse is in the panel.
     zoom_at: Option<Point<f32>>,
-    /// 上次画的布局，用来在大小改变时留在原处。
+    /// The layout of the last draw, used to stay in place when the size changes.
     layout: Option<Rc<Layout>>,
     sync: Option<Arc<SyncTex>>,
     marks: Vec<Spot>,
-    /// 正在拖动选择：页、起点、现在的位置。
+    /// A drag selection in progress: page, start and current position.
     drag: Option<(usize, Point<f32>, Point<f32>)>,
-    /// 读出来的文字和链接。
+    /// The text and links read so far.
     texts: HashMap<usize, PageText>,
-    /// 选中的文字：页和文字里的位置。
+    /// The selected text: page and range in its text.
     selected: Option<(usize, Range<usize>)>,
     find: Option<FindBar>,
-    /// 文档自带的目录，和要不要显示它。
+    /// The document's own table of contents, and whether to show it.
     outline: Vec<Entry>,
     show_outline: bool,
-    /// 刚在目录里点的一条，和跳到的位置；再滚动就不算了。
+    /// The entry just clicked in the table of contents, and the position jumped to; no longer valid after more
+    /// scrolling.
     chosen: Option<(usize, Point<Pixels>)>,
-    /// 鼠标在链接上。
+    /// The mouse is on a link.
     on_link: bool,
-    /// 点链接之前的位置。
+    /// The position before a link was clicked.
     back: Option<Point<Pixels>>,
-    /// 上次在正文里打字时停在哪里。以后没有动过，新的内容来了才跟着光标走。
+    /// Where it was when the user last typed in the text. New content only follows the cursor if it hasn't been moved
+    /// since.
     typed_at: Option<Point<Pixels>>,
-    /// 下次画的时候，看不到这一处就滚过去。
+    /// On the next draw, scroll to this spot if it isn't visible.
     goal: Option<Spot>,
     _pages: Option<Task<()>>,
     _opening: Option<Task<()>>,
 }
 
-/// 放大时，一页里看得见的那块。
+/// The visible part of a page when zoomed in.
 struct Detail {
     want: Want,
     part: Part,
     image: Arc<RenderImage>,
 }
 
-/// 搜索栏。
+/// The search bar.
 struct FindBar {
     input: Entity<InputState>,
-    /// 正在找的。
+    /// What is being searched for.
     query: SharedString,
-    /// 找到的地方：页和文字里的位置，按顺序。
+    /// The matches: page and range in its text, in order.
     found: Vec<(usize, Range<usize>)>,
     now: usize,
-    /// 找到第一处时滚过去。
+    /// Scroll to the first match when it is found.
     jump: bool,
     _subscription: Subscription,
 }
 
 impl EventEmitter<PdfEvent> for PdfView {}
 
-/// 各页放在哪里。
+/// Where each page goes.
 #[derive(Debug, PartialEq)]
 struct Layout {
-    /// 一点有多少像素。
+    /// Pixels per point.
     scale: f32,
-    /// 每页的上边、宽、高。
+    /// The top, width and height of each page.
     pages: Vec<(f32, f32, f32)>,
     width: f32,
     height: f32,
@@ -150,27 +154,27 @@ impl Layout {
         Layout { scale, pages, width: viewport.max(widest * scale + 2. * GAP), height: top }
     }
 
-    /// 从上到下 `range` 里能看到哪些页。
+    /// Which pages are visible in `range`, from top to bottom.
     fn visible(&self, range: Range<f32>) -> Range<usize> {
         let from = self.pages.partition_point(|(top, _, h)| top + h <= range.start);
         let to = self.pages.partition_point(|(top, ..)| *top < range.end);
         from..to.max(from)
     }
 
-    /// 一页在屏幕上有多少像素宽。
+    /// How many pixels wide a page is on the screen.
     fn full_width(&self, page: usize, scale: f32) -> u32 {
         (self.pages[page].1 * scale).round() as u32
     }
 
-    /// 整页的画面画多宽。
+    /// How wide to draw the whole-page picture.
     fn whole_width(&self, page: usize, scale: f32) -> u32 {
         let (_, w, h) = self.pages[page];
         let most = (WHOLE * w / h.max(1.)).sqrt() as u32;
         self.full_width(page, scale).min(most)
     }
 
-    /// 整页的画面不够清楚时，还要画哪一块。`view` 是看得见的左、上、右、下；
-    /// `before` 里已经要过的一块还够用，就接着用。
+    /// Which part to draw as well when the whole-page picture isn't sharp enough. `view` is the left, top, right and
+    /// bottom of the visible area; if a part already requested in `before` is still good enough, it is used again.
     fn detail(&self, page: usize, view: [f32; 4], scale: f32, before: &[Want]) -> Option<Want> {
         let width = self.full_width(page, scale);
         if self.whole_width(page, scale) == width {
@@ -179,7 +183,7 @@ impl Layout {
         let (top, w, h) = self.pages[page];
         let left = self.left(page);
         let sides = [(view[0] - left, view[2] - left, w), (view[1] - top, view[3] - top, h)];
-        // 四周多画一点，滚动时不用每次都重画
+        // Draw a bit more on all sides, so that scrolling doesn't draw again every time.
         let area = |more: f32| {
             let [(x, width), (y, height)] = sides.map(|(from, to, length)| {
                 let more = (to - from) * more;
@@ -207,21 +211,23 @@ impl Layout {
         (self.width - self.pages[page].1) / 2.
     }
 
-    /// 内容里的一点在哪一页的什么位置（单位是点）。页外的算最近的一页。
+    /// Which page a point in the content is on, and where on it (in points). A point outside the pages counts for the
+    /// nearest page.
     fn locate(&self, x: f32, y: f32) -> Option<(usize, Point<f32>)> {
         let page = self.pages.partition_point(|(top, ..)| *top <= y).saturating_sub(1);
         let (top, ..) = self.pages.get(page)?;
         Some((page, point((x - self.left(page)) / self.scale, (y - top) / self.scale)))
     }
 
-    /// 从 `top` 往后或往前翻一页，滚到哪里；最多滚到 `lowest`。已经到头了就是 `None`。
+    /// Where to scroll to turn one page forward or back from `top`; at most to `lowest`. `None` if it is already at the
+    /// end.
     fn turn(&self, top: f32, forward: bool, lowest: f32) -> Option<f32> {
-        // 差不到一个像素的算同一处
+        // Less than a pixel apart counts as the same place.
         let mut starts = self.pages.iter().map(|(from, ..)| (from - GAP).min(lowest));
         if forward { starts.find(|to| *to > top + 1.) } else { starts.rfind(|to| *to < top - 1.) }
     }
 
-    /// 原来在 (x, y) 的内容，换成新布局后在哪里。
+    /// Where the content that was at (x, y) is in the new layout.
     fn carry(&self, new: &Layout, x: f32, y: f32) -> (f32, f32) {
         let page = self.pages.partition_point(|(from, ..)| *from <= y).saturating_sub(1);
         match (self.pages.get(page), new.pages.get(page)) {
@@ -234,7 +240,7 @@ impl Layout {
 }
 
 impl PdfView {
-    /// 打开 `path`。`sync` 是已经知道的对应关系，没有就看它旁边的 SyncTeX 文件。
+    /// Opens `path`. `sync` is the source mapping if already known; otherwise the SyncTeX file next to it is used.
     pub fn new(path: PathBuf, sync: Option<SyncTex>, cx: &mut Context<Self>) -> Self {
         let mut view = PdfView {
             path,
@@ -270,42 +276,43 @@ impl PdfView {
         view
     }
 
-    /// 文件的位置。
+    /// The file's location.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// 和源码的对应关系。
+    /// The mapping to the source.
     pub fn sync(&self) -> Option<&Arc<SyncTex>> {
         self.sync.as_ref()
     }
 
-    /// 标出来的行。
+    /// The marked lines.
     pub fn marks(&self) -> &[Spot] {
         &self.marks
     }
 
-    /// 页数；还没打开时是 0。
+    /// The number of pages; 0 until it is open.
     pub fn page_count(&self) -> usize {
         self.pages.len()
     }
 
-    /// 刚在正文里打了字。
+    /// The user just typed in the text.
     pub fn typed(&mut self) {
         self.typed_at = Some(self.scroll.offset());
     }
 
-    /// 重新读文件，留在原来的位置；打字以后没有翻过的话，让 `writing` 那里看得见。新的内容画好以前，先显示旧的。
+    /// Reads the file again and stays in the same place; if the user hasn't scrolled since typing, makes `writing`
+    /// visible. The old content is shown until the new one is drawn.
     pub fn reload(&mut self, outdated: bool, sync: Option<SyncTex>, writing: Option<Writing>, cx: &mut Context<Self>) {
         let (send, bitmaps) = async_channel::unbounded();
         let path = self.path.clone();
         let work = cx.background_spawn(async move {
-            // 整个读进内存，不占住文件，否则 Windows 上下次编译写不进去
+            // Read it all into memory and don't keep the file open, or the next build couldn't write to it on Windows.
             let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
             let document = Document::open(bytes, move |ready| {
                 let _ = send.send_blocking(ready);
             })?;
-            // 没有对应关系也能看
+            // It can be viewed without a source mapping.
             Ok::<_, String>((document, sync.or_else(|| SyncTex::open(&path).ok().flatten())))
         });
         self._opening = Some(cx.spawn(async move |this, cx| {
@@ -314,7 +321,8 @@ impl PdfView {
                 cx.notify();
                 this.outdated = outdated;
                 match opened {
-                    // 写到一半时常常只排出前面几页，这时接着显示完整的那一份
+                    // With half-written text, often only the first few pages get typeset; then keep showing the
+                    // complete version.
                     Ok((document, _)) if outdated && document.pages().len() < this.pages.len() => {}
                     Ok((document, sync)) => {
                         this.pages = document.pages().to_vec();
@@ -340,10 +348,11 @@ impl PdfView {
                         for detail in this.details.values_mut() {
                             detail.want.width = 0;
                         }
-                        // 换了文档才换接收画面的任务，否则旧的往下滚时没有人画
+                        // Only replace the task that receives pictures when the document is replaced, or nobody would
+                        // draw the old one while scrolling down.
                         this.receive(bitmaps, cx);
                     }
-                    // 有旧的就接着显示旧的
+                    // If there is an old one, keep showing it.
                     Err(_) if this.document.is_some() => this.outdated = true,
                     Err(e) => this.error = Some(e),
                 }
@@ -370,7 +379,7 @@ impl PdfView {
     }
 
     fn drawn(&mut self, bitmap: Bitmap, cx: &mut Context<Self>) {
-        // 画的时候已经滚到别处
+        // It was scrolled elsewhere during drawing.
         let want = bitmap.want;
         let current = |wanted: &Want| wanted.page == want.page && (want.part.is_none() || *wanted == want);
         if !self.wanted.iter().any(current) {
@@ -393,7 +402,7 @@ impl PdfView {
             let query = find.query.clone();
             let before = find.found.partition_point(|(other, _)| *other < page);
             let new: Vec<_> = text.find(&query).into_iter().map(|range| (page, range)).collect();
-            // 前面多了几处，现在这一处的编号跟着变
+            // There are more matches before it, so the current match's number changes too.
             if !find.jump && before <= find.now {
                 find.now += new.len();
             }
@@ -410,13 +419,13 @@ impl PdfView {
         }
     }
 
-    /// 打开搜索栏。
+    /// Opens the search bar.
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.find.is_none() {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(t(Msg::PdfFind)));
             let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
                 InputEvent::Change => {
-                    // 内容没变时也会收到
+                    // This event also arrives when the content hasn't changed.
                     if this.find.as_ref().is_some_and(|find| find.query != find.input.read(cx).value()) {
                         this.search(true, cx);
                     }
@@ -448,23 +457,23 @@ impl PdfView {
         cx.notify();
     }
 
-    /// 文档自带的目录。
+    /// The document's own table of contents.
     pub fn outline(&self) -> &[Entry] {
         &self.outline
     }
 
-    /// 已经往下滚了多少。
+    /// How far it has been scrolled down.
     pub fn place(&self) -> f32 {
         -f32::from(self.scroll.offset().y)
     }
 
-    /// 显示或收起目录。
+    /// Shows or hides the table of contents.
     pub fn toggle_outline(&mut self, cx: &mut Context<Self>) {
         self.show_outline = !self.show_outline;
         cx.notify();
     }
 
-    /// 跳到目录里的一条。
+    /// Jumps to an entry in the table of contents.
     pub fn go_to_entry(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(target) = self.outline.get(ix).and_then(|entry| entry.target.clone()) {
             self.follow(target, cx);
@@ -472,9 +481,10 @@ impl PdfView {
         }
     }
 
-    /// 正在看目录里的哪一条：刚点的，或者最后一个已经滚到上半部分的。
+    /// Which entry in the table of contents is being viewed: the one just clicked, or the last one that has been
+    /// scrolled into the upper half.
     fn current_entry(&self, layout: &Layout) -> Option<usize> {
-        // 靠近末尾的滚不到上半部分
+        // Entries near the end can't be scrolled into the upper half.
         if let Some((ix, at)) = self.chosen.filter(|(ix, _)| *ix < self.outline.len())
             && at == self.scroll.offset()
         {
@@ -517,12 +527,12 @@ impl PdfView {
             .child(uniform_list("pdf-outline", self.outline.len(), cx.processor(rows)).size_full())
     }
 
-    /// 找到了几处，现在是第几处。
+    /// How many matches there are, and which one is current.
     pub fn found(&self) -> Option<(usize, usize)> {
         self.find.as_ref().map(|find| (find.found.len(), find.now))
     }
 
-    /// 重新找一遍；`jump` 时滚到第一处。
+    /// Searches again; with `jump`, scrolls to the first match.
     fn search(&mut self, jump: bool, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
         let query = find.input.read(cx).value();
@@ -557,7 +567,7 @@ impl PdfView {
         cx.notify();
     }
 
-    /// 选中的文字。
+    /// The selected text.
     pub fn selected_text(&self) -> Option<&str> {
         let (page, range) = self.selected.as_ref()?;
         self.texts.get(page)?.text().get(range.clone()).filter(|text| !text.is_empty())
@@ -577,7 +587,7 @@ impl PdfView {
     fn follow(&mut self, target: Target, cx: &mut Context<Self>) {
         match target {
             Target::Url(url) => {
-                // 文档里也可能写着打开程序的链接
+                // A document may also contain links that open programs.
                 if ["http://", "https://", "mailto:"].iter().any(|scheme| url.starts_with(scheme)) {
                     cx.open_url(&url);
                 }
@@ -601,13 +611,13 @@ impl PdfView {
         self.scroll.set_offset(point(self.scroll.offset().x, px(-top)));
     }
 
-    /// 翻一页会滚到哪里。
+    /// Where turning a page would scroll to.
     fn turned(&self, forward: bool) -> Option<f32> {
         let layout = self.layout.as_ref()?;
         layout.turn(self.place(), forward, self.lowest(layout))
     }
 
-    /// 翻到下一页或上一页的开头。
+    /// Turns to the start of the next or previous page.
     pub fn turn(&mut self, forward: bool, cx: &mut Context<Self>) {
         if let Some(to) = self.turned(forward) {
             self.scroll_to(to);
@@ -615,7 +625,7 @@ impl PdfView {
         }
     }
 
-    /// 键盘上的翻页键滚一屏，留一点看得出接在哪里。
+    /// The page keys on the keyboard scroll by one screen, keeping a little overlap to show where it continues.
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let forward = match event.keystroke.key.as_str() {
             _ if event.keystroke.modifiers.modified() => return,
@@ -630,7 +640,7 @@ impl PdfView {
         cx.notify();
     }
 
-    /// 看不到这一处就滚过去。
+    /// Scrolls to this spot if it isn't visible.
     fn reveal(&self, page: usize, y: f32, h: f32) {
         let Some(layout) = &self.layout else { return };
         let Some((top, ..)) = layout.pages.get(page) else { return };
@@ -643,7 +653,7 @@ impl PdfView {
         }
     }
 
-    /// 释放显卡里的画面。
+    /// Frees the pictures on the GPU.
     fn release(&mut self, cx: &mut App) {
         let details = self.details.drain().map(|(_, detail)| detail.image);
         for image in self.images.drain().map(|(_, (_, image))| image).chain(details) {
@@ -653,7 +663,7 @@ impl PdfView {
         self._pages = None;
     }
 
-    /// 标出一些行；`reveal` 时，看不到第一行就滚过去。
+    /// Marks some lines; with `reveal`, scrolls to the first one if it isn't visible.
     pub fn mark(&mut self, marks: Vec<Spot>, reveal: bool, cx: &mut Context<Self>) {
         if let Some(spot) = marks.first().filter(|_| reveal) {
             self.reveal(spot.page, spot.y, spot.h);
@@ -712,14 +722,14 @@ impl PdfView {
             self.drag = None;
             return;
         }
-        // 只在一页里选；拖出这一页时停在边上
+        // Select within one page only; when dragged off the page, stop at its edge.
         let to = match now.cmp(&page) {
             std::cmp::Ordering::Less => point(to.x, 0.),
             std::cmp::Ordering::Equal => to,
             std::cmp::Ordering::Greater => point(to.x, f32::MAX),
         };
         self.drag = Some((page, from, to));
-        // 手抖一下不算选中
+        // A slight shake of the hand isn't a selection.
         if (to.x - from.x).abs() + (to.y - from.y).abs() < 3. {
             return;
         }
@@ -742,7 +752,7 @@ impl PdfView {
 
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some((page, from, to)) = self.drag.take() else { return };
-        // 没有拖动，就是点了一下
+        // Without dragging, it is just a click.
         if from == to
             && let Some(target) = self.link_at(page, from).cloned()
         {
@@ -778,13 +788,14 @@ impl PdfView {
             )
     }
 
-    /// 按现在的大小和位置，决定要渲染哪些页。
+    /// Decides which pages to render, from the current size and position.
     fn prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (Rc<Layout>, Range<usize>) {
         let bounds = self.scroll.bounds();
         let layout = Rc::new(Layout::new(&self.pages, self.zoom, bounds.size.width.into()));
         let offset = self.scroll.offset();
         let mut top = -f32::from(offset.y);
-        // 用滚轮缩放时鼠标下面的内容不动，否则上边和左右中间不动
+        // When zooming with the wheel, the content under the mouse stays in place; otherwise the top and the horizontal
+        // center do.
         let still = self.zoom_at.take().unwrap_or(point(f32::from(bounds.size.width) / 2., 0.));
         if let Some(old) = self.layout.as_ref().filter(|old| ***old != *layout) {
             let (x, y) = old.carry(&layout, still.x - f32::from(offset.x), still.y + top);
@@ -800,7 +811,7 @@ impl PdfView {
         }
 
         let seen = layout.visible(top..top + f32::from(bounds.size.height));
-        // 前后各多准备一页；看得到的先画
+        // Prepare one more page on either side; visible ones are drawn first.
         let near = seen.start.saturating_sub(1)..(seen.end + 1).min(self.pages.len());
         let scale = window.scale_factor();
         let left = -f32::from(self.scroll.offset().x);
@@ -815,7 +826,8 @@ impl PdfView {
                 None => self.images.get(&want.page).is_none_or(|(width, _)| *width != want.width),
             };
             let mut missing: Vec<_> = wanted.iter().filter(missing).copied().collect();
-            // 一页什么都没有时先画整页，免得放大以后四周是空白
+            // If a page has nothing yet, draw the whole page first, so that it isn't blank around the edges when zoomed
+            // in.
             missing.sort_by_key(|want| match want.part {
                 Some(_) => u8::from(!self.images.contains_key(&want.page)),
                 None => {
@@ -948,7 +960,7 @@ impl PdfView {
             .bg(white())
             .children(self.images.get(&page).map(|(_, image)| img(image.clone()).size_full()))
             .children(self.details.get(&page).filter(|detail| detail.want.width > 0).map(|detail| {
-                // 正在缩放时，旧的跟着变大变小
+                // While zooming, the old one grows and shrinks along.
                 let scale = w / detail.want.width as f32;
                 let Part { x, y, width, height } = detail.part;
                 img(detail.image.clone())
@@ -964,7 +976,7 @@ impl PdfView {
     }
 }
 
-/// 两边标出对应行用的颜色。
+/// The color that marks matching lines on both sides.
 pub fn mark_color(cx: &App) -> Hsla {
     cx.theme().yellow.opacity(0.3)
 }
@@ -1000,11 +1012,11 @@ impl Render for PdfView {
             return base.child(div().p_3().text_sm().child(text));
         }
         let (layout, near) = self.prepare(window, cx);
-        // 占了一半以上的那页算当前页
+        // The page that takes up more than half is the current one.
         let middle = f32::from(self.scroll.bounds().size.height) / 2. - f32::from(self.scroll.offset().y);
         let seen = layout.locate(0., middle).map_or(0, |(page, _)| page + 1);
         let pages: Vec<_> = near.map(|page| self.page(page, &layout, cx)).collect();
-        // 大小要画过才知道，变了就再画一次
+        // The size is only known after drawing; if it changed, draw once more.
         let (this, known) = (cx.weak_entity(), self.scroll.bounds().size);
         let measure = canvas(
             move |bounds, _, cx| {
@@ -1043,10 +1055,12 @@ impl Render for PdfView {
                                     .w(px(layout.width))
                                     .h(px(layout.height))
                                     .children(pages)
-                                    // 按住 Ctrl 滚动是缩放。里面的先收到，外面就不会再滚动
+                                    // Scrolling with Ctrl held is zooming. The inner element gets it first, so the
+                                    // outer one doesn't scroll as well.
                                     .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                                         if event.modifiers.secondary(cx) {
-                                            // 一格是 10%，不管系统设成一格滚几行
+                                            // One notch is 10%, no matter how many lines per notch the system is set
+                                            // to.
                                             let steps = match event.delta {
                                                 ScrollDelta::Lines(by) | ScrollDelta::Pages(by) => by.y.clamp(-1., 1.),
                                                 ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 50.,
@@ -1059,7 +1073,7 @@ impl Render for PdfView {
                                     })),
                             ),
                     )
-                    // 在页面旁边的空白上，不占地方
+                    // In the blank space beside the page, taking up no room.
                     .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always)),
             ),
         )
@@ -1108,7 +1122,7 @@ mod tests {
 
     #[test]
     fn only_the_visible_part_is_drawn_when_enlarged() {
-        // A4，适合宽度时整页画就够清楚
+        // Roughly A4; at fit to width, drawing the whole page is sharp enough.
         let pages = [(600., 800.); 2];
         let fit = Layout::new(&pages, None, 1000.);
         assert_eq!(fit.detail(0, [0., 0., 1000., 800.], 1., &[]), None);

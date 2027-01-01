@@ -1,31 +1,31 @@
-//! 光标在哪一段代码里，运行时该送哪些。
+//! Which piece of code the cursor is in, and what to send when running it.
 
 use std::ops::Range;
 
 use overglyph_core::language::Language;
 use overglyph_terminal::program::Kind;
 
-/// 要运行的代码。
+/// Code to run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Code {
-    /// 用哪种程序。
+    /// Which kind of program to use.
     pub kind: Kind,
-    /// 送过去的内容。
+    /// The text to send.
     pub text: String,
-    /// 没有选中时，光标接下来放在哪里。
+    /// Where the cursor goes next when nothing was selected.
     pub next: Option<usize>,
 }
 
-/// 运行多少。
+/// How much to run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extent {
-    /// 选中的；没有选中就是光标所在的整条语句。
+    /// The selection, or the whole statement at the cursor when nothing is selected.
     Selection,
-    /// Quarto 里是整个代码块，别的是整个文件。
+    /// The whole code chunk in Quarto, the whole file elsewhere.
     All,
 }
 
-/// 这种文件用哪种程序运行；Quarto 要看光标在哪个代码块里。
+/// Which program runs this kind of file; for Quarto it depends on the chunk the cursor is in.
 fn kind(language: Language) -> Option<Kind> {
     match language {
         Language::R => Some(Kind::R),
@@ -34,10 +34,10 @@ fn kind(language: Language) -> Option<Kind> {
     }
 }
 
-/// Quarto 里的一个代码块：语言，和里面的代码在哪里。
+/// The code chunks in a Quarto document: the language, and where the code inside is.
 fn chunks(text: &str) -> Vec<(Kind, Range<usize>)> {
     let mut found = vec![];
-    // 围栏、语言、代码从哪里开始
+    // The fence, the language, where the code starts
     let mut open: Option<(&str, Option<Kind>, usize)> = None;
     let mut at = 0;
     for line in text.split_inclusive('\n') {
@@ -52,7 +52,7 @@ fn chunks(text: &str) -> Vec<(Kind, Range<usize>)> {
                 open = None;
             }
             None if fence.len() >= 3 => {
-                // 只有花括号里的才是要运行的
+                // Only the ones in braces are meant to be run
                 let name = info.trim_start().strip_prefix('{').unwrap_or_default().trim_start();
                 let name = name.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or_default();
                 let kind = match name.to_ascii_lowercase().as_str() {
@@ -71,7 +71,7 @@ fn chunks(text: &str) -> Vec<(Kind, Range<usize>)> {
     found
 }
 
-/// 一打开这个文件，多半要用哪种程序。
+/// The program most likely needed when this file is first opened.
 pub fn likely(text: &str, language: Language) -> Option<Kind> {
     match language {
         Language::Quarto => chunks(text).first().map(|(kind, _)| *kind),
@@ -79,10 +79,10 @@ pub fn likely(text: &str, language: Language) -> Option<Kind> {
     }
 }
 
-/// 找出要运行的代码；光标不在代码里时没有。
+/// Finds the code to run; `None` when the cursor is not in code.
 pub fn code(text: &str, selection: Range<usize>, language: Language, extent: Extent) -> Option<Code> {
     let (kind, part) = match language {
-        // 光标在最后的围栏那一行上不算
+        // The cursor on the closing fence line does not count
         Language::Quarto => {
             chunks(text).into_iter().find(|(_, part)| part.contains(&selection.start) && !part.is_empty())?
         }
@@ -95,7 +95,7 @@ pub fn code(text: &str, selection: Range<usize>, language: Language, extent: Ext
             let inside = &text[part.clone()];
             let found = statement(inside, selection.start - part.start, kind)?;
             let (start, end) = (part.start + found.start, part.start + found.end);
-            // 下一行有字的
+            // The next line with text on it
             let after = text[end..part.end].find('\n').map(|n| end + n + 1);
             let next = after.and_then(|after| {
                 let rest = &text[after..part.end];
@@ -108,7 +108,8 @@ pub fn code(text: &str, selection: Range<usize>, language: Language, extent: Ext
     (!text.trim().is_empty()).then_some(Code { kind, text, next })
 }
 
-/// 从一行中间开始选的，那一行只要选中的部分；几行一起往里缩的，去掉共同的缩进。
+/// If the selection starts in the middle of a line, only the selected part of that line is used; if several lines are
+/// indented together, their common indentation is removed.
 fn dedent(lines: &str, start: usize, whole: &str) -> String {
     let line = whole[..start].rfind('\n').map_or(0, |n| n + 1);
     let skipped = &whole[line..start];
@@ -120,7 +121,8 @@ fn dedent(lines: &str, start: usize, whole: &str) -> String {
     lines.lines().map(|line| line.get(common..).unwrap_or_default()).collect::<Vec<_>>().join("\n")
 }
 
-/// `at` 这一行所在的最外层语句；在空行或注释上时是后面那一条。语法有错、认不出来时就是这一行。
+/// The outermost statement containing the line at `at`, or the next one when that line is blank or a comment. If the
+/// syntax is broken and nothing can be recognized, just this line.
 fn statement(code: &str, at: usize, kind: Kind) -> Option<Range<usize>> {
     let start = code[..at].rfind('\n').map_or(0, |n| n + 1);
     let end = code[at..].find('\n').map_or(code.len(), |n| at + n);
@@ -139,7 +141,7 @@ fn statement(code: &str, at: usize, kind: Kind) -> Option<Range<usize>> {
     if node.has_error() || node.is_error() {
         return line;
     }
-    // 一行上有好几条时一起送
+    // Send all statements on one line together
     let (from, mut to) = (node.start_byte().min(start.max(node.start_byte())), node.end_byte());
     if from < end {
         to = to.max(end.min(code[to..].find('\n').map_or(code.len(), |n| to + n)));
@@ -151,7 +153,7 @@ fn statement(code: &str, at: usize, kind: Kind) -> Option<Range<usize>> {
 mod tests {
     use super::*;
 
-    /// `|` 是光标，两个 `|` 中间是选中的。
+    /// `|` is the cursor; the text between two `|` is selected.
     fn run(text: &str, language: Language, extent: Extent) -> Option<(Kind, String, Option<String>)> {
         crate::syntax::register();
         let start = text.find('|').unwrap();
@@ -175,7 +177,7 @@ mod tests {
         let r = "x <- c(1,\n  |2)\ny <- x |>\n  sum()\n".replacen("|>", "%>%", 1);
         let (kind, text, next) = run(&r, Language::R, Extent::Selection).unwrap();
         assert_eq!((kind, text.as_str(), next.as_deref()), (Kind::R, "x <- c(1,\n  2)", Some("y <- x %>%")));
-        // 写到一半，认不出来，就送这一行
+        // Half-written and not recognizable, so send just this line
         assert_eq!(run("a = 1\nb = (|2\nc = 3\n", Language::Python, Extent::Selection).unwrap().1, "b = (2");
         assert_eq!(run("a = 1; b| = 2\n", Language::Python, Extent::Selection).unwrap().1, "a = 1; b = 2");
         assert_eq!(run("a = 1\n\n|\n", Language::Python, Extent::Selection), None);

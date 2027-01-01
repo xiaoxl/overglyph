@@ -1,10 +1,10 @@
-//! 对比度（WCAG 2 的算法）和挑看得清的颜色。
+//! Contrast (the WCAG 2 algorithm) and picking readable colors.
 
 use crate::Rgb;
 
-/// 正文的最低对比度（WCAG AA）。
+/// The minimum contrast for body text (WCAG AA).
 pub const BODY: f32 = 4.5;
-/// 大字和控件轮廓的最低对比度（WCAG AA）。
+/// The minimum contrast for large text and control outlines (WCAG AA).
 pub const LARGE: f32 = 3.0;
 
 fn luminance(Rgb(r, g, b): Rgb) -> f32 {
@@ -15,19 +15,20 @@ fn luminance(Rgb(r, g, b): Rgb) -> f32 {
     0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 }
 
-/// 两个颜色的对比度，1 到 21。
+/// The contrast between two colors, from 1 to 21.
 pub fn ratio(a: Rgb, b: Rgb) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// 从 `from` 往 `to` 混，`t` 是 0 到 1。
+/// Mixes `from` towards `to`; `t` is 0 to 1.
 pub fn mix(from: Rgb, to: Rgb, t: f32) -> Rgb {
     let m = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
     Rgb(m(from.0, to.0), m(from.1, to.1), m(from.2, to.2))
 }
 
-/// 按顺序挑第一个在 `bg` 上够 `min` 的颜色；都不够就在它们和黑、白里挑对比度最高的。
+/// Picks the first color in order that reaches `min` on `bg`; if none does, the one with the highest contrast among
+/// them, black and white.
 pub fn readable(candidates: &[Rgb], bg: Rgb, min: f32) -> Rgb {
     let enough = candidates.iter().copied().find(|c| ratio(*c, bg) >= min);
     enough.unwrap_or_else(|| {

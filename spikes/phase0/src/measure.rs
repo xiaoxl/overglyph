@@ -1,4 +1,4 @@
-//! 在真正的窗口里测量。每个项目在自己的进程里跑，内存互不影响。
+//! Measures in a real window. Each item runs in its own process, so their memory doesn't affect each other.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -58,7 +58,8 @@ pub async fn run(name: &str, window: AnyWindowHandle, view: Entity<App0>, first:
     }
 }
 
-/// 只算本进程。工作集是任务管理器里大致看到的数；提交的内存不受系统回收影响。
+/// Counts only this process. The working set is roughly the number shown in Task Manager; committed memory is not
+/// affected by the system reclaiming memory.
 fn memory(name: &str, limit: Option<f64>) {
     let Some(m) = memory_stats::memory_stats() else { return note(name, "取不到") };
     row(name, m.physical_mem as f64 / 1e6, "MB", limit);
@@ -71,7 +72,8 @@ fn physical_mb() -> f64 {
     memory_stats::memory_stats().map_or(0., |m| m.physical_mem as f64 / 1e6)
 }
 
-/// 先等打开文件后的后台工作（换行、高亮）做完，再量空闲时的占用。
+/// First waits for the background work after opening a file (wrapping, highlighting) to finish, then measures idle
+/// usage.
 async fn idle_cpu(cx: &AsyncApp) {
     let me = sysinfo::get_current_pid().expect("支持的平台都有进程号");
     let mut sys = System::new();
@@ -90,7 +92,7 @@ async fn idle_cpu(cx: &AsyncApp) {
     if quiet < 2 {
         note("后台工作", "60 秒还没有停下");
     } else {
-        // 前面已经等了 3 秒，最后 2 秒是安静的。
+        // We already waited 3 seconds before this, and the last 2 seconds were quiet.
         row("打开后后台工作持续", start.elapsed().as_secs_f64() + 1., "秒", None);
     }
     let before = cpu_ms();
@@ -98,11 +100,11 @@ async fn idle_cpu(cx: &AsyncApp) {
     row("空闲 CPU（单核）", (cpu_ms() - before) / 100., "%", Some(0.5));
 }
 
-/// 一次操作到画面算好的时间，不含显卡和等待刷新。
+/// The time from an action until the frame is computed, not counting the GPU and waiting for the refresh.
 fn timed(window: AnyWindowHandle, cx: &mut AsyncApp, f: impl FnOnce(&mut Window, &mut App)) -> f64 {
     let t = Instant::now();
     window.update(cx, |_, window, cx| f(window, cx)).expect("窗口还开着");
-    // 分成两次：第一次结束时通知才会送到各个视图。
+    // Split in two: notifications only reach the views when the first one ends.
     window.update(cx, |_, window, cx| window.draw(cx).clear(cx)).expect("窗口还开着");
     t.elapsed().as_secs_f64() * 1000.
 }
@@ -115,7 +117,8 @@ fn spread(name: &str, mut ms: Vec<f64>, limit: f64) {
     row(&format!("{name}，最慢"), at(100), "毫秒", None);
 }
 
-/// 模拟按键，走和真实键盘一样的路径。`line` 是先把光标放到哪一行的中间。
+/// Simulates key presses, taking the same path as a real keyboard. `line` is the line in whose middle the cursor is
+/// placed first.
 async fn typing(window: AnyWindowHandle, view: &Entity<App0>, line: Option<u32>, cx: &mut AsyncApp) {
     let editor = view.read_with(cx, |v, _| match &v.scene {
         Scene::Editor(e) => e.clone(),
@@ -169,7 +172,7 @@ async fn scrolling(window: AnyWindowHandle, view: &Entity<App0>, cx: &mut AsyncA
     sleep(cx, 500).await;
     let mut ms = Vec::new();
     for i in 0..200 {
-        // 前一半慢慢滚，后一半每次跳过很多行。
+        // The first half scrolls slowly; the second half skips many lines each time.
         let step = if i < 100 { -90. } else { -5000. };
         ms.push(timed(window, cx, |_, cx| editor.update(cx, |e, cx| e.scroll_by_y_f64(step, cx))));
         sleep(cx, 16).await;
@@ -213,7 +216,7 @@ async fn markdown(window: AnyWindowHandle, view: &Entity<App0>, cx: &mut AsyncAp
     memory("滚动以后的内存", None);
 }
 
-/// 渲染一遍，报告时间、文字和链接，返回前 3 页的画面。
+/// Renders everything once, reports the time, text and links, and returns the images of the first 3 pages.
 pub fn load_pdf(path: &str) -> Vec<Arc<RenderImage>> {
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("读不了 {path}：{e}"));
     let r = pdf::run(bytes, 1600., 3).unwrap_or_else(|e| panic!("{path} {e}"));
@@ -265,7 +268,7 @@ async fn release_pdf(window: AnyWindowHandle, view: &Entity<App0>, cx: &mut Asyn
     row("第 2 到第 10 次的增长", (after[9] - after[1]).max(0.), "MB", Some(10.));
 }
 
-/// 本进程启动的所有子进程：数量和内存。
+/// All child processes started by this process: count and memory.
 #[cfg(windows)]
 fn children() -> (usize, f64) {
     use sysinfo::Pid;

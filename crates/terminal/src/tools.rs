@@ -1,4 +1,4 @@
-//! 找到本机的工具，记下来给所有地方用，见 [`host::tools`]。
+//! Finds the local tools and records them for use everywhere, see [`host::tools`].
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -11,14 +11,15 @@ use host::tools::{Spot, Tool, Tools, is_tinytex};
 use crate::environment;
 use crate::program::{Places, home, installed_r, program_in, stem, versions};
 
-/// 问版本时最多等这么久。
+/// The longest to wait when asking for a version.
 const PATIENCE: Duration = Duration::from_secs(15);
 
-/// 还在的留着，不在了的和还没有的再找。只看文件，不运行程序。
+/// Keeps the tools that still exist and looks again for those that are gone or were never found. It only looks at files
+/// and runs no programs.
 pub fn refresh(old: &Tools) -> Tools {
     let mut places = None;
     let find = |tool: Tool| {
-        // 以前自动找到 TinyTeX 的，再看看有没有 TeX Live
+        // If TinyTeX was found automatically before, check again whether there is a TeX Live
         let settled = |spot: &&Spot| spot.chosen || tool != Tool::Latexmk || !is_tinytex(&spot.path);
         if let Some(spot) = old.0.get(&tool).filter(|spot| spot.path.is_file()).filter(settled) {
             return Some((tool, spot.clone()));
@@ -29,7 +30,8 @@ pub fn refresh(old: &Tools) -> Tools {
     Tools(Tool::ALL.into_iter().filter_map(find).collect())
 }
 
-/// 全部重新找一遍，并且问它们的版本。用户自己指定的，只要还在就不换。
+/// Looks for everything again and asks for the versions. What the user chose is not replaced as long as it still
+/// exists.
 pub fn check(old: &Tools) -> Tools {
     let chosen = old.0.iter().filter(|(_, spot)| spot.chosen).map(|(tool, spot)| (*tool, spot.clone()));
     let mut tools = refresh(&Tools(chosen.collect()));
@@ -41,7 +43,7 @@ pub fn check(old: &Tools) -> Tools {
     tools
 }
 
-/// 用户指定了一个文件或文件夹；里面没有这个工具时是 `None`。
+/// The user chose a file or folder; `None` if it doesn't contain this tool.
 pub fn choose(tool: Tool, path: &Path) -> Option<Spot> {
     let right = |path: &&Path| path.is_file() && stem(path).starts_with(&tool.name().to_lowercase());
     let inside = || {
@@ -63,7 +65,7 @@ fn locate(places: &Places, tool: Tool) -> Option<PathBuf> {
         Tool::Python => environment::usual(places),
         Tool::R => places.find("R").or_else(|| program_in(&installed_r().first()?.join("bin"), "R")),
         Tool::Latexmk => {
-            // 装 Quarto 时常常会顺便装一份 TinyTeX，有完整的就不用它
+            // Installing Quarto often installs a TinyTeX along with it; don't use that if there is a full TeX
             let path: Vec<_> = env::var_os("PATH").iter().flat_map(env::split_paths).collect();
             prefer_full(places.find(tool.name()), path.into_iter().chain(usual(tool)))
         }
@@ -71,7 +73,7 @@ fn locate(places: &Places, tool: Tool) -> Option<PathBuf> {
     }
 }
 
-/// `first` 是 TinyTeX 时，换成 `folders` 里的别的 TeX；没有别的就用它。
+/// If `first` is TinyTeX, replaces it with another TeX from `folders`; if there is no other, uses it.
 fn prefer_full(first: Option<PathBuf>, folders: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
     if first.as_ref().is_some_and(|path| !is_tinytex(path)) {
         return first;
@@ -80,14 +82,14 @@ fn prefer_full(first: Option<PathBuf>, folders: impl Iterator<Item = PathBuf>) -
     all.iter().find(|path| !is_tinytex(path)).cloned().or(first).or_else(|| all.into_iter().next())
 }
 
-/// 不在 `PATH` 里时，一般装在哪里。
+/// Where it is usually installed when not on `PATH`.
 fn usual(tool: Tool) -> Vec<PathBuf> {
     let var = |name: &str| env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
     let (programs, own, roaming) = (var("ProgramFiles"), var("LOCALAPPDATA"), var("APPDATA"));
     let under = |base: &Option<PathBuf>, inside: &str| base.as_ref().map(|base| base.join(inside));
     let known = match tool {
         Tool::Latexmk => {
-            // TeX Live 每年一个文件夹；TinyTeX 只有一份
+            // TeX Live has one folder per year; there is only one TinyTeX
             let live = [PathBuf::from("C:/texlive"), "/usr/local/texlive".into()];
             let years = live.iter().flat_map(|live| versions(live, "")).map(|year| year.join("bin"));
             let tiny = [under(&roaming, "TinyTeX/bin"), home().map(|home| home.join(".TinyTeX/bin"))];
@@ -109,9 +111,9 @@ fn usual(tool: Tool) -> Vec<PathBuf> {
     known.into_iter().flatten().collect()
 }
 
-/// 运行它，问是什么版本。
+/// Runs it to ask for its version.
 fn version(tool: Tool, path: &Path) -> String {
-    // 用的是哪一套 TeX，引擎说得比 latexmk 清楚
+    // The engine says more clearly than latexmk which TeX is in use
     let engine = path.parent().filter(|_| tool == Tool::Latexmk).and_then(|folder| program_in(folder, "lualatex"));
     let mut ask = Command::new(engine.as_deref().unwrap_or(path));
     ask.arg("--version");
@@ -134,7 +136,7 @@ fn version(tool: Tool, path: &Path) -> String {
     short(text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default())
 }
 
-/// 只留版本，去掉前面的名字和后面的说明。
+/// Keeps only the version, without the name before it and the notes after it.
 fn short(line: &str) -> String {
     // `This is LuaHBTeX, Version 1.24.0 (TeX Live 2026)`
     if let Some((_, live)) = line.split_once('(').filter(|_| line.starts_with("This is")) {
@@ -190,7 +192,7 @@ mod tests {
         let new = refresh(&old);
         assert_eq!(new.0.get(&Tool::Git), Some(&spot));
         assert_ne!(new.0.get(&Tool::Quarto), Some(&gone));
-        // 用户给的可以是文件，也可以是装它的文件夹
+        // The user may give either the file or the folder where it is installed
         assert_eq!(choose(Tool::Git, &dir.path().join("Git")).unwrap().path, git);
         assert_eq!(choose(Tool::Git, &git).unwrap().path, git);
         assert_eq!(choose(Tool::Quarto, &git), None);

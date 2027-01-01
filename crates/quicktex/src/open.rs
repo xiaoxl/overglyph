@@ -1,25 +1,27 @@
-//! 写到一半、还没有封口的：`$`、`\[`、`{`、`\left`、`\begin` 这些。编译以前看一眼，省下一个等着的引擎。
+//! Half-written things that haven't been closed yet: `$`, `\[`, `{`, `\left`, `\begin` and so on. A quick look before
+//! the build saves a standby engine.
 //!
-//! 只是大概地看：宏里拆开写的也会算进来，所以要和上次编译过的比，多出来的才是正在写的。
+//! This is only a rough check: constructs split up inside macros are counted too, so compare with the last build; only
+//! the extra ones are being typed right now.
 
-/// 一个没有封口的。
+/// Something unclosed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Open {
-    /// 是什么，例如 `$`、`\begin{align}`。
+    /// What it is, e.g. `$` or `\begin{align}`.
     pub what: String,
-    /// 在第几行，从 1 开始。
+    /// The line number, counting from 1.
     pub line: usize,
-    /// 那一行写着什么。
+    /// What that line says.
     pub text: String,
 }
 
 #[derive(PartialEq, Clone, Copy)]
 enum Kind {
-    /// `$`、`$$`、`\(`、`\[`，以及 `equation` 这类里面不能有空行的。
+    /// `$`, `$$`, `\(`, `\[`, and things like `equation` that can't contain blank lines.
     Math,
-    /// `{`。
+    /// `{`.
     Brace,
-    /// `\text{` 这类，在公式里又回到文字。
+    /// Things like `\text{`, which go back to text inside math.
     Text,
     Left,
     Environment,
@@ -28,18 +30,18 @@ enum Kind {
 struct Item {
     kind: Kind,
     what: String,
-    /// 用什么封口。
+    /// What closes it.
     end: String,
     line: usize,
 }
 
-/// 里面不能有空行的环境。
+/// Environments that can't contain blank lines.
 const MATH: [&str; 9] =
     ["equation", "align", "gather", "multline", "eqnarray", "math", "displaymath", "flalign", "alignat"];
 
 const VERBATIM: [&str; 5] = ["verbatim", "lstlisting", "minted", "Verbatim", "comment"];
 
-/// 从上往下找。
+/// Searches from top to bottom.
 pub(crate) fn find(text: &str) -> Vec<Open> {
     let (mut stack, mut found): (Vec<Item>, Vec<Item>) = Default::default();
     let mut verbatim: Option<String> = None;
@@ -53,7 +55,7 @@ pub(crate) fn find(text: &str) -> Vec<Open> {
             (rest, verbatim) = (after, None);
         }
         if rest.trim().is_empty() && whole.trim().is_empty() {
-            // 公式里不能有空行
+            // Math can't contain blank lines
             if let Some(from) = stack.iter().position(|item| item.kind == Kind::Math) {
                 found.push(stack.drain(from..).next().unwrap());
             }
@@ -75,7 +77,7 @@ pub(crate) fn find(text: &str) -> Vec<Open> {
                             take = if double && end == "$$" { 2 } else { 1 };
                             close(&mut stack, &mut found, &end);
                         }
-                        // 前面的 `\[` 还开着
+                        // An earlier `\[` is still open
                         Some(_) => {}
                         None if double => {
                             take = 2;
@@ -146,15 +148,15 @@ pub(crate) fn find(text: &str) -> Vec<Open> {
     found.into_iter().map(|item| Open { text: text(item.line), what: item.what, line: item.line }).collect()
 }
 
-/// 封口。中间还开着的，都是没有封口的；根本没有开过的不管。
+/// Closes one. Anything still open in between is unclosed; one that was never opened is ignored.
 fn close(stack: &mut Vec<Item>, found: &mut Vec<Item>, end: &str) {
-    // 花括号管不到公式外面去：`{$x}` 里没有封口的是 `$`
+    // A brace doesn't reach outside math: in `{$x}` the unclosed one is `$`
     if let Some(at) = stack.iter().rposition(|item| item.end == end) {
         found.extend(stack.drain(at..).skip(1));
     }
 }
 
-/// `now` 里比 `before` 多出来的第一个。
+/// The first one in `now` that isn't in `before`.
 pub(crate) fn newer(now: &[Open], before: &[Open]) -> Option<Open> {
     let mut before: Vec<_> = before.iter().map(|open| (&open.what, &open.text)).collect();
     let mut old = |open: &Open| {

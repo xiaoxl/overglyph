@@ -32,7 +32,7 @@ function Drag($x, $y, $tx, $ty, $name) {
   Start-Sleep -Milliseconds 500; if ($name) { Shot $name }
   [U.M]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 1500
 }
-# 程序的窗口：名字和位置
+# The program's windows: names and positions.
 function Wins {
   $script:found = @()
   [void][U.W]::EnumWindows({ param($h, $l)
@@ -76,7 +76,7 @@ foreach ($i in 0..7) {
   $text += "\section{Part $i}\label{s$i}`n"
   foreach ($j in 0..5) { $text += ("Some plain words about nothing in particular, see \ref{s$i}. " * 6) + "`n`n\begin{thm}\label{t$i-$j} A claim. \end{thm}`n\begin{equation}\label{e$i-$j}\int_0^$j f(x)\,dx = \sum_{k=1}^n \frac{a_k}{k^2}\end{equation}`n`n" }
 }
-# 等到 PDF 换新，说用了多久、是不是完整编译
+# Waits for the PDF to be replaced, then reports how long it took and whether it was a full build.
 function Wait-Pdf($what, $before) {
   $begun = Get-Date; $pdf = "$dir\out\main_v2.pdf"
   while (((Get-Date) - $begun).TotalSeconds -lt 30) {
@@ -93,7 +93,7 @@ function Wait-Pdf($what, $before) {
 $cores = [Environment]::ProcessorCount
 function Burn($n) { $b = 1..$n | ForEach-Object { Start-Process powershell -ArgumentList '-NoProfile -Command "while(1){}"' -WindowStyle Hidden -PassThru }; Start-Sleep 6; $b }
 function Guard($on) { Set-MpPreference -DisableRealtimeMonitoring (-not $on) -ErrorAction Continue; Start-Sleep 6; "==== 杀毒：$((Get-MpComputerStatus).RealTimeProtectionEnabled)" }
-# 读写文件要多久：写新的、改名、马上读回来、读很多旧的
+# How long file operations take: writing new files, renaming, reading back right away, reading many old files.
 function Files($what) {
   $d = "C:\work\io"; Remove-Item -Recurse -Force $d -ErrorAction Ignore; New-Item -ItemType Directory $d | Out-Null
   $r = New-Object Random; $w = @(); $m = @(); $o = @()

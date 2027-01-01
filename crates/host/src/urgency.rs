@@ -1,39 +1,41 @@
-//! 编译用的程序该有多急，按用户正在做什么来定：
+//! How urgent the programs used for building are, depending on what the user is doing:
 //!
-//! - 正在打字：低，打字优先；
-//! - 停下来 1 秒：普通，和别的程序平分处理器；
-//! - 等着编译的结果（[`hurry`]）：高一点，尽快做完，最多 15 秒。
+//! - typing: low, typing comes first;
+//! - paused for 1 second: normal, sharing the processor equally with other programs;
+//! - waiting for the result of a build ([`hurry`]): a bit higher, to finish as soon as possible, for at most 15
+//!   seconds.
 //!
-//! 只在 Windows 上改优先级，正在运行的也跟着变。别的系统上普通用户降下来就升不回去，所以不改。
-//! 固定用低优先级不行：处理器被别的程序占满时，Windows 几乎不让它运行。
+//! Priorities are changed only on Windows, including those of programs already running. On other systems a normal user
+//! cannot raise a priority again after lowering it, so it is left alone. A fixed low priority does not work: when other
+//! programs fill the processor, Windows hardly lets it run.
 //!
-//! 整个程序共用一份：用户同时只在一个窗口里打字。
+//! The whole app shares one state, since the user types in only one window at a time.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-/// 停下这么久，就不算在打字。
+/// After a pause this long, the user no longer counts as typing.
 pub const TYPING: Duration = Duration::from_secs(1);
 
-/// 着急最多这么久，不能一直压着别的程序。
+/// The longest a hurry lasts, so that other programs are not held back forever.
 const HURRY: Duration = Duration::from_secs(15);
 
-/// 有多急。
+/// How urgent it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Level {
-    /// 让着别的程序。
+    /// Gives way to other programs.
     Low,
-    /// 和别的程序一样。
+    /// Same as other programs.
     Normal,
-    /// 比别的程序先运行。
+    /// Runs ahead of other programs.
     High,
 }
 
 static LEVEL: AtomicU8 = AtomicU8::new(Level::Normal as u8);
-/// 最近一次打字，从 [`since`] 算起的毫秒数加一；0 是没有打过。
+/// The last keystroke, in milliseconds as counted by [`since`], plus one; 0 means none yet.
 static TYPED: AtomicU64 = AtomicU64::new(0);
 static HURRIES: Mutex<Vec<(u64, Instant)>> = Mutex::new(vec![]);
 static WORKER: OnceLock<Thread> = OnceLock::new();
@@ -44,7 +46,7 @@ fn since() -> Instant {
     *START.get_or_init(Instant::now)
 }
 
-/// 现在有多急。
+/// Returns how urgent it is now.
 pub fn level() -> Level {
     match LEVEL.load(Relaxed) {
         0 => Level::Low,
@@ -53,12 +55,12 @@ pub fn level() -> Level {
     }
 }
 
-/// 系统不让改优先级。
+/// Returns whether the system refused to change a priority.
 pub fn refused() -> bool {
     REFUSED.load(Relaxed)
 }
 
-/// 用户按了一个键。每次按键都会来，所以不等任何锁。
+/// The user pressed a key. Called on every keystroke, so it never waits for a lock.
 pub fn typed() {
     let now = u64::try_from(since().elapsed().as_millis()).unwrap_or(u64::MAX - 1);
     TYPED.store(now + 1, Relaxed);
@@ -67,21 +69,21 @@ pub fn typed() {
     }
 }
 
-/// 还有多久才算停下来；`None`：没有在打字。
+/// Returns how long until typing counts as paused; `None` if the user is not typing.
 fn typing_left() -> Option<Duration> {
     let typed = TYPED.load(Relaxed).checked_sub(1)?;
     (Duration::from_millis(typed) + TYPING).checked_sub(since().elapsed()).filter(|left| !left.is_zero())
 }
 
-/// 正在打字。
+/// Returns whether the user is typing.
 pub fn is_typing() -> bool {
     typing_left().is_some()
 }
 
-/// 用户在等结果。丢掉就不急了。
+/// The user is waiting for a result. Dropping this ends the hurry.
 pub struct Hurry(u64);
 
-/// 从现在起用户在等结果。
+/// From now on the user is waiting for a result.
 pub fn hurry() -> Hurry {
     static COUNT: AtomicU64 = AtomicU64::new(0);
     let id = COUNT.fetch_add(1, Relaxed);
@@ -97,7 +99,7 @@ impl Drop for Hurry {
     }
 }
 
-/// 该有多急，过多久再看。
+/// Returns how urgent it should be, and when to look again.
 fn judge() -> (Level, Option<Duration>) {
     let now = Instant::now();
     let hurry = HURRIES.lock().unwrap().iter().filter_map(|(_, end)| end.checked_duration_since(now)).max();
@@ -108,7 +110,7 @@ fn judge() -> (Level, Option<Duration>) {
     }
 }
 
-/// 改优先级的事都在另一个线程里做。
+/// All priority changes are made on another thread.
 fn wake() {
     let worker = WORKER.get_or_init(|| {
         let run = || {
@@ -129,7 +131,8 @@ fn wake() {
     worker.unpark();
 }
 
-/// 归这里管的程序。丢掉，它和它启动的程序就一起结束；我们崩溃时由系统来收。
+/// A program managed here. Dropping this ends it together with the programs it started; if we crash, the system cleans
+/// up.
 #[cfg(windows)]
 pub(crate) use jobs::{Paced, tie};
 
@@ -161,18 +164,18 @@ mod jobs {
         REFUSED.store(job.set_extended_limit_info(&limits(level())).is_err(), Relaxed);
     }
 
-    /// 都改成现在该有的。
+    /// Sets all of them to the level they should have now.
     pub(super) fn apply() {
         ALL.lock().unwrap().retain(|job| job.upgrade().inspect(|job| set(job)).is_some());
     }
 
-    /// 从现在起管着这个程序。
+    /// Manages this program from now on.
     pub(crate) fn tie(child: &Child) -> Option<Paced> {
         let mut limits = ExtendedLimitInfo::new();
         limits.limit_kill_on_job_close();
         let job = Arc::new(Job::create_with_limit_info(&limits).ok()?);
         job.assign_process(child.as_raw_handle() as isize).ok()?;
-        // 占着锁再看有多急，正好这时变了也不会漏掉
+        // Look at the level while holding the lock, so that a change at this very moment is not missed
         let mut all = ALL.lock().unwrap();
         set(&job);
         all.push(Arc::downgrade(&job));
@@ -180,12 +183,13 @@ mod jobs {
     }
 }
 
-/// 整台机器的处理器用了百分之几。两次之间至少隔 0.2 秒才准，第一次总是 0。
+/// The processor usage of the whole machine in percent. Only accurate when two looks are at least 0.2 seconds apart;
+/// the first is always 0.
 #[derive(Default)]
 pub struct Load(sysinfo::System);
 
 impl Load {
-    /// 从上一次看到现在。
+    /// Returns the usage since the last look.
     pub fn look(&mut self) -> f32 {
         self.0.refresh_cpu_usage();
         self.0.global_cpu_usage()
@@ -207,13 +211,13 @@ mod tests {
         false
     }
 
-    /// 共用一份状态，所以放在一个测试里。
+    /// They share one state, so they are in one test.
     #[test]
     fn follows_what_the_user_does() {
         assert_eq!(level(), Level::Normal);
         typed();
         assert!(wait(Level::Low, Duration::from_millis(500)) && is_typing());
-        // 保存以后接着写，也先把它做完
+        // Typing on after a save still finishes that build first
         let hurry = hurry();
         assert!(wait(Level::High, Duration::from_millis(500)));
         typed();

@@ -1,4 +1,4 @@
-//! 阶段 0 的技术验证程序。用法见同一文件夹的 README.md。
+//! The technical validation program for phase 0. See README.md in the same folder for usage.
 
 mod math;
 mod measure;
@@ -37,7 +37,7 @@ const USAGE: &str = "用法：
   phase0 pdf <文件>         PDF 前几页
   phase0 web <网址或文件>   网页面板，只在 Windows 上可用";
 
-/// 窗口里显示什么。
+/// What the window shows.
 enum Scene {
     Empty,
     Editor(Entity<EditorState>),
@@ -174,7 +174,8 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         None => return report::run(),
         Some("measure") => open(arg(1).unwrap_or_default(), arg(2), true, started),
-        // Windows 上网页要关掉 DirectComposition 才画得出来，得在进程启动前设好，所以再启动一次自己。
+        // On Windows, web pages only get drawn with DirectComposition turned off. That has to be set before the process
+        // starts, so it starts itself again.
         Some("web") if cfg!(windows) && std::env::var_os(report::WEB_ENV).is_none() => {
             let status = report::this_program(&args.iter().map(String::as_str).collect::<Vec<_>>()).status();
             return if status.is_ok_and(|s| s.success()) { ExitCode::SUCCESS } else { ExitCode::FAILURE };

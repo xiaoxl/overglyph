@@ -1,21 +1,22 @@
-//! 列出文件夹里的内容，给文件树用。
+//! Lists the contents of a folder, for the file tree.
 
 use std::cmp::Reverse;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// 文件夹里的一项。
+/// An entry in a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    /// 名字。
+    /// The name.
     pub name: String,
-    /// 完整路径。
+    /// The full path.
     pub path: PathBuf,
-    /// 是不是文件夹（包括指向文件夹的链接）。
+    /// Whether it is a folder (including links to folders).
     pub is_dir: bool,
 }
 
-/// 一层内容：文件夹在前，再按名字排，不分大小写。不含版本管理的内部文件夹。
+/// One level of contents: folders first, then by name, ignoring case. Leaves out the internal folders of version
+/// control.
 pub fn list(dir: &Path) -> io::Result<Vec<Entry>> {
     let mut entries: Vec<Entry> = std::fs::read_dir(dir)?
         .filter_map(Result::ok)
@@ -29,7 +30,8 @@ pub fn list(dir: &Path) -> io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// 把文件复制到文件夹里，返回新文件的位置。已经有同名文件时加编号，不覆盖。
+/// Copies a file into a folder and returns the location of the new file. If the name is taken, adds a number instead of
+/// overwriting.
 pub fn copy_into(file: &Path, dir: &Path) -> io::Result<PathBuf> {
     let name = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_os_string();
     for n in 1u32.. {
@@ -42,7 +44,7 @@ pub fn copy_into(file: &Path, dir: &Path) -> io::Result<PathBuf> {
             new.push(name(file.extension()));
         }
         let target = dir.join(new);
-        // 先占住名字，占不到就换一个
+        // Claim the name first; if it is taken, try another
         let mut to = match std::fs::File::create_new(&target) {
             Ok(to) => to,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -50,28 +52,28 @@ pub fn copy_into(file: &Path, dir: &Path) -> io::Result<PathBuf> {
         };
         let copied = std::fs::File::open(file).and_then(|mut from| io::copy(&mut from, &mut to));
         if let Err(e) = copied {
-            // 不留下只有一半的文件
+            // Don't leave a partial file behind
             drop(to);
             let _ = std::fs::remove_file(&target);
             return Err(e);
         }
         return Ok(target);
     }
-    unreachable!("总有没用过的编号")
+    unreachable!("there is always an unused number")
 }
 
-/// 能不能用作文件名。按 Windows 的规定，免得到了那边打不开。
+/// Whether it can be used as a file name. Follows the Windows rules, so the file can be opened there too.
 pub fn valid_name(name: &str) -> bool {
     let odd = |c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c);
     !name.is_empty() && !name.contains(odd) && !name.ends_with(['.', ' ']) && !name.starts_with(' ')
 }
 
-/// 新建空文件或文件夹。已经有同名的就出错，不覆盖。
+/// Creates an empty file or a folder. Fails if the name is taken, without overwriting.
 pub fn create(path: &Path, is_dir: bool) -> io::Result<()> {
     if is_dir { std::fs::create_dir(path) } else { std::fs::File::create_new(path).map(drop) }
 }
 
-/// 改名。已经有同名的就出错，不覆盖；只改大小写是可以的。
+/// Renames. Fails if the name is taken, without overwriting; changing only the case is allowed.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     let same = || Some(from.canonicalize().ok()? == to.canonicalize().ok()?);
     if to.symlink_metadata().is_ok() && same() != Some(true) {

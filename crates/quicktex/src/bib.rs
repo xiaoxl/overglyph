@@ -1,10 +1,10 @@
-//! 参考文献换了以后，`.aux` 里的 `\bibcite` 会是什么。
+//! What the `\bibcite` entries in the `.aux` will be after the bibliography changes.
 
 use std::collections::BTreeMap;
 
 use crate::numbers::braced;
 
-/// `.bbl` 里的一条：方括号里的和名字。
+/// An entry in the `.bbl`: what is in the brackets, and the name.
 type Item = (Option<String>, String);
 
 fn items(bbl: &str) -> Option<Vec<Item>> {
@@ -37,7 +37,7 @@ fn items(bbl: &str) -> Option<Vec<Item>> {
     Some(found)
 }
 
-/// 第 `n` 条写成什么。
+/// How entry `n` is written.
 type Way = fn(usize, Option<&str>) -> Option<String>;
 
 fn numbered(n: usize, label: Option<&str>) -> Option<String> {
@@ -48,14 +48,15 @@ fn labelled(_: usize, label: Option<&str>) -> Option<String> {
     label.map(str::to_owned)
 }
 
-/// `natbib`：`名字(年份)全部的名字`。
+/// `natbib`: `names(year)all names`.
 fn natbib(n: usize, label: Option<&str>) -> Option<String> {
     let (name, rest) = label?.split_once('(')?;
     let (year, all) = rest.split_once(')')?;
     Some(format!("{{{n}}}{{{year}}}{{{{{name}}}}}{{{{{all}}}}}"))
 }
 
-/// 参考文献从 `old` 变成 `new`，`known` 是照着旧的排出来的。旧的有一条对不上就不猜。
+/// The bibliography changes from `old` to `new`; `known` was typeset from the old one. If any old entry doesn't match,
+/// don't guess.
 pub(crate) fn follow(old: &str, new: &str, known: &BTreeMap<String, String>) -> Option<BTreeMap<String, String>> {
     let read = |bbl: &str, way: Way| -> Option<BTreeMap<String, String>> {
         let items = items(bbl)?;

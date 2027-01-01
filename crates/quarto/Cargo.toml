@@ -1,6 +1,6 @@
 [package]
 name = "overglyph-quarto"
-description = "调用本机的 q2 或 Quarto 1 渲染，不依赖界面"
+description = "Renders with the installed q2 or Quarto 1, independent of the UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

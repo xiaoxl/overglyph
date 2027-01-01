@@ -1,16 +1,18 @@
-//! 把 Markdown 和 Quarto 源码改写成预览控件认识的 Markdown，并记住每一处来自源码的哪里。
+//! Rewrites Markdown and Quarto source into Markdown the preview widget understands, and remembers where in the source
+//! each part came from.
 //!
-//! 逐行处理，不完整解析，写到一半的文档也能用。只求接近：最终效果以 Quarto 的输出为准。
+//! Works line by line without a full parse, so half-written documents work too. The aim is only to be close: Quarto's
+//! output is what counts.
 
 use std::collections::HashMap;
 use std::ops::Range;
 
-/// 按界面语言给的词。
+/// Words that depend on the UI language.
 #[derive(Clone, Debug, Default)]
 pub struct Words {
-    /// 编号的种类和名字，例如 `fig` 和“图”。
+    /// Kinds of numbered items and their names, such as `fig` and "Figure".
     pub kinds: Vec<(&'static str, String)>,
-    /// 提示框的种类和标题，例如 `note` 和“注意”。
+    /// Kinds of callouts and their titles, such as `note` and "Note".
     pub callouts: Vec<(&'static str, String)>,
 }
 
@@ -21,31 +23,32 @@ impl Words {
     }
 }
 
-/// 改写的结果。
+/// The result of the rewrite.
 #[derive(Clone, Debug, Default)]
 pub struct Prepared {
-    /// 给预览控件的文本。
+    /// The text for the preview widget.
     pub text: String,
-    /// 标签和它在源码里的位置。
+    /// Labels and their positions in the source.
     pub labels: HashMap<String, usize>,
-    /// 新文本从哪里开始、对应源码哪里、是不是原样复制的；按两边都递增。
+    /// Where a piece starts in the new text, where that is in the source, and whether it was copied verbatim; both
+    /// positions increase.
     map: Vec<(usize, usize, bool)>,
 }
 
 impl Prepared {
-    /// 预览文本里的位置来自源码哪里。
+    /// Returns where in the source a position in the preview text came from.
     pub fn to_source(&self, at: usize) -> usize {
         let i = self.map.partition_point(|m| m.0 <= at);
         let Some(&(out, src, copied)) = i.checked_sub(1).and_then(|i| self.map.get(i)) else { return 0 };
         if copied { src + at - out } else { src }
     }
 
-    /// 源码里的位置在预览文本哪里。
+    /// Returns where in the preview text a source position ended up.
     pub fn from_source(&self, at: usize) -> usize {
         let i = self.map.partition_point(|m| m.1 <= at);
         let Some(&(out, src, copied)) = i.checked_sub(1).and_then(|i| self.map.get(i)) else { return 0 };
         let end = self.map.get(i).map_or(self.text.len(), |m| m.0);
-        // 源码里被删掉的部分，算在它后面
+        // Source that was dropped counts as belonging to what follows it
         let mut to = if copied { (out + at - src).min(end) } else { out };
         while !self.text.is_char_boundary(to) {
             to -= 1;
@@ -62,14 +65,14 @@ impl Prepared {
     }
 
     fn insert(&mut self, text: &str, at: usize) {
-        // 图的说明写在图后面，但来自前面；位置只能往后走
+        // A figure's caption is written after the figure but comes from before it; positions can only move forward
         let at = at.max(self.map.last().map_or(0, |m| m.1));
         self.map.push((self.text.len(), at, false));
         self.text.push_str(text);
     }
 }
 
-/// 一行在源码里的位置，不含换行符。
+/// The position of a line in the source, without the newline.
 type Line = Range<usize>;
 
 struct Writer<'a> {
@@ -77,21 +80,21 @@ struct Writer<'a> {
     lines: Vec<Line>,
     quarto: bool,
     words: &'a Words,
-    /// 标签显示成什么。
+    /// What each label is displayed as.
     names: HashMap<&'a str, String>,
     out: Prepared,
-    /// 没有关上的 `:::`；是提示框时为真。
+    /// The `:::` blocks still open; true for a callout.
     divs: Vec<bool>,
 }
 
-/// 直接写在正文里也会当成公式的环境。
+/// Environments that count as math even when written directly in the text.
 const MATH_ENVIRONMENTS: [&str; 7] = ["equation", "align", "gather", "multline", "alignat", "eqnarray", "flalign"];
 
-/// 这些命令开头的一行只是定义公式用的宏，不显示。
+/// A line starting with one of these commands only defines macros for the math and is not shown.
 const DEFINITIONS: [&str; 5] =
     ["\\newcommand", "\\renewcommand", "\\providecommand", "\\DeclareMathOperator", "\\def\\"];
 
-/// 改写一篇文档。
+/// Rewrites a document.
 pub fn prepare(source: &str, quarto: bool, words: &Words) -> Prepared {
     let mut lines = vec![];
     let mut start = 0;
@@ -109,7 +112,8 @@ pub fn prepare(source: &str, quarto: bool, words: &Words) -> Prepared {
     writer.out
 }
 
-/// 给标签编号：出现在 `{#…}` 里，或者代码块的 `#| label:` 后面，同一种按顺序数。章节显示标题。
+/// Numbers the labels: those in `{#…}` or after `#| label:` in a code block, counted in order within each kind.
+/// Sections show their title.
 fn labels<'a>(
     source: &'a str,
     lines: &[Line],
@@ -146,12 +150,12 @@ fn labels<'a>(
     names
 }
 
-/// 开头连续有几个 `c`。
+/// Returns how many `c` in a row the text starts with.
 fn run(text: &str, c: u8) -> usize {
     text.bytes().take_while(|b| *b == c).count()
 }
 
-/// 行尾的 `{…}`：前面的内容有多长，和括号里的。
+/// The `{…}` at the end of a line: the length of what comes before it, and what is inside the braces.
 fn attributes(line: &str) -> Option<(usize, &str)> {
     let line = line.trim_end();
     let inside = line.strip_suffix('}')?;
@@ -159,7 +163,7 @@ fn attributes(line: &str) -> Option<(usize, &str)> {
     Some((line[..open].trim_end().len(), &inside[open + 1..]))
 }
 
-/// `{#标签 …}` 里的标签。
+/// The label in `{#label …}`.
 fn label_of(attributes: &str) -> Option<&str> {
     attributes.split_whitespace().find_map(|a| a.strip_prefix('#'))
 }
@@ -173,7 +177,7 @@ impl<'a> Writer<'a> {
         self.divs.iter().filter(|callout| **callout).count()
     }
 
-    /// 写一行的开头：在提示框里就是引用。
+    /// Writes the start of a line: a block quote when inside a callout.
     fn begin(&mut self, at: usize) {
         for _ in 0..self.quoted() {
             self.out.insert("> ", at);
@@ -188,7 +192,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// 写一行我们自己的内容。
+    /// Writes a line of our own.
     fn add(&mut self, text: &str, at: usize) {
         self.begin(at);
         self.out.insert(text, at);
@@ -202,7 +206,7 @@ impl<'a> Writer<'a> {
         self.end(i);
     }
 
-    /// 文件头：显示标题、作者和日期。返回正文从第几行开始。
+    /// Front matter: shows the title, author and date. Returns the line where the body starts.
     fn front_matter(&mut self) -> usize {
         if self.lines.is_empty() || self.line(0) != "---" {
             return 0;
@@ -227,7 +231,7 @@ impl<'a> Writer<'a> {
         end + 1
     }
 
-    /// 处理从第 `i` 行开始的一块，返回下一块从第几行开始。
+    /// Handles the block starting at line `i` and returns the line where the next one starts.
     fn block(&mut self, i: usize) -> usize {
         let line = self.line(i);
         let text = line.trim_start();
@@ -259,7 +263,7 @@ impl<'a> Writer<'a> {
         }
         let start = self.lines[i].start;
         if let Some((len, inside)) = attributes(line).filter(|_| self.quarto || line.contains("{#")) {
-            // 标题后面的属性
+            // Attributes after a heading
             if text.starts_with('#') {
                 self.begin(start);
                 self.inline(start..start + len);
@@ -267,7 +271,7 @@ impl<'a> Writer<'a> {
                 return i + 1;
             }
             let label = label_of(inside).and_then(|label| self.names.get(label).cloned());
-            // 单独一行的图：图后面加上编号和说明
+            // A figure on its own line: add the number and caption after it
             if text.starts_with("![") && line[..len].ends_with(')') {
                 self.begin(start);
                 self.out.push(self.source, start..start + len);
@@ -279,7 +283,7 @@ impl<'a> Writer<'a> {
                 }
                 return i + 1;
             }
-            // 表的说明
+            // A table caption
             if let (Some(name), Some(caption)) = (label, text.strip_prefix(':')) {
                 let caption = caption[..caption.rfind('{').unwrap_or(caption.len())].trim();
                 self.add(&format!("*{name}：{caption}*"), start);
@@ -292,7 +296,7 @@ impl<'a> Writer<'a> {
         i + 1
     }
 
-    /// 代码块：Quarto 的 `{python}` 写成普通的语言名，去掉 `#|` 选项。
+    /// Code block: turns Quarto's `{python}` into a plain language name and removes the `#|` options.
     fn code(&mut self, i: usize, fence: u8, len: usize) -> usize {
         let line = self.line(i);
         let open = self.lines[i].start + line.len() - line.trim_start().len() + len;
@@ -324,11 +328,11 @@ impl<'a> Writer<'a> {
         self.lines.len()
     }
 
-    /// `$$` 开头的公式，结尾可以带 `{#eq-…}`。
+    /// Math starting with `$$`; the end may carry `{#eq-…}`.
     fn display_math(&mut self, i: usize) -> usize {
         let line = self.line(i);
         let from = self.lines[i].end - line.trim_start().len() + 2;
-        // 空行会结束公式，没有写完的公式不能吃掉后面的全文
+        // A blank line ends the math, so unfinished math cannot swallow the rest of the document
         for j in i..self.lines.len() {
             let start = if j == i { from } else { self.lines[j].start };
             let text = &self.source[start..self.lines[j].end];
@@ -351,7 +355,7 @@ impl<'a> Writer<'a> {
         i + 1
     }
 
-    /// 一个独立的公式，写成统一的样子。
+    /// Writes display math in one uniform form.
     fn math(&mut self, range: Range<usize>, label: Option<&str>) {
         self.add("", range.start);
         self.add("$$", range.start);
@@ -372,7 +376,7 @@ impl<'a> Writer<'a> {
         self.add("$$\n", range.end);
     }
 
-    /// `:::` 开始或结束一块。
+    /// `:::` opens or closes a block.
     fn div(&mut self, i: usize, text: &str) -> usize {
         let at = self.lines[i].start;
         let about = text.trim_start_matches(':').trim();
@@ -397,7 +401,7 @@ impl<'a> Writer<'a> {
             } else if let Some(j) = (i + 1..self.lines.len()).find(|&j| !self.line(j).trim().is_empty())
                 && self.line(j).starts_with('#')
             {
-                // 提示框里第一个标题就是它的标题
+                // The first heading in a callout is its title
                 title = self.line(j).trim_start_matches('#').trim().to_owned();
                 next = j + 1;
             }
@@ -413,7 +417,8 @@ impl<'a> Writer<'a> {
         next
     }
 
-    /// 一行普通文字：换掉 `@fig-…` 引用，去掉图片和片段后面的属性。代码和公式不动。
+    /// A line of ordinary text: replaces `@fig-…` references and removes attributes after images and spans. Code and
+    /// math are left alone.
     fn inline(&mut self, range: Range<usize>) {
         let text = &self.source[range.clone()];
         if !self.quarto {
@@ -443,7 +448,7 @@ impl<'a> Writer<'a> {
                     let label = &text[i + 1..];
                     let len = label.find(|c: char| !(c.is_alphanumeric() || "-_".contains(c))).unwrap_or(label.len());
                     let label = &label[..len];
-                    // [@fig-a] 和 @fig-a 一样
+                    // [@fig-a] is the same as @fig-a
                     let bracket = i > 0 && bytes[i - 1] == b'[' && bytes.get(i + 1 + len) == Some(&b']');
                     let (from, to) = if bracket { (i - 1, i + len + 2) } else { (i, i + 1 + len) };
                     i = to.max(i + 1);

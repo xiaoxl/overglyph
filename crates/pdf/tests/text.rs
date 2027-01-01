@@ -1,4 +1,4 @@
-//! 用本机的 TeX 做一份 PDF，检查读出来的文字和链接。没有装 TeX 时跳过。
+//! Makes a PDF with the installed TeX and checks the text and links read from it. Skipped if TeX is not installed.
 
 use std::process::Command;
 use std::sync::mpsc::channel;

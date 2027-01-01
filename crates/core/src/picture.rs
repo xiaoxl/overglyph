@@ -1,4 +1,4 @@
-//! 粘贴图片：存在哪里、叫什么名字、往正文里写什么。
+//! Pasting pictures: where to save them, what to call them, and what to write into the body.
 
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -8,28 +8,28 @@ use regex::Regex;
 
 use crate::language::Language;
 
-/// 没有名字的图片（例如截图）放在图片文件夹里的这个文件夹，再按日期分。
+/// Pictures without a name (such as screenshots) go into this folder inside the pictures folder, sorted by date.
 const UNNAMED: &str = "pics";
 
-/// 没有名字的图片存在哪里、叫什么：`pics/2026-12-23/153012`。
+/// Where a picture without a name is saved and what it is called: `pics/2026-12-23/153012`.
 pub fn unnamed(folder: &Path, date: &str, time: &str) -> (PathBuf, String) {
     (folder.join(UNNAMED).join(date), time.to_owned())
 }
 
-/// 去掉 LaTeX 和 Markdown 的路径里会出问题的字符。
+/// Removes characters that cause trouble in LaTeX and Markdown paths.
 pub fn clean(name: &str) -> String {
     let kept: String = name.chars().map(|c| if c.is_alphanumeric() || "-_.+".contains(c) { c } else { '-' }).collect();
     let kept = kept.trim_matches(['-', '.']);
     if kept.is_empty() { "picture".to_owned() } else { kept.to_owned() }
 }
 
-/// 写一个新文件，不覆盖已有的，返回它的位置。重名时加编号。
+/// Writes a new file without overwriting an existing one, and returns its location. Adds a number if the name is taken.
 pub fn write_new(dir: &Path, stem: &str, extension: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     for n in 1u32.. {
         let name = if n == 1 { stem.to_owned() } else { format!("{stem}-{n}") };
         let path = dir.join(format!("{name}.{extension}"));
-        // 先占住名字，占不到就换一个
+        // Claim the name first; if it is taken, try another
         let mut file = match std::fs::File::create_new(&path) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -42,15 +42,16 @@ pub fn write_new(dir: &Path, stem: &str, extension: &str, bytes: &[u8]) -> io::R
         }
         return Ok(path);
     }
-    unreachable!("总有没用过的编号")
+    unreachable!("there is always an unused number")
 }
 
-/// 从 `base` 看这个文件的写法，总是用 `/`。
+/// How to write this file's path as seen from `base`, always with `/`.
 pub fn relative(base: &Path, file: &Path) -> String {
     crate::complete::relative(base, file)
 }
 
-/// 在 `cursor` 处插入这些图片要写什么，以及写完以后光标在里面的哪里。`unit` 是一层缩进。
+/// What to write to insert these pictures at `cursor`, and where in it the cursor goes afterwards. `unit` is one level
+/// of indentation.
 pub fn insertion(language: Language, text: &str, cursor: usize, pictures: &[String], unit: &str) -> (String, usize) {
     let (before, after) = text.split_at_checked(cursor).unwrap_or((text, ""));
     let line = before.rsplit('\n').next().unwrap_or_default();
@@ -63,7 +64,7 @@ pub fn insertion(language: Language, text: &str, cursor: usize, pictures: &[Stri
         return (pictures.iter().map(one).collect::<Vec<_>>().join("\n\n"), 2);
     }
     let blank = line.trim().is_empty();
-    // 写到一半的句子中间，或者已经在图的环境里，只要图片本身
+    // In the middle of a half-written sentence, or already inside a figure environment: only the picture itself
     if in_figure(before) || !rest.trim().is_empty() {
         let one = |path: &String| format!("\\includegraphics[width=0.8\\linewidth]{{{path}}}");
         let text = pictures.iter().map(one).collect::<Vec<_>>().join("\n");
@@ -87,7 +88,8 @@ pub fn insertion(language: Language, text: &str, cursor: usize, pictures: &[Stri
     (out, caret)
 }
 
-/// 引用这张图用的名字。用时间命名的带上日期，免得哪天的同一时刻重名。
+/// The name used to reference this picture. Names made from the time include the date, so that the same time on another
+/// day doesn't clash.
 fn label(path: &Path) -> String {
     let name = |part: Option<&std::ffi::OsStr>| clean(&part.unwrap_or_default().to_string_lossy());
     let stem = name(path.file_stem());
@@ -98,15 +100,16 @@ fn label(path: &Path) -> String {
     }
 }
 
-/// 前面有没有还没结束的 `figure`、`subfigure`、`wrapfigure` 等。
+/// Whether there is a `figure`, `subfigure`, `wrapfigure` or similar before this that has not ended yet.
 fn in_figure(before: &str) -> bool {
     static ENDS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\\(begin|end)\s*\{[a-zA-Z]*figure\*?\}").expect("固定的表达式"));
+        LazyLock::new(|| Regex::new(r"\\(begin|end)\s*\{[a-zA-Z]*figure\*?\}").expect("fixed expression"));
     let depth = ENDS.captures_iter(before).fold(0i32, |n, end| if &end[1] == "begin" { n + 1 } else { (n - 1).max(0) });
     depth > 0
 }
 
-/// 主文件看起来没有加载能插图的宏包。拿不准时算有，不打扰用户。
+/// Whether the main file seems not to load a package that can insert pictures. When in doubt, assumes it does, so as
+/// not to bother the user.
 pub fn lacks_graphicx(main: &str) -> bool {
     let preamble = main.split("\\begin{document}").next().unwrap_or_default();
     let known =

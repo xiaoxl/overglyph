@@ -1,8 +1,8 @@
-//! 启动 Overglyph。命令行参数是要打开的文件或文件夹。
+//! Starts Overglyph. The command line arguments are files or folders to open.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    // Quarto 要的引擎其实是我们自己
+    // The engine Quarto asks for is actually us.
     if let Some(code) = overglyph_quarto::engine::stand_in() {
         std::process::exit(code);
     }

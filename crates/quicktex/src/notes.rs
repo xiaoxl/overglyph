@@ -1,20 +1,20 @@
-//! 最近做了什么、为什么没有加速。用户说“还是慢”的时候，看这个就知道原因。
+//! What was done recently and why it wasn't accelerated. When the user says "it's still slow", this shows the reason.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// 只留最近的这么多条。
+/// Keep only this many of the latest notes.
 const MOST: usize = 80;
 
 static NOTES: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
-/// 记一条。
+/// Adds a note.
 pub fn note(text: impl AsRef<str>) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() % 86400;
     let line = format!("{:02}:{:02}:{:02}Z {}", now / 3600, now / 60 % 60, now % 60, text.as_ref());
     let mut notes = NOTES.lock().unwrap();
-    // 一直一样的不重复记
+    // Don't keep repeating identical ones
     if notes.back().is_some_and(|last| last.get(10..) == line.get(10..)) {
         return;
     }
@@ -24,7 +24,7 @@ pub fn note(text: impl AsRef<str>) {
     }
 }
 
-/// 记过的，旧的在前。
+/// The notes so far, oldest first.
 pub fn all() -> Vec<String> {
     NOTES.lock().unwrap().iter().cloned().collect()
 }

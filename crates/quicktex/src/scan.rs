@@ -1,25 +1,26 @@
-//! 扫一遍源码，数出每个标签的编号。只认常见的写法；认不出的由调用的地方和真的 `.aux` 对照，对不上就不用。
+//! Scans the source and counts the number of each label. Only common constructs are recognized; for the rest, the
+//! caller compares with the real `.aux` and doesn't use what doesn't match.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// 编号的一段一段，例如 `2.1a` 是 `["2", "1a"]`。
+/// The segments of a number, e.g. `2.1a` is `["2", "1a"]`.
 pub(crate) type Number = Vec<String>;
 
-/// 一个 `\label`。
+/// A `\label`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Label {
     pub key: String,
-    /// 什么东西的编号，和它直接在哪个环境里。
+    /// What is being numbered, and which environment it is directly in.
     pub kind: (String, String),
     pub number: Option<Number>,
-    /// 所在的小节，`hyperref` 用它给公式的位置起名字。
+    /// The enclosing section, which `hyperref` uses to name equation destinations.
     pub place: Number,
-    /// 前面有几个标题。
+    /// How many headings come before it.
     pub under: usize,
 }
 
-/// 一个有编号的标题。
+/// A numbered heading.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Heading {
     pub level: usize,
@@ -27,29 +28,29 @@ pub(crate) struct Heading {
     pub number: Number,
 }
 
-/// 扫出来的东西，都按文档里的顺序。
+/// What the scan found, all in document order.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Scan {
     pub labels: Vec<Label>,
     pub headings: Vec<Heading>,
 }
 
-/// 扫出来的东西在哪里，和 [`Scan`] 里的一一对应。
+/// Where the scanned items are, matching those in [`Scan`] one to one.
 #[derive(Debug, Default)]
 pub(crate) struct Places {
-    /// 读过的文件，第一个是主文件。
+    /// The files read; the first is the main file.
     pub files: Vec<PathBuf>,
-    /// 每个标题在第几个文件的第几行，从 0 开始。
+    /// The file index and line of each heading, counting from 0.
     pub headings: Vec<(usize, usize)>,
-    /// 每个标签所在的定理环境叫什么。
+    /// The name of the theorem environment each label is in.
     pub theorems: Vec<Option<String>>,
 }
 
-/// 正在看的命令在哪里。
+/// Where the command being looked at is.
 #[derive(Clone, Default)]
 struct Here {
     file: usize,
-    /// 去掉注释以后，每一行从哪里开始。
+    /// Where each line starts after removing comments.
     lines: Vec<usize>,
     at: usize,
 }
@@ -57,24 +58,24 @@ struct Here {
 pub(crate) const LEVELS: [&str; 7] =
     ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"];
 const SECTION: usize = 2;
-/// 每一行一个编号的。
+/// One number per row.
 const ROWS: [&str; 5] = ["align", "gather", "alignat", "flalign", "eqnarray"];
-/// 整个只有一个编号的。
+/// Only one number for the whole.
 const SINGLE: [&str; 3] = ["equation", "multline", "math"];
-/// 里面的内容不是 LaTeX。
+/// The contents are not LaTeX.
 const RAW: [&str; 6] = ["verbatim", "verbatim*", "lstlisting", "minted", "comment", "Verbatim"];
-/// 一份文档最多读这么多文件，防止互相包含。
+/// Read at most this many files per document, in case they include each other.
 const MAX_FILES: usize = 1000;
 
 #[derive(Default)]
 struct Counter {
     value: i64,
     within: Option<String>,
-    /// 附录里用字母。
+    /// Letters are used in the appendix.
     letters: bool,
 }
 
-/// 公式里正在写的那一行。
+/// The equation row currently being written.
 #[derive(Default)]
 struct Row {
     labels: Vec<String>,
@@ -84,7 +85,7 @@ struct Row {
 
 struct Open {
     name: String,
-    /// 出去以后恢复。
+    /// Restored on leaving.
     current: Option<(String, Number)>,
     row: Option<Row>,
     items: i64,
@@ -96,37 +97,37 @@ struct Open {
 struct Scanner {
     dir: PathBuf,
     counters: HashMap<String, Counter>,
-    /// 定理一类的环境用哪个计数器。
+    /// Which counter each theorem-like environment uses.
     theorems: HashMap<String, String>,
-    /// 定理一类的环境印出来的名字。
+    /// The printed name of each theorem-like environment.
     titles: HashMap<String, String>,
-    /// 用户给 `\begin{…}`、`\end{…}` 起的短名字。
+    /// Short names the user gave to `\begin{…}` and `\end{…}`.
     short: HashMap<String, String>,
     open: Vec<Open>,
     current: Option<(String, Number)>,
-    /// `subequations` 的编号和里面数到几。
+    /// The number of the `subequations`, and how far the count inside has got.
     sub: Option<(Number, i64)>,
     depth: i64,
     files: usize,
     reading: HashSet<PathBuf>,
     in_body: bool,
     done: bool,
-    /// 还没有保存的文字，代替磁盘上的。
+    /// Unsaved text, used in place of what is on disk.
     unsaved: HashMap<PathBuf, String>,
     here: Here,
-    /// 正在展开一个短名字，位置还算外面的。
+    /// A short name is being expanded; positions still count as the outer one's.
     expanding: bool,
     found: Scan,
     places: Places,
 }
 
-/// 扫 `main` 和它包含的文件。
+/// Scans `main` and the files it includes.
 #[cfg(test)]
 pub(crate) fn scan(main: &Path) -> Option<Scan> {
     Some(scan_unsaved(main, HashMap::new())?.0)
 }
 
-/// 扫 `main` 和它包含的文件；`unsaved` 里有的不读磁盘。
+/// Scans `main` and the files it includes; those in `unsaved` are not read from disk.
 pub(crate) fn scan_unsaved(main: &Path, unsaved: HashMap<PathBuf, String>) -> Option<(Scan, Places)> {
     let mut scanner = Scanner { dir: main.parent()?.to_owned(), depth: 3, unsaved, ..Scanner::default() };
     let text = scanner.load(main)?;
@@ -147,7 +148,7 @@ pub(crate) fn scan_unsaved(main: &Path, unsaved: HashMap<PathBuf, String>) -> Op
     Some((scanner.found, scanner.places))
 }
 
-/// 去掉注释，和剩下的每一行从哪里开始。
+/// Removes comments; also returns where each remaining line starts.
 fn uncomment(text: &str) -> (String, Vec<usize>) {
     let mut lines = vec![];
     let mut out = String::with_capacity(text.len());
@@ -181,7 +182,7 @@ fn uncomment(text: &str) -> (String, Vec<usize>) {
     (out, lines)
 }
 
-/// 从 `at` 开始的一个参数（跳过前面的空白）和它后面的位置。
+/// The argument starting at `at` (skipping leading whitespace) and the position after it.
 fn group(text: &str, at: usize, open: u8, close: u8) -> Option<(&str, usize)> {
     let bytes = text.as_bytes();
     let start = at + bytes[at..].iter().position(|b| !b.is_ascii_whitespace())?;
@@ -264,7 +265,7 @@ impl Scanner {
         (self.here, self.expanding) = outside;
     }
 
-    /// 现在所在的定理环境叫什么；`kind` 是编号用的计数器。
+    /// The name of the current theorem environment; `kind` is the counter used for the number.
     fn theorem_title(&self, kind: &str) -> Option<String> {
         let theorem = self.theorems.values().any(|counter| counter == kind);
         self.open.iter().rev().filter(|_| theorem).find_map(|open| self.titles.get(&open.name)).cloned()
@@ -302,7 +303,7 @@ impl Scanner {
         });
     }
 
-    /// 公式的一行写完了，才知道它有没有编号。
+    /// Only when an equation row is finished do we know whether it has a number.
     fn end_row(&mut self) {
         let Some(open) = self.open.last_mut() else { return };
         let (name, Some(row)) = (open.name.clone(), open.row.take()) else { return };
@@ -361,7 +362,7 @@ impl Scanner {
             self.done = true;
             return;
         }
-        // 对不上的，例如藏在命令里的，不管
+        // Ignore ones that don't match, such as those hidden in commands
         let Some(at) = self.open.iter().rposition(|open| open.name == name) else { return };
         self.open.truncate(at + 1);
         self.end_row();
@@ -416,7 +417,7 @@ impl Scanner {
             return;
         }
         let name = LEVELS[level];
-        // 小节的深度从 section 是 1 算起
+        // Section depth counts from section as 1
         if level as i64 - SECTION as i64 + 1 > self.depth || !self.counters.contains_key(name) {
             return;
         }
@@ -431,7 +432,7 @@ impl Scanner {
         }
     }
 
-    /// `\newtheorem{名字}[共用]{标题}[上级]`。
+    /// `\newtheorem{name}[shared]{title}[parent]`.
     fn theorem(&mut self, text: &str, at: usize) {
         let Some((name, at)) = group(text, at, b'{', b'}') else { return };
         let shared = group(text, at, b'[', b']');
@@ -439,7 +440,8 @@ impl Scanner {
         let Some((title, after)) = group(text, after, b'{', b'}') else { return };
         self.titles.insert(name.to_owned(), title.trim().to_owned());
         let counter = shared.map_or(name, |(shared, _)| shared);
-        // 标题后面另起一行的 [ 不一定是参数，但导言区里没有别的可能
+        // A [ on a new line after the title isn't necessarily an argument, but in the preamble it can't be anything
+        // else
         if shared.is_none() {
             let within = group(text, after, b'[', b']').map(|(within, _)| within);
             self.counter(name, within);
@@ -459,7 +461,7 @@ impl Scanner {
             }
             let end = start + bytes[start..].iter().take_while(|b| b.is_ascii_alphabetic()).count();
             if end == start {
-                // `\\` 是一行公式结束
+                // `\\` ends an equation row
                 let row = self.open.last().is_some_and(|open| ROWS.contains(&open.name.trim_end_matches('*')));
                 if bytes.get(start) == Some(&b'\\') && row {
                     self.end_row();
@@ -476,7 +478,7 @@ impl Scanner {
         }
     }
 
-    /// 处理一个命令；返回接着从哪里看，`None` 就是紧跟着它。
+    /// Handles a command; returns where to continue, `None` meaning right after it.
     fn command(&mut self, name: &str, text: &str, at: usize) -> Option<usize> {
         let one = || group(text, at, b'{', b'}');
         let two = || {
@@ -524,7 +526,7 @@ impl Scanner {
             "usepackage" if !self.in_body => {
                 let from = group(text, at, b'[', b']').map_or(at, |(_, next)| next);
                 for package in group(text, from, b'{', b'}')?.0.split(',') {
-                    // 系统的宏包不在这个文件夹里，读不到
+                    // System packages aren't in this folder and can't be read
                     self.read(package, "sty");
                 }
             }
@@ -586,7 +588,7 @@ impl Scanner {
                 self.open.last_mut()?.row.as_mut()?.tag = Some(tag);
             }
             "notag" | "nonumber" => {
-                // 可能写在里面的 split 这类环境里
+                // It may be written in an inner environment such as split
                 self.open.iter_mut().rev().find_map(|open| open.row.as_mut())?.unnumbered = true;
             }
             _ => {
@@ -602,7 +604,7 @@ impl Scanner {
         None
     }
 
-    /// 命令的定义不是正文；里面有 `\begin` 或 `\end` 的短名字要记下来。
+    /// Command definitions aren't body text; short names containing `\begin` or `\end` must be noted.
     fn definition(&mut self, text: &str, at: usize) -> Option<usize> {
         let at = at + usize::from(text[at..].starts_with('*'));
         let (name, mut next) = match group(text, at, b'{', b'}') {

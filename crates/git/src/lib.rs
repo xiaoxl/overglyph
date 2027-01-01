@@ -1,6 +1,7 @@
-//! 调用本机的 `git`：状态、提交、拉取和推送。
+//! Calls the installed `git`: status, commit, pull and push.
 //!
-//! 仓库里的配置和钩子可能会运行程序，所以除了 [`find`]，都要先得到用户的信任。
+//! Configuration and hooks in a repository can run programs, so everything except [`find`] needs the user's trust
+//! first.
 
 pub mod diff;
 
@@ -15,26 +16,26 @@ use host::tools;
 use overglyph_core::file;
 use overglyph_core::project::{self, Kind};
 
-/// 没有做成的原因。
+/// Why something could not be done.
 #[derive(Debug)]
 pub enum Error {
-    /// 没有装 Git。
+    /// Git is not installed.
     NoGit,
-    /// 被取消。
+    /// Cancelled.
     Cancelled,
-    /// 不知道提交的人是谁。
+    /// It is not known who is committing.
     NoIdentity,
-    /// 这些文件里还有冲突的标记。
+    /// These files still contain conflict markers.
     Unresolved(Vec<PathBuf>),
-    /// 远程有我们没有的提交。
+    /// The remote has commits we don't have.
     Rejected,
-    /// 两边都有新提交，要合并才行。
+    /// Both sides have new commits, so a merge is needed.
     Diverged,
-    /// 合并出了冲突，等用户处理。
+    /// The merge produced conflicts for the user to resolve.
     Conflicts,
-    /// 远程没有和当前分支同名的分支。
+    /// The remote has no branch with the same name as the current one.
     NoRemoteBranch(String),
-    /// Git 自己说的原因。
+    /// The reason given by Git itself.
     Git(String),
 }
 
@@ -50,66 +51,66 @@ impl From<Failure> for Error {
 
 type Result<T> = std::result::Result<T, Error>;
 
-/// 一个文件怎么变了。
+/// How a file changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
-    /// 改过。
+    /// Modified.
     Modified,
-    /// 新的。
+    /// New.
     Added,
-    /// 删掉了。
+    /// Deleted.
     Deleted,
-    /// 改了名字。
+    /// Renamed.
     Renamed,
-    /// 合并时有冲突。
+    /// In conflict during a merge.
     Conflict,
 }
 
-/// 一个有变化的文件，路径从仓库的根算起。
+/// A changed file; paths are relative to the repository root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct File {
-    /// 现在的位置。
+    /// Where it is now.
     pub path: PathBuf,
-    /// 改名以前的位置。
+    /// Where it was before it was renamed.
     pub old: Option<PathBuf>,
-    /// 怎么变了。
+    /// How it changed.
     pub change: Change,
 }
 
-/// 仓库现在的样子。
+/// The current state of the repository.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
-    /// 当前分支；不在分支上时是 `None`。
+    /// The current branch; `None` when not on a branch.
     pub branch: Option<String>,
-    /// 对应的远程分支。
+    /// The matching remote branch.
     pub upstream: Option<String>,
-    /// 有几个提交没有推送。
+    /// The number of commits not pushed yet.
     pub ahead: usize,
-    /// 有几个提交没有合并过来，上次拉取时知道的。
+    /// The number of commits not merged yet, as of the last fetch.
     pub behind: usize,
-    /// 还一次都没有提交过。
+    /// Nothing has been committed yet.
     pub empty: bool,
-    /// 上次提交的编号。
+    /// The id of the last commit.
     pub head: Option<String>,
-    /// 正在合并，还没有提交。
+    /// A merge is in progress and not committed yet.
     pub merging: bool,
-    /// 远程的名字，优先用 `origin`。
+    /// The name of the remote, preferring `origin`.
     pub remote: Option<String>,
-    /// 有变化的文件。
+    /// The changed files.
     pub files: Vec<File>,
 }
 
-/// 文件夹所在的仓库的根。只看文件，不运行 Git。
+/// Returns the root of the repository containing the folder. Only looks at files; does not run Git.
 pub fn find(folder: &Path) -> Option<Repo> {
     folder.ancestors().find(|dir| dir.join(".git").exists()).map(|root| Repo { root: root.to_owned() })
 }
 
-/// 在这个文件夹里新建仓库，没有 `.gitignore` 时按项目类型写一个。
+/// Creates a repository in this folder, and a `.gitignore` for the kind of project if there is none.
 pub fn init(folder: &Path, kind: Kind, cancel: &Cancel) -> Result<Repo> {
     let repo = Repo { root: folder.to_owned() };
-    // 只看用户自己设的：Git for Windows 安装时会在系统设置里写上 master
+    // Only look at what the user set: the Git for Windows installer writes master into the system configuration
     let named = repo.raw(&["config", "--global", "--get", "init.defaultBranch"], b"", cancel)?.ok;
-    // 和 GitHub 的默认名字一致，第一次推送时才对得上
+    // Same as GitHub's default name, so that the first push matches
     repo.git(if named { &["init"][..] } else { &["init", "-b", "main"] }, cancel)?;
     let ignore = folder.join(".gitignore");
     if !ignore.exists() {
@@ -119,7 +120,7 @@ pub fn init(folder: &Path, kind: Kind, cancel: &Cancel) -> Result<Repo> {
 }
 
 const TEX: &str = "\
-# LaTeX 编译时产生的文件
+# Files made by LaTeX builds
 *.aux
 *.bbl
 *.bcf
@@ -142,7 +143,7 @@ const TEX: &str = "\
 ";
 
 const QUARTO: &str = "\
-# Quarto 渲染时产生的文件
+# Files made by Quarto
 /.quarto/
 /_site/
 /_book/
@@ -151,9 +152,9 @@ const QUARTO: &str = "\
 *_files/
 ";
 
-/// `.gitignore` 的内容。
+/// The contents of `.gitignore`.
 fn ignored(folder: &Path, kind: Kind) -> String {
-    let mut text = "# 系统产生的文件\n.DS_Store\nThumbs.db\n".to_owned();
+    let mut text = "# Files made by the system\n.DS_Store\nThumbs.db\n".to_owned();
     if kind == Kind::Quarto {
         text += &format!("\n{QUARTO}");
     }
@@ -162,7 +163,7 @@ fn ignored(folder: &Path, kind: Kind) -> String {
     }
     if kind == Kind::Latex {
         text += "out/\n";
-        // 插图也是 PDF，所以只排除主文件编译出来的
+        // Figures are PDFs too, so exclude only those built from main files
         for main in project::main_files(folder) {
             let Some(pdf) = main.with_extension("pdf").strip_prefix(folder).ok().and_then(slashed) else { continue };
             let escaped: String =
@@ -178,10 +179,10 @@ fn slashed(path: &Path) -> Option<String> {
     Some(parts?.join("/"))
 }
 
-/// 一个仓库。
+/// A repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Repo {
-    /// 最外面的文件夹。
+    /// The top-level folder.
     pub root: PathBuf,
 }
 
@@ -193,10 +194,11 @@ impl Repo {
         }
         command
             .current_dir(&self.root)
-            // 没有终端可以回答，直接失败比一直等着好；Windows 上登录用自己的窗口，不受影响
+            // There is no terminal to answer in, so failing at once beats waiting forever; sign-in on Windows uses its
+            // own window and is not affected
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_EDITOR", "true")
-            // 我们要认出几种错误
+            // We need to recognize a few errors
             .env("LANGUAGE", "en")
             .args(["--literal-pathspecs", "-c", "core.quotepath=false"]);
         command
@@ -217,13 +219,13 @@ impl Repo {
         self.with_input(args, b"", cancel)
     }
 
-    /// 要连网络的命令。
+    /// Runs a command that needs the network.
     fn remote_git(&self, args: &[&str], cancel: &Cancel) -> Result<Output> {
         let mut command = self.command();
         command.args(args);
         let chosen = ["GIT_SSH", "GIT_SSH_COMMAND"].iter().any(|name| std::env::var_os(name).is_some());
         if !chosen && self.config("core.sshCommand", cancel)?.is_none() {
-            // SSH 想问问题时也没有地方显示
+            // SSH has nowhere to show its questions either
             command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
         }
         Ok(output(command, b"", cancel)?)
@@ -238,10 +240,10 @@ impl Repo {
         Ok(self.raw(&["rev-parse", "--verify", "--quiet", name], b"", cancel)?.ok)
     }
 
-    /// 现在的样子。
+    /// Returns the current state.
     pub fn status(&self, cancel: &Cancel) -> Result<Status> {
         let mut command = self.command();
-        // 只是看看，不要和别的 Git 抢着写
+        // This only looks, so don't compete with other Git processes for the lock
         command.env("GIT_OPTIONAL_LOCKS", "0");
         command.args(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"]);
         let found = output(command, b"", cancel)?;
@@ -256,7 +258,7 @@ impl Repo {
         Ok(status)
     }
 
-    /// 提交这些文件现在的内容，别的不动。合并时必须是全部。
+    /// Commits the current contents of these files and nothing else. During a merge it must be all of them.
     pub fn commit(&self, files: &[File], message: &str, cancel: &Cancel) -> Result<()> {
         for name in ["user.name", "user.email"] {
             let env = format!("GIT_AUTHOR_{}", name[5..].to_uppercase());
@@ -271,7 +273,7 @@ impl Repo {
         }
         let paths = list(files.iter().flat_map(|file| [Some(&file.path), file.old.as_ref()]).flatten());
         let from = ["--pathspec-from-file=-", "--pathspec-file-nul"];
-        // 不用 `add`：已经在暂存区里删掉的，它会说找不到
+        // Not `add`: it fails to find files whose deletion is already staged
         self.with_input(&["update-index", "--add", "--remove", "-z", "--stdin"], &paths, cancel)?;
         let message = format!("--message={message}");
         if self.exists("MERGE_HEAD", cancel)? {
@@ -282,19 +284,19 @@ impl Repo {
         Ok(())
     }
 
-    /// 记下提交的人，用在这台电脑的所有仓库里。
+    /// Records who is committing, for all repositories on this computer.
     pub fn set_identity(&self, name: &str, email: &str, cancel: &Cancel) -> Result<()> {
         self.git(&["config", "--global", "user.name", name], cancel)?;
         self.git(&["config", "--global", "user.email", email], cancel)?;
         Ok(())
     }
 
-    /// 连接远程仓库。
+    /// Connects to a remote repository.
     pub fn connect(&self, url: &str, cancel: &Cancel) -> Result<()> {
         self.git(&["remote", "add", "--", "origin", url], cancel).map(drop)
     }
 
-    /// 推送当前分支；第一次推送时设好对应的远程分支。
+    /// Pushes the current branch; the first push also sets the matching remote branch.
     pub fn push(&self, status: &Status, cancel: &Cancel) -> Result<()> {
         let mut args = vec!["push"];
         if status.upstream.is_none() {
@@ -309,11 +311,12 @@ impl Repo {
         }
     }
 
-    /// 拉取。能直接快进就快进；两边都有新提交时，`merge` 才合并。返回有没有新的内容。
+    /// Pulls. Fast-forwards when possible; if both sides have new commits, merges only when `merge` is set. Returns
+    /// whether there was anything new.
     pub fn pull(&self, status: &Status, merge: bool, cancel: &Cancel) -> Result<bool> {
         let remote = status.remote.as_deref().unwrap_or("origin");
         let fetched = match status.upstream {
-            // 有对应的分支时，Git 知道该找哪个远程
+            // With a matching branch, Git knows which remote to use
             Some(_) => self.remote_git(&["fetch"], cancel)?,
             None => self.remote_git(&["fetch", "--", remote], cancel)?,
         };
@@ -336,7 +339,7 @@ impl Repo {
                 if !merge {
                     return Err(Error::Diverged);
                 }
-                // 在 GitHub 上新建时加了说明文件的仓库，和本地的没有共同的历史
+                // A repository created on GitHub with a README has no history in common with the local one
                 let args = ["merge", "--ff", "--no-edit", "--allow-unrelated-histories", &from];
                 let merged = self.raw(&args, b"", cancel)?;
                 if !merged.ok {
@@ -358,12 +361,13 @@ impl Repo {
         Ok(new)
     }
 
-    /// 不合并了，回到合并以前。
+    /// Abandons the merge and goes back to the state before it.
     pub fn abort_merge(&self, cancel: &Cancel) -> Result<()> {
         self.git(&["merge", "--abort"], cancel).map(drop)
     }
 
-    /// 把文件恢复成上次提交的样子。新加的文件不删，只是不再跟踪；要不要删由调用的人决定。
+    /// Restores a file to the last commit. A newly added file is not deleted, only no longer tracked; whether to delete
+    /// it is up to the caller.
     pub fn restore(&self, file: &File, cancel: &Cancel) -> Result<()> {
         let from = ["--pathspec-from-file=-", "--pathspec-file-nul"];
         if matches!(file.change, Change::Added | Change::Renamed) {
@@ -382,13 +386,14 @@ impl Repo {
         Ok(())
     }
 
-    /// 上次提交里的内容，路径从仓库的根算起。不是文本或者太大时是 `None`。
+    /// Returns the contents in the last commit; the path is relative to the repository root. `None` if it is not text
+    /// or too large.
     pub fn committed(&self, path: &Path, cancel: &Cancel) -> Result<Option<String>> {
         let name = slashed(path).unwrap_or_default();
         Ok(file::text(&self.git(&["cat-file", "--filters", &format!("HEAD:{name}")], cancel)?))
     }
 
-    /// 和上次提交比。不是文本或者太大时是 `None`。
+    /// Compares with the last commit. `None` if it is not text or too large.
     pub fn diff(&self, file: &File, cancel: &Cancel) -> Result<Option<Vec<diff::Row>>> {
         let old = if file.change == Change::Added {
             Some(String::new())
@@ -408,7 +413,7 @@ impl Repo {
     }
 }
 
-/// 第一处冲突在第几行，从 0 开始。
+/// Returns the line of the first conflict, counted from 0.
 pub fn first_conflict(text: &str) -> Option<usize> {
     text.lines().position(|line| line.starts_with("<<<<<<< "))
 }
@@ -421,17 +426,17 @@ fn line(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().to_owned()
 }
 
-/// Git 说的原因，去掉没有用的部分。
+/// The reason given by Git, without the useless parts.
 fn explain(output: &Output) -> String {
     let said = [line(&output.err), line(&output.out)].into_iter().find(|text| !text.is_empty()).unwrap_or_default();
     let useful = said.lines().filter(|line| !line.starts_with("hint:") && !line.trim().is_empty());
     let mut lines: Vec<_> = useful.collect();
-    // 钩子可能会说很多，原因一般在最后
+    // Hooks can print a lot; the reason is usually at the end
     lines.drain(..lines.len().saturating_sub(8));
     lines.join("\n")
 }
 
-/// 用 `\0` 分开的路径。
+/// Paths separated by `\0`.
 fn list<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> Vec<u8> {
     let mut out = vec![];
     for path in paths {
@@ -454,13 +459,13 @@ fn path_from(bytes: &[u8]) -> PathBuf {
     String::from_utf8_lossy(bytes).split('/').collect()
 }
 
-/// 读 `git status --porcelain=v2 --branch -z`。
+/// Parses `git status --porcelain=v2 --branch -z`.
 fn parse(out: &[u8]) -> Status {
     let mut status = Status::default();
     let mut parts = out.split(|b| *b == 0);
     while let Some(part) = parts.next() {
         let column = |n: usize| part.split(|b| *b == b' ').nth(n).unwrap_or_default();
-        // 最后一栏是路径，可以有空格
+        // The last field is the path and may contain spaces
         let rest = |n: usize| part.splitn(n + 1, |b| *b == b' ').nth(n).unwrap_or_default();
         let staged = |n: usize| (column(1).first().copied(), column(1).get(1).copied(), path_from(rest(n)));
         match part.first() {
@@ -484,7 +489,7 @@ fn parse(out: &[u8]) -> Status {
             Some(b'1') => {
                 let (index, work, path) = staged(8);
                 let change = match (index, work) {
-                    // 加进来以后又删了，等于没有
+                    // Added and then deleted again, which amounts to nothing
                     (Some(b'A'), Some(b'D')) => continue,
                     (Some(b'D'), _) | (_, Some(b'D')) => Change::Deleted,
                     (Some(b'A'), _) | (_, Some(b'A')) => Change::Added,
@@ -495,7 +500,7 @@ fn parse(out: &[u8]) -> Status {
             Some(b'2') => {
                 let (index, _, path) = staged(9);
                 let old = parts.next().map(path_from);
-                // 复制出来的，原来的那个没有动
+                // A copy; the original is untouched
                 let copied = index == Some(b'C');
                 let change = if copied { Change::Added } else { Change::Renamed };
                 status.files.push(File { path, old: old.filter(|_| !copied), change });
@@ -507,7 +512,8 @@ fn parse(out: &[u8]) -> Status {
             _ => {}
         }
     }
-    // 不再跟踪、但文件还在的，会同时算作删除和新文件；和上次提交比，它只是改过
+    // A file that is no longer tracked but still exists is listed both as deleted and as new; compared with the last
+    // commit it is only modified
     let of = |change| status.files.iter().filter(move |f| f.change == change).map(|f| f.path.clone());
     let gone: HashSet<_> = of(Change::Deleted).collect();
     let both: HashSet<_> = of(Change::Added).filter(|path| gone.contains(path)).collect();

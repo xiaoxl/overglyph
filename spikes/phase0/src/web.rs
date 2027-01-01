@@ -1,4 +1,4 @@
-//! 网页面板，只在 Windows 上有。
+//! The web page panel, only on Windows.
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};

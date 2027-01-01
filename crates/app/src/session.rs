@@ -1,4 +1,4 @@
-//! 整个程序共用的东西：程序状态、崩溃恢复、打开着的窗口。
+//! Things shared by the whole program: program state, crash recovery, open windows.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,50 +20,50 @@ use serde_json::Value;
 
 use crate::workspace::Workspace;
 
-/// 记住多少个项目。
+/// How many projects to remember.
 const MAX_PROJECTS: usize = 50;
 
-/// 整个程序共用的东西。
+/// Things shared by the whole program.
 pub struct Session {
     state: Option<State>,
-    /// 崩溃恢复；文件夹用不了时是 `None`。
+    /// Crash recovery; `None` when its folder can't be used.
     pub recovery: Option<Drafts>,
-    /// 打开着的窗口。
+    /// The open windows.
     pub windows: Vec<(AnyWindowHandle, WeakEntity<Workspace>)>,
     settings: Settings,
-    /// 设置文件；没有就只在这次运行里有效。
+    /// The settings file; without one, settings only last for this run.
     settings_file: Option<PathBuf>,
-    /// 上次读到或写下的设置文件内容。
+    /// The settings file's contents as last read or written.
     settings_text: Option<String>,
-    /// 打开过的项目，最近的在前。
+    /// Projects opened before, most recent first.
     projects: Vec<Project>,
-    /// 盯着打开的文件夹，自动发现变化。测试里不开。
+    /// Watch the open folders to notice changes automatically. Off in tests.
     pub watch: bool,
-    /// 打开文件夹时问要不要信任。测试里不开。
+    /// Ask whether to trust a folder when opening it. Off in tests.
     pub ask: bool,
     next_id: u64,
-    /// 正在运行的实时预览，退出时要结束。
+    /// Running live previews, to be stopped on exit.
     previews: Vec<Weak<Preview>>,
 }
 
 impl Global for Session {}
 
 impl Session {
-    /// 记下一个实时预览，退出程序时一起结束。
+    /// Registers a live preview to be stopped when the program exits.
     pub fn watch_preview(&mut self, preview: &Rc<Preview>) {
         self.previews.retain(|one| one.strong_count() > 0);
         self.previews.push(Rc::downgrade(preview));
     }
 
-    /// 结束所有实时预览。
+    /// Stops all live previews.
     pub fn stop_previews(&mut self) {
         self.previews.drain(..).filter_map(|one| one.upgrade()).for_each(|one| one.stop());
     }
 
-    /// `state` 和 `recovery` 可以没有，那时不记住状态、不能恢复。
+    /// `state` and `recovery` are optional; without them, state is not remembered and nothing can be recovered.
     pub fn new(state: Option<State>, recovery: Option<Recovery>) -> Session {
         let settings = state.as_ref().map(old_settings).unwrap_or_default();
-        // 有一条读不懂，不影响其他的
+        // One unreadable entry does not affect the others
         let projects = state.as_ref().and_then(|s| s.get("projects")?.as_array()).into_iter().flatten();
         let projects = projects.filter_map(|p| serde_json::from_value(p.clone()).ok()).collect();
         Session {
@@ -81,23 +81,23 @@ impl Session {
         }
     }
 
-    /// 现在的设置。
+    /// The current settings.
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
 
-    /// 设置文件在哪里。
+    /// Where the settings file is.
     pub fn settings_file(&self) -> Option<&Path> {
         self.settings_file.as_deref()
     }
 
-    /// 从这个文件读设置，以后也存在这里；返回里面的问题。
+    /// Reads settings from this file and saves them there from now on; returns the problems in it.
     pub fn use_settings(&mut self, file: PathBuf) -> Vec<Problem> {
         self.settings_file = Some(file);
         self.load_settings().unwrap_or_default()
     }
 
-    /// 重新读设置文件，返回里面的问题；读不到或者没有变时是 `None`。
+    /// Reads the settings file again and returns the problems in it; `None` if it can't be read or has not changed.
     pub fn load_settings(&mut self) -> Option<Vec<Problem>> {
         let text = file::load(self.settings_file.as_deref()?).ok()?.text;
         if self.settings_text.as_ref() == Some(&text) {
@@ -108,9 +108,9 @@ impl Session {
         Some(problems)
     }
 
-    /// 改几项设置并存进文件。没存成时，这次运行里仍然有效。
+    /// Changes some settings and saves them to the file. If saving fails, they still apply for this run.
     pub fn change_settings(&mut self, keys: &[Key], change: impl FnOnce(&mut Settings)) -> io::Result<()> {
-        // 用户可能刚在别处改过，先读进来
+        // The user may have just changed it elsewhere, so read it first
         self.load_settings();
         change(&mut self.settings);
         let Some(path) = &self.settings_file else { return Ok(()) };
@@ -131,35 +131,35 @@ impl Session {
         Ok(())
     }
 
-    /// 文档的编号，一次运行内不重复。
+    /// An id for a document, never repeated within one run.
     pub fn next_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
     }
 
-    /// 读一项状态。
+    /// Reads one state entry.
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.state.as_ref()?.get(key)
     }
 
-    /// 记住一项状态。
+    /// Remembers one state entry.
     pub fn set(&mut self, key: &str, value: impl Serialize) -> io::Result<()> {
-        // 不是 UTF-8 的路径存不进 JSON
+        // Paths that are not UTF-8 can't be stored in JSON
         let value = serde_json::to_value(value).map_err(io::Error::other)?;
         self.state.as_mut().map_or(Ok(()), |s| s.set(key, value))
     }
 
-    /// 打开过的项目，最近的在前。
+    /// Projects opened before, most recent first.
     pub fn projects(&self) -> &[Project] {
         &self.projects
     }
 
-    /// 以前记住的一个项目。
+    /// A project remembered from before.
     pub fn project(&self, path: &Path) -> Option<&Project> {
         self.projects.iter().find(|p| p.path == path)
     }
 
-    /// 记住一个项目；`opened` 表示刚打开，排到最前面。
+    /// Remembers a project; `opened` means it was just opened, which moves it to the front.
     pub fn remember_project(&mut self, project: Project, opened: bool) -> io::Result<()> {
         let at = self.projects.iter().position(|p| p.path == project.path);
         if let Some(at) = at {
@@ -171,26 +171,26 @@ impl Session {
         self.set("projects", projects)
     }
 
-    /// 用户信任这个文件所在的文件夹，可以编译。
+    /// Whether the user trusts the folder this file is in, so it may be built.
     pub fn trusts(&self, file: &Path) -> bool {
         self.folders("trusted").iter().any(|folder| project::contains(folder, file))
     }
 
-    /// 记住用户信任这个文件夹。
+    /// Remembers that the user trusts this folder.
     pub fn trust(&mut self, folder: &Path) -> io::Result<()> {
         let mut trusted = self.get("trusted").and_then(Value::as_array).cloned().unwrap_or_default();
         trusted.push(serde_json::to_value(folder).map_err(io::Error::other)?);
         self.set("trusted", trusted)
     }
 
-    /// 刚打开这个文件夹，要不要问信不信任。说过不信任的不再问；
-    /// 用户的主文件夹和整个磁盘范围太大，也不主动问。
+    /// Whether to ask about trust when this folder has just been opened. Folders the user declined to trust are not
+    /// asked about again; the user's home folder and whole disks are too broad, so we don't bring those up either.
     pub fn should_ask_trust(&self, folder: &Path) -> bool {
         let wide = folder.parent().is_none() || std::env::home_dir().is_some_and(|home| home == folder);
         self.ask && !wide && !self.trusts(folder) && !self.folders("declined").iter().any(|other| other == folder)
     }
 
-    /// 记住用户不信任这个文件夹，下次打开不再问。
+    /// Remembers that the user does not trust this folder, so it is not asked about next time.
     pub fn decline_trust(&mut self, folder: &Path) -> io::Result<()> {
         let mut folders = self.folders("declined");
         if !folders.iter().any(|other| other == folder) {
@@ -203,7 +203,8 @@ impl Session {
         self.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(path_from).collect()
     }
 
-    /// 能不能在一个仓库里运行 Git。可以单独允许，不必连里面的代码也信任；信任编译的当然也可以。
+    /// Whether Git may run in a repository. This can be allowed on its own, without also trusting the code inside;
+    /// trusting a folder for builds of course allows it too.
     pub fn allows_git(&self) -> impl Fn(&Path) -> bool + Send + use<> {
         let (repos, trusted) = (self.folders("git"), self.folders("trusted"));
         move |repo| {
@@ -211,7 +212,7 @@ impl Session {
         }
     }
 
-    /// 记住用户允许在这个仓库里运行 Git。
+    /// Remembers that the user allows running Git in this repository.
     pub fn allow_git(&mut self, folder: &Path) -> io::Result<()> {
         let mut folders = self.folders("git");
         if !folders.iter().any(|other| other == folder) {
@@ -220,13 +221,13 @@ impl Session {
         self.set("git", folders)
     }
 
-    /// 恢复功能现在是不是好的。
+    /// Whether recovery is working at the moment.
     pub fn recovery_works(&self) -> bool {
         self.recovery.as_ref().is_some_and(|r| !r.failed.load(Ordering::Relaxed))
     }
 }
 
-/// 以前的版本把这些选择记在程序状态里。
+/// Earlier versions kept these choices in the program state.
 fn old_settings(state: &State) -> Settings {
     let on = |key: &str| state.get(key).and_then(Value::as_bool);
     let language = state.get("lang").and_then(Value::as_str);
@@ -253,7 +254,8 @@ enum Job {
     Flush(Sender<()>),
 }
 
-/// 写恢复文件的线程。所有写和删都排在一个队列里，所以先写后删不会颠倒。
+/// The thread that writes recovery files. All writes and deletes go through one queue, so a write followed by a delete
+/// never gets reordered.
 pub struct Drafts {
     jobs: Sender<Job>,
     failed: Arc<AtomicBool>,
@@ -276,22 +278,23 @@ impl Drafts {
         }
     }
 
-    /// 存一份没保存的内容。
+    /// Stores a copy of unsaved content.
     pub fn write(&self, id: u64, draft: Draft) {
         self.send(Job::Write(id, draft));
     }
 
-    /// 已经保存或放弃。
+    /// The content has been saved or discarded.
     pub fn remove(&self, id: u64) {
         self.send(Job::Remove(id));
     }
 
-    /// 以前留下的内容已经重新存好，可以删掉旧的了。
+    /// Content left over from earlier has been stored again, so the old copies can be deleted.
     pub fn clean(&self, orphans: Vec<Orphan>) {
         self.send(Job::Clean(orphans));
     }
 
-    /// 等前面的都做完，最多等两秒。退出前调用，否则已经放弃的内容下次又会冒出来。
+    /// Waits for everything queued so far, for at most two seconds. Call it before exiting, or discarded content will
+    /// show up again next time.
     pub fn flush(&self) {
         let (done, wait) = channel();
         self.send(Job::Flush(done));
@@ -308,7 +311,7 @@ fn run(recovery: &Recovery, queue: &Receiver<Job>, failed: &AtomicBool) {
                     failed.store(true, Ordering::Relaxed);
                 }
             }
-            // 有一份没写成功时，旧的就是唯一的一份，留着
+            // If one of them failed to be written, the old copy is the only one, so keep it
             Job::Clean(orphans) => {
                 if !failed.load(Ordering::Relaxed) {
                     for orphan in orphans {
@@ -323,7 +326,7 @@ fn run(recovery: &Recovery, queue: &Receiver<Job>, failed: &AtomicBool) {
     }
 }
 
-/// 状态里的一个路径。
+/// A path from the state.
 pub fn path_from(value: &Value) -> Option<PathBuf> {
     serde_json::from_value(value.clone()).ok()
 }

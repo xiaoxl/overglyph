@@ -1,4 +1,4 @@
-//! 一个标签：一份文档和它的编辑器。
+//! A tab: a document and its editor.
 
 use std::cell::RefCell;
 use std::ops::{Range, RangeInclusive};
@@ -30,22 +30,22 @@ use crate::preview::mark_color;
 use crate::session::Session;
 use crate::settings::tab_size;
 
-/// 停止输入多久后写恢复文件。
+/// How long after typing stops to write the recovery file.
 const DRAFT_DELAY: Duration = Duration::from_secs(1);
 
-/// 停止输入多久后重新看哪些行改过。
+/// How long after typing stops to check again which lines changed.
 const COMPARE_DELAY: Duration = Duration::from_millis(200);
 
-/// 正在实时预览时，停止输入多久后保存，单位是秒。
+/// How long after typing stops to save during a live preview, in seconds.
 const LIVE_DELAY: f64 = 0.5;
 
-/// 文档从哪里来。
+/// Where the document comes from.
 pub enum Source {
-    /// 新文件，带编号。
+    /// A new file, with a number.
     New(usize),
-    /// 磁盘上的文件。
+    /// A file on disk.
     File(PathBuf, Loaded),
-    /// 上次没保存的内容。
+    /// Content that wasn't saved last time.
     Draft(Draft, usize),
 }
 
@@ -60,25 +60,25 @@ impl LineDecorationProvider for Marks {
     }
 }
 
-/// 哪一次提交里的哪个文件。
+/// Which file in which commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commit {
-    /// 提交的编号。
+    /// The commit ID.
     pub id: String,
-    /// 从仓库的根算起。还没有提交过的文件是 `None`。
+    /// Relative to the repository root. `None` for a file that has never been committed.
     pub path: Option<PathBuf>,
 }
 
-/// 粘贴进来的一张图片。
+/// A pasted picture.
 #[derive(Clone)]
 pub enum Pasted {
-    /// 截图之类，只有内容。
+    /// A screenshot or the like, which has only content.
     Image(Image),
-    /// 在文件管理器里复制的文件。
+    /// A file copied in the file manager.
     File(PathBuf),
 }
 
-/// 剪贴板里的图片；同时有文字时（例如从 Word 复制的）算文字。
+/// The pictures on the clipboard; if there is text as well (e.g. copied from Word), it counts as text.
 fn pictures(item: &ClipboardItem) -> Vec<Pasted> {
     let entries = item.entries();
     if entries.iter().any(|entry| matches!(entry, ClipboardEntry::String(text) if !text.text().is_empty())) {
@@ -94,7 +94,7 @@ fn pictures(item: &ClipboardItem) -> Vec<Pasted> {
             _ => {}
         }
     }
-    // 从文件管理器复制的，文件比缩略图可靠
+    // When copied from a file manager, the file is more reliable than the thumbnail.
     if found.iter().any(|one| matches!(one, Pasted::File(_))) {
         found.retain(|one| matches!(one, Pasted::File(_)));
     } else {
@@ -103,74 +103,74 @@ fn pictures(item: &ClipboardItem) -> Vec<Pasted> {
     found
 }
 
-/// 标签向窗口报告的事。
+/// What a tab reports to the window.
 pub enum TabEvent {
-    /// 编辑器得到焦点。
+    /// The editor got the focus.
     Focused,
-    /// 在它那一组里显示出来了。
+    /// It came into view in its group.
     Shown,
-    /// 内容、名字或保存状态变了。
+    /// The content, the name or the saved state changed.
     Changed,
-    /// 内容变了。
+    /// The content changed.
     Typed,
-    /// 用户点了关闭。
+    /// The user clicked close.
     Close,
-    /// 粘贴了图片。
+    /// Pictures were pasted.
     Pictures(Vec<Pasted>),
-    /// 停止输入一会儿了，可以自动保存。
+    /// Typing stopped a while ago; it can be auto saved.
     AutoSave,
-    /// 用户要改这个参考文件。
+    /// The user wants to edit this reference file.
     AllowEdit,
 }
 
-/// 一个标签。
+/// A tab.
 pub struct Tab {
-    /// 编号，也是恢复文件的编号。
+    /// The ID, also used for the recovery file.
     pub id: u64,
-    /// 上次编译的错误，和正在写、还没有写对的地方。
+    /// Errors from the last build, and the place being written that isn't correct yet.
     faults: Vec<Fault>,
     half: Option<Fault>,
-    /// 上次有几行，用来知道多了几行。
+    /// How many lines there were last time, to tell how many were added.
     rows: usize,
-    /// 编辑器，内容在里面。
+    /// The editor, which holds the content.
     pub editor: Entity<EditorState>,
-    /// 磁盘上的位置；没存过的是 `None`。
+    /// The location on disk; `None` if it was never saved.
     pub path: Option<PathBuf>,
-    /// 编码和换行。
+    /// Encoding and line endings.
     pub format: Format,
-    /// 上次读写时文件的样子。
+    /// What the file looked like when last read or written.
     pub stamp: Option<Stamp>,
-    /// 格式。
+    /// The format.
     pub language: Language,
-    /// 正在写文件。
+    /// The file is being written.
     pub saving: bool,
-    /// 已经提醒过文件被别的程序改了。
+    /// The user has already been told that another program changed the file.
     pub conflict: bool,
-    /// 在当前项目以外。
+    /// Outside the current project.
     pub reference: bool,
-    /// 是参考文件，但用户说了要改。
+    /// A reference file, but the user said they want to edit it.
     pub allowed: bool,
-    /// 正在实时预览，停下来就尽快保存。
+    /// In a live preview: save soon after typing stops.
     pub hurry: bool,
-    /// 补全要知道的格式和位置。
+    /// The format and location that completion needs to know.
     place: Rc<RefCell<Place>>,
-    /// 要滚到这一行在顶端，还能试几帧。
+    /// Scroll this line to the top, and how many more frames to try.
     scroll: Option<(usize, u8)>,
-    /// 和 PDF 上选中的内容对应的行，从 0 开始，已排序。
+    /// The lines matching the selection in the PDF, from 0, sorted.
     marks: Rc<RefCell<Vec<usize>>>,
-    /// 上次提交里的内容，和它是哪一次提交的。
+    /// The content in the last commit, and which commit that is.
     committed: (Option<Commit>, Option<Arc<str>>),
-    /// 行号旁边标出的改动。
+    /// The changes marked next to the line numbers.
     changes: Vec<Lines>,
     gutter: Option<GutterDecorationCollection>,
     comparing: Option<Task<()>>,
-    /// 磁盘上的内容；`None` 表示磁盘上没有或已经不同，一定要保存。
+    /// The content on disk; `None` means it isn't on disk or already differs, so it must be saved.
     saved: Option<Rope>,
     number: usize,
     dirty: bool,
     draft_timer: Option<Task<()>>,
     save_timer: Option<Task<()>>,
-    /// 上次自动保存没有成功，已经说过了。
+    /// The last auto save failed, and the user has been told.
     pub save_failed: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -178,7 +178,7 @@ pub struct Tab {
 impl EventEmitter<TabEvent> for Tab {}
 
 impl Tab {
-    /// 建一个标签。
+    /// Creates a tab.
     pub fn new(source: Source, library: Rc<RefCell<Library>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let id = cx.global_mut::<Session>().next_id();
         let settings = cx.global::<Session>().settings().clone();
@@ -254,7 +254,7 @@ impl Tab {
         tab
     }
 
-    /// 标签上的名字。
+    /// The name on the tab.
     pub fn name(&self) -> SharedString {
         match self.path.as_deref().and_then(Path::file_name) {
             Some(name) => name.to_string_lossy().into_owned().into(),
@@ -262,7 +262,7 @@ impl Tab {
         }
     }
 
-    /// 标出一些行（从 0 开始，已排序），看不到第一行时滚过去。
+    /// Marks some lines (from 0, sorted), and scrolls to the first one if it isn't visible.
     pub fn mark(&mut self, lines: Vec<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let first = lines.first().copied();
         if self.marks.replace(lines).is_empty() && first.is_none() {
@@ -271,18 +271,18 @@ impl Tab {
         self.editor.update(cx, |_, cx| cx.notify());
         let seen = self.editor.read(cx).visible_row_range();
         if let Some(first) = first.filter(|first| seen.is_some_and(|seen| !seen.contains(first))) {
-            // 不动光标：那样会把焦点从 PDF 抢过来
+            // Leave the cursor alone: moving it would take the focus away from the PDF.
             self.scroll_to_line(first.saturating_sub(5), window, cx);
         }
     }
 
-    /// 滚到这一行（从 0 开始）在顶端，光标不动。
+    /// Scrolls this line (from 0) to the top without moving the cursor.
     pub fn scroll_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.scroll = Some((line, 8));
         self.scroll_step(window, cx);
     }
 
-    /// 选中了哪些行，从 1 开始；没有选中是 `None`。
+    /// Which lines are selected, from 1; `None` without a selection.
     pub fn selected_lines(&self, cx: &App) -> Option<RangeInclusive<usize>> {
         let editor = self.editor.read(cx);
         let range = editor.selected_range();
@@ -290,17 +290,17 @@ impl Tab {
             return None;
         }
         let line = |at| editor.text().offset_to_position(at).line as usize + 1;
-        // 选到下一行的开头，不算选中下一行
+        // A selection that ends at the start of the next line doesn't include that line.
         let last = if editor.text().char_at(range.end - 1) == Some('\n') { range.end - 1 } else { range.end };
         Some(line(range.start)..=line(last))
     }
 
-    /// 正在滚到某一行。
+    /// It is scrolling to some line.
     pub fn scrolling(&self) -> bool {
         self.scroll.is_some()
     }
 
-    /// 自动换行让各行高度不同，要画出来才知道，所以先估计再校正。
+    /// Wrapping gives lines different heights that are only known once drawn, so estimate first and then correct.
     fn scroll_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((line, left)) = self.scroll else { return };
         let done = self.editor.update(cx, |e, cx| {
@@ -324,36 +324,37 @@ impl Tab {
         }
     }
 
-    /// 标出来的行，从 0 开始。
+    /// The marked lines, from 0.
     pub fn marks(&self) -> Vec<usize> {
         self.marks.borrow().clone()
     }
 
-    /// 有没有没保存的修改。
+    /// Whether there are unsaved changes.
     pub fn dirty(&self) -> bool {
         self.dirty
     }
 
-    /// 只读：参考文件，用户还没有说要改。
+    /// Read-only: a reference file that the user hasn't asked to edit.
     pub fn locked(&self) -> bool {
         self.reference && !self.allowed
     }
 
-    /// 设定是不是参考文件。已经改过的不能锁上，否则没法继续改。
+    /// Sets whether it is a reference file. One that has already been changed can't be locked, or the user couldn't go
+    /// on editing.
     pub fn set_reference(&mut self, reference: bool, cx: &mut Context<Self>) {
         self.reference = reference;
         self.allowed |= self.dirty;
         cx.notify();
     }
 
-    /// 现在的内容。
+    /// The current content.
     pub fn text(&self, cx: &App) -> Rope {
         self.editor.read(cx).text().clone()
     }
 
     fn differs(&self, cx: &App) -> bool {
         let text = self.editor.read(cx).text();
-        // 空的新文件不值得问要不要保存
+        // An empty new file isn't worth asking about saving.
         self.saved.as_ref().map_or(self.path.is_some() || text.len() > 0, |s| s.len() != text.len() || s != text)
     }
 
@@ -373,23 +374,24 @@ impl Tab {
         }
     }
 
-    /// 跟哪一次提交比；`None`：不比。
+    /// Which commit it is compared with; `None`: no comparison.
     pub fn commit(&self) -> Option<&Commit> {
         self.committed.0.as_ref()
     }
 
-    /// 换成跟这次提交比，`text` 是那时候的内容。
+    /// Compares with this commit from now on; `text` is the content at that time.
     pub fn set_committed(&mut self, commit: Option<Commit>, text: Option<String>, cx: &mut Context<Self>) {
         self.committed = (commit, text.map(Into::into));
         self.compare(Duration::ZERO, cx);
     }
 
-    /// 改过的行，给测试用。
+    /// The changed lines, for tests.
     pub fn changes(&self) -> &[Lines] {
         &self.changes
     }
 
-    /// 过一会儿在后台看哪些行改过。中途又改了的，编辑器自己会把标记挪好，到时重新看。
+    /// Checks in the background, a little later, which lines changed. If there are more edits meanwhile, the editor
+    /// moves the marks itself and the check runs again.
     fn compare(&mut self, delay: Duration, cx: &mut Context<Self>) {
         let Some(old) = self.committed.1.clone() else {
             self.comparing = None;
@@ -408,7 +410,7 @@ impl Tab {
         }));
     }
 
-    /// 主题换了。
+    /// The theme changed.
     pub fn recolor(&mut self, cx: &mut Context<Self>) {
         if self.gutter.is_some() {
             self.show_changes(self.changes.clone(), cx);
@@ -429,17 +431,17 @@ impl Tab {
         self.changes = changes;
         match &self.gutter {
             Some(gutter) => gutter.set(marks, cx),
-            // 没有用 Git 的文件，行号旁边不留位置
+            // Files not under Git get no space next to the line numbers.
             None => {
                 self.gutter = Some(self.editor.update(cx, |e, cx| e.create_gutter_decorations_collection(marks, cx)))
             }
         }
     }
 
-    /// 标出上次编译的错误：第几行（从 1 开始）和说明。
+    /// Marks the errors of the last build: line number (from 1) and message.
     pub fn set_faults(&mut self, found: Vec<(usize, String)>, cx: &mut Context<Self>) {
         let text = self.text(cx);
-        // 一个地方错了，后面可能跟着一大串
+        // One mistake can be followed by a long string of errors.
         let new = found.into_iter().take(100).filter_map(|(line, message)| Fault::new(&text, line, message));
         let new: Vec<_> = new.collect();
         if self.faults != new {
@@ -448,7 +450,7 @@ impl Tab {
         }
     }
 
-    /// 标出没有写完的地方；`None`：不标。
+    /// Marks the half-written place; `None`: no mark.
     pub fn set_half(&mut self, half: Option<(usize, String)>, cx: &mut Context<Self>) {
         let half = half.and_then(|(line, message)| Fault::new(&self.text(cx), line, message));
         if self.half != half {
@@ -457,7 +459,7 @@ impl Tab {
         }
     }
 
-    /// 正文每次改了，编辑器都会把标记清掉，这里重新画。
+    /// The editor clears the marks on every change to the text; this draws them again.
     fn follow_faults(&mut self, cx: &mut Context<Self>) {
         let text = self.text(cx);
         let rows = text.lines_len();
@@ -466,7 +468,7 @@ impl Tab {
             return;
         }
         self.faults.retain_mut(|fault| fault.follow(&text, more));
-        // 这个等停下来会重新看
+        // This one is checked again when typing stops.
         self.half = None;
         self.show_faults(cx);
     }
@@ -482,15 +484,15 @@ impl Tab {
         });
     }
 
-    /// 标出来的错误：第几行（从 0 开始）和说明，给测试用。
+    /// The marked errors: line number (from 0) and message, for tests.
     pub fn shown_faults(&self, cx: &App) -> Vec<(usize, String)> {
         let shown = self.editor.read(cx).diagnostics().into_iter().flat_map(|shown| shown.iter());
-        // 去掉 Markdown 的转义
+        // Remove the Markdown escapes.
         let message = |text: &str| text.replace("\\\\", "\0").replace('\\', "").replace('\0', "\\");
         shown.map(|mark| (mark.diagnostic.range.start.line as usize, message(&mark.diagnostic.message))).collect()
     }
 
-    /// 过一会儿自动保存。
+    /// Auto saves a little later.
     pub fn save_later(&mut self, cx: &mut Context<Self>) {
         let delay = cx.global::<Session>().settings().auto_save_delay;
         let delay = Duration::from_secs_f64(if self.hurry { delay.min(LIVE_DELAY) } else { delay });
@@ -520,7 +522,7 @@ impl Tab {
         }
     }
 
-    /// 不再需要恢复：已经保存，或者用户放弃了。
+    /// Recovery is no longer needed: it was saved, or the user discarded it.
     pub fn forget_draft(&mut self, cx: &App) {
         self.draft_timer = None;
         if let Some(drafts) = &cx.global::<Session>().recovery {
@@ -528,7 +530,8 @@ impl Tab {
         }
     }
 
-    /// 已经把 `text` 存进 `path`。存的过程中用户可能又改了，那时仍然算没保存。
+    /// `text` has been saved to `path`. The user may have made more changes during the save; then it still counts as
+    /// unsaved.
     pub fn saved(&mut self, path: PathBuf, text: Rope, stamp: Stamp, cx: &mut Context<Self>) {
         let language = Language::of(&path);
         if language != self.language {
@@ -546,7 +549,7 @@ impl Tab {
         }
     }
 
-    /// 文件改了名或换了文件夹，内容没变。
+    /// The file was renamed or moved to another folder; the content is the same.
     pub fn moved(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let language = Language::of(&path);
         if language != self.language {
@@ -561,7 +564,7 @@ impl Tab {
         cx.notify();
     }
 
-    /// 换成磁盘上的新内容，光标尽量留在原处。可以撤销。
+    /// Replaces the content with the new one on disk, keeping the cursor where it was if possible. Can be undone.
     pub fn reload(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.update(cx, |e, cx| {
             let (at, scroll) = (e.cursor_position(), e.scroll_offset());
@@ -577,7 +580,7 @@ impl Tab {
         self.refresh_dirty(cx);
     }
 
-    /// 文件从磁盘上消失了：这里是唯一的一份，要当成没保存。
+    /// The file disappeared from disk: this is the only copy, so treat it as unsaved.
     pub fn deleted(&mut self, cx: &mut Context<Self>) {
         self.saved = None;
         self.stamp = None;
@@ -607,7 +610,7 @@ impl Panel for Tab {
         self.dirty
     }
 
-    /// 要先问要不要保存，由窗口处理。
+    /// It first has to ask whether to save; the window handles that.
     fn on_close(&mut self, cx: &mut Context<Self>) -> bool {
         cx.emit(TabEvent::Close);
         false

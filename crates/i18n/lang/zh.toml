@@ -1,4 +1,4 @@
-# 界面文字，中文。改这里要同时改 en.toml，对不上时编译失败。
+# UI texts, Chinese. Change en.toml together with this file; the build fails if they don't match.
 
 [menu]
 terminal = "终端"

@@ -1,4 +1,4 @@
-//! 把粘贴进来的图片变成正文能用的文件。
+//! Turns pasted pictures into files that the text can use.
 
 use std::path::{Path, PathBuf};
 
@@ -8,19 +8,19 @@ use overglyph_core::picture::{clean, unnamed, write_new};
 
 use crate::editor::Pasted;
 
-/// 能当图片插入的文件。
+/// Files that can be inserted as pictures.
 const PICTURES: [&str; 11] = ["png", "jpg", "jpeg", "pdf", "eps", "svg", "gif", "webp", "bmp", "tif", "tiff"];
 
 fn extension(path: &Path) -> String {
     path.extension().unwrap_or_default().to_string_lossy().to_lowercase()
 }
 
-/// 是不是图片文件，按扩展名看。
+/// Whether it is a picture file, judging by the extension.
 pub fn is_picture(path: &Path) -> bool {
     PICTURES.contains(&extension(path).as_str())
 }
 
-/// 不用转换就能插入。
+/// Can be inserted without conversion.
 fn usable(extension: &str, language: Language) -> bool {
     match extension {
         "png" | "jpg" | "jpeg" | "pdf" | "eps" => true,
@@ -29,8 +29,8 @@ fn usable(extension: &str, language: Language) -> bool {
     }
 }
 
-/// 存好一张图片，返回它的位置。`folder` 是图片文件夹；
-/// `project` 里已经有的文件不再复制。
+/// Stores a picture and returns its location. `folder` is the picture folder; files already in `project` aren't copied
+/// again.
 pub fn store(pasted: Pasted, language: Language, folder: &Path, project: &Path) -> Result<PathBuf, String> {
     let (bytes, extension, stem) = match pasted {
         Pasted::File(path) => {

@@ -1,6 +1,7 @@
-//! 项目用哪一套 Python 和 R。终端和 Quarto 都按这里的结果来，所以不会各用各的。
+//! Which Python and R a project uses. The terminal and Quarto both follow the result from here, so they never use
+//! different ones.
 //!
-//! 只看文件，不运行任何程序，没有信任的文件夹也可以看。
+//! It only looks at files and runs no programs, so it is fine for folders that are not trusted.
 
 use std::collections::HashMap;
 use std::env;
@@ -8,70 +9,71 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::program::{Kind, Places, Program, Wanted, home, installed_r, named, program_in, stem, versions};
 
-/// 项目文件夹里会有的环境：uv、venv、Poetry 用 `.venv`，VS Code 建的 conda 环境是 `.conda`，还有 pixi。
+/// Environments found in project folders: uv, venv and Poetry use `.venv`, conda environments created by VS Code are
+/// `.conda`, and there is pixi.
 const INSIDE: [&str; 5] = [".venv", "venv", "env", ".conda", ".pixi/envs/default"];
 
-/// conda 常见的安装文件夹。
+/// Common conda installation folders.
 const CONDA: [&str; 5] = ["miniforge3", "mambaforge", "miniconda3", "anaconda3", "micromamba"];
 
-/// 在 `.overglyph.toml` 里写 conda 环境的名字时，前面加这个。
+/// The prefix for a conda environment name in `.overglyph.toml`.
 const CONDA_PREFIX: &str = "conda:";
 
-/// 用什么建的环境。
+/// What created the environment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
-    /// `python -m venv`、uv、Poetry、virtualenv。
+    /// `python -m venv`, uv, Poetry, virtualenv.
     Venv,
-    /// conda、mamba、pixi。
+    /// conda, mamba, pixi.
     Conda,
-    /// 不是环境，直接装在电脑上的。
+    /// Not an environment; installed directly on the computer.
     System,
 }
 
-/// 一套 Python。
+/// A Python installation or environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Python {
-    /// 显示给用户的名字。
+    /// The name shown to the user.
     pub name: String,
-    /// 写在 `.overglyph.toml` 里的样子。
+    /// How it is written in `.overglyph.toml`.
     pub choice: String,
-    /// `python` 在哪里。
+    /// Where `python` is.
     pub path: PathBuf,
-    /// 它的文件夹。
+    /// Its folder.
     pub prefix: PathBuf,
-    /// 是哪一种。
+    /// Which kind it is.
     pub sort: Sort,
 }
 
-/// 用户为这个项目指定的；空的是自动。
+/// What the user chose for this project; empty means automatic.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Chosen {
-    /// 文件夹、程序，或者 `conda:名字`。
+    /// A folder, a program, or `conda:name`.
     pub python: String,
-    /// R 的版本、安装文件夹或程序。
+    /// An R version, installation folder or program.
     pub r: String,
 }
 
-/// 一个项目的环境。
+/// The environment of a project.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Environment {
-    /// 项目文件夹。
+    /// The project folder.
     pub folder: Option<PathBuf>,
-    /// 用哪一套 Python。
+    /// Which Python to use.
     pub python: Option<Python>,
-    /// 用户指定的 R，或者没有放进 `PATH` 的 R：`R` 所在的文件夹。
+    /// The R the user chose, or one that is not on `PATH`: the folder containing `R`.
     pub r: Option<PathBuf>,
-    /// 用户给这个项目指定的 R 控制台，例如 radian。
+    /// The R console the user chose for this project, such as radian.
     r_console: Option<PathBuf>,
-    /// 项目用 `renv` 管理 R 的包。
+    /// The project manages its R packages with `renv`.
     pub renv: bool,
-    /// 用户指定了，可是找不到。
+    /// Chosen by the user but not found.
     pub missing: Vec<String>,
-    /// 启动程序时要设置的环境变量。
+    /// Environment variables to set when starting programs.
     pub vars: HashMap<String, String>,
 }
 
-/// 一套 Python 里的 `python`。
+/// The `python` inside a Python environment.
 fn python_in(prefix: &Path) -> Option<PathBuf> {
     let folders = [prefix.join("bin"), prefix.join("Scripts"), prefix.to_owned()];
     folders.iter().find_map(|bin| program_in(bin, "python").or_else(|| program_in(bin, "python3")))
@@ -85,7 +87,7 @@ fn is_conda(prefix: &Path) -> bool {
     prefix.join("conda-meta").is_dir()
 }
 
-/// 用 `/` 写，Windows 的反斜杠在 TOML 里要写两遍。
+/// Written with `/`, since Windows backslashes have to be doubled in TOML.
 fn slashes(path: &Path) -> String {
     let text = path.display().to_string();
     if cfg!(windows) { text.replace('\\', "/") } else { text }
@@ -114,12 +116,12 @@ impl Python {
         Python { name, choice, path, prefix, sort }
     }
 
-    /// 要放在 `PATH` 前面的文件夹，和激活这个环境时一样。
+    /// Folders to put at the front of `PATH`, the same as when activating this environment.
     fn folders(&self) -> Vec<PathBuf> {
         let bin = self.path.parent().map(Path::to_owned);
         if cfg!(windows) && self.sort != Sort::Venv {
             let parts: &[&str] = match self.sort {
-                // conda 的包要从这些地方加载
+                // conda packages load from these places
                 Sort::Conda => &["", "Library/mingw-w64/bin", "Library/usr/bin", "Library/bin", "Scripts"],
                 _ => &["", "Scripts"],
             };
@@ -132,13 +134,13 @@ impl Python {
     }
 }
 
-/// `environments.txt` 和 `envs` 里的才有名字，别的只能用路径。
+/// Only those in `environments.txt` and `envs` have a name; the others can only be given by path.
 fn conda_name(prefix: &Path) -> Option<String> {
     let name = prefix.file_name()?.to_str()?;
     if prefix.parent().is_some_and(|parent| parent.ends_with("envs")) {
         return Some(name.to_owned());
     }
-    // 只有装 conda 的那一套里面有它自己
+    // Only the installation that holds conda itself contains these
     let own = ["condabin", "envs"].iter().any(|part| prefix.join(part).is_dir());
     own.then(|| "base".to_owned())
 }
@@ -150,11 +152,11 @@ pub(crate) fn folders_in(folder: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// 本机的 conda 环境。
+/// Local conda environments.
 fn conda(places: &Places) -> Vec<PathBuf> {
     let var = |name| env::var_os(name).map(PathBuf::from).filter(|path: &PathBuf| path.is_absolute());
     let own = home();
-    // 装了几套时，用户平时用的那一套在前
+    // If several are installed, the one the user normally uses comes first
     let programs = [places.find("conda"), var("CONDA_EXE")];
     let mut bases: Vec<PathBuf> =
         programs.into_iter().flatten().filter_map(|path| Some(path.parent()?.parent()?.to_owned())).collect();
@@ -182,13 +184,13 @@ fn conda(places: &Places) -> Vec<PathBuf> {
     found
 }
 
-/// 项目文件夹里的环境。
+/// Environments in the project folder.
 fn inside(folder: &Path) -> impl Iterator<Item = PathBuf> {
     let found = INSIDE.map(|name| folder.join(name)).into_iter();
     found.filter(|prefix| is_venv(prefix) || is_conda(prefix)).filter_map(|prefix| python_in(&prefix))
 }
 
-/// 能给这个项目选的环境：项目里的，然后是 conda 的。
+/// Environments that can be chosen for this project: the project's own, then conda's.
 pub fn choices(folder: Option<&Path>) -> Vec<Python> {
     let own = folder.into_iter().flat_map(inside);
     let conda = conda(&Places::new());
@@ -202,12 +204,12 @@ pub fn choices(folder: Option<&Path>) -> Vec<Python> {
     found
 }
 
-/// 用户在文件夹对话框里选的环境。
+/// The environment the user picked in a folder dialog.
 pub fn picked(prefix: &Path, folder: Option<&Path>) -> Option<Python> {
     python_in(prefix).map(|path| Python::at(path, folder))
 }
 
-/// 装着的 R 有哪些版本，新的在前。
+/// The installed R versions, newest first.
 pub fn r_versions() -> Vec<String> {
     installed_r().iter().filter_map(|home| version(home)).collect()
 }
@@ -222,7 +224,7 @@ fn from_folder(folder: Option<&Path>, text: &str) -> PathBuf {
         (Some(rest), Some(home)) => home.join(rest),
         _ => PathBuf::from(text),
     };
-    // 不留下 `./`，显示和比较都方便
+    // Drop `./`, which makes it easier to display and compare
     let path: PathBuf = path.components().filter(|part| *part != Component::CurDir).collect();
     folder.map_or(path.clone(), |folder| folder.join(path))
 }
@@ -242,7 +244,7 @@ fn program_at(path: &Path) -> Option<PathBuf> {
     program_in(path.parent()?, name)
 }
 
-/// uv 下载的 Python，新的在前。它们不在 `PATH` 里。
+/// Pythons downloaded by uv, newest first. They are not on `PATH`.
 fn uv() -> Vec<PathBuf> {
     let var = |name| env::var_os(name).map(PathBuf::from).filter(|path: &PathBuf| path.is_absolute());
     let data = if cfg!(windows) {
@@ -254,7 +256,8 @@ fn uv() -> Vec<PathBuf> {
     folder.map(|folder| versions(&folder, "cpython-")).unwrap_or_default()
 }
 
-/// 没有指定，项目里也没有环境时用的 Python。第二个是它本来就在 `PATH` 里。
+/// The Python to use when none was chosen and the project has no environment. The second value is whether it was
+/// already on `PATH`.
 fn usual_python(places: &Places, wanted: &str) -> Option<(PathBuf, bool)> {
     if !wanted.is_empty() {
         return chosen_python(places, None, wanted).map(|path| (path, false));
@@ -269,13 +272,13 @@ fn usual_python(places: &Places, wanted: &str) -> Option<(PathBuf, bool)> {
     Some((path, plain))
 }
 
-/// `PATH` 里的 Python。
+/// The Python on `PATH`.
 fn in_path(places: &Places) -> Option<PathBuf> {
     let names = if cfg!(windows) { ["python", "py"] } else { ["python3", "python"] };
     names.into_iter().find_map(|name| places.find(name))
 }
 
-/// 电脑上的 Python：先是 `PATH` 里的，然后是常见的安装位置。
+/// The computer's Python: first the one on `PATH`, then the usual installation places.
 pub(crate) fn usual(places: &Places) -> Option<PathBuf> {
     if let Some(path) = in_path(places) {
         return Some(path);
@@ -287,7 +290,8 @@ pub(crate) fn usual(places: &Places) -> Option<PathBuf> {
 }
 
 impl Environment {
-    /// 这个项目用哪一套：先看用户指定的，再看项目里的，最后是 `wanted` 和电脑上的。
+    /// Which environment this project uses: first what the user chose, then the project's own, and finally `wanted` and
+    /// what is on the computer.
     pub fn find(folder: Option<&Path>, chosen: &Chosen, wanted: &Wanted) -> Environment {
         Environment::find_in(&Places::new(), folder, chosen, wanted)
     }
@@ -296,7 +300,7 @@ impl Environment {
         let mut found = Environment { folder: folder.map(Path::to_owned), ..Environment::default() };
         found.renv = folder.is_some_and(|f| f.join("renv/activate.R").is_file() && f.join(".Rprofile").is_file());
 
-        // 本来就能找到的不用动它，Windows 上的 Quarto 可能正好用的是另一个装好的 Python
+        // Leave it alone if it can already be found; on Windows, Quarto may well be using another installed Python
         let mut plain = false;
         let python = if !chosen.python.is_empty() {
             let python = chosen_python(places, folder, &chosen.python);
@@ -338,7 +342,8 @@ impl Environment {
             let first = places.find("R");
             let known =
                 host::tools::place(host::tools::Tool::R).filter(|path| path.is_file() && first.as_ref() != Some(path));
-            // arf、radian 和 q2 都到 `PATH` 里找 R，Windows 上的 R 默认不在里面。先找到的是另一个时，要放到它前面
+            // arf, radian and q2 all look for R on `PATH`, and R on Windows is not there by default. If another one
+            // would be found first, this one has to go before it
             asked = known.is_some() && first.is_some();
             let bin = known.and_then(|path| path.parent().map(Path::to_owned));
             found.r = bin.or_else(|| installed_r().first().filter(|_| first.is_none()).map(|home| home.join("bin")));
@@ -352,12 +357,12 @@ impl Environment {
         let mut front = vec![];
         if let Some(python) = self.python.as_ref().filter(|_| !plain) {
             front = python.folders();
-            // Quarto 1 在 Windows 上默认用 `py`，不看 `PATH`；reticulate 是 R 里运行 Python 时用的
+            // On Windows, Quarto 1 uses `py` by default and ignores `PATH`; reticulate is what R uses to run Python
             for name in ["QUARTO_PYTHON", "RETICULATE_PYTHON"] {
                 self.vars.insert(name.into(), text(&python.path));
             }
             let mut mark = |name: &str, value: Option<String>| {
-                // 从激活了别的环境的命令行里启动时，不能留着那一个
+                // When started from a command line with another environment activated, that one must not remain
                 if let Some(value) = value.or_else(|| env::var_os(name).map(|_| String::new())) {
                     self.vars.insert(name.into(), value);
                 }
@@ -373,7 +378,7 @@ impl Environment {
             if !asked {
                 back.push(bin.clone());
             } else if ["python", "python3"].iter().any(|name| program_in(bin, name).is_some()) {
-                // `/usr/bin` 这样的地方也有 Python，不能挡住环境里的
+                // Places like `/usr/bin` have a Python too, which must not hide the one in the environment
                 front.push(bin.clone());
             } else {
                 front.insert(0, bin.clone());
@@ -389,27 +394,30 @@ impl Environment {
         }
     }
 
-    /// 项目里的 Python 环境还是这一个：没有刚建好的，也没有删掉。
+    /// The project's Python environment is still this one: none was just created, and it was not deleted.
     pub fn still_right(&self) -> bool {
         let Some(folder) = &self.folder else { return true };
         let now = inside(folder).next();
         let own = self.python.as_ref().map(|python| &python.path);
-        // 用户给项目指定了别的时，项目里有没有都一样
+        // If the user chose something else for the project, it doesn't matter whether the project has one
         now.is_none_or(|path| own == Some(&path)) && own.is_none_or(|path| path.is_file())
     }
 
-    /// 给项目指定的 R 控制台。
+    /// The R console chosen for the project.
     pub(crate) fn r_console(&self) -> Option<&Path> {
         self.r_console.as_deref()
     }
 
-    /// 启动 Quarto 时要设置的环境变量。`from` 是它启动 R 的文件夹，`data` 是可以放一个小文件的地方。
+    /// Environment variables to set when starting Quarto. `from` is the folder in which it starts R, and `data` is a
+    /// place where a small file can be put.
     ///
-    /// R 只读启动的那个文件夹里的 `.Rprofile`，所以在子文件夹里启动时，要告诉它项目的在哪里，不然 `renv` 不起作用。
+    /// R only reads the `.Rprofile` in the folder where it starts, so when started in a subfolder it has to be told
+    /// where the project's file is, otherwise `renv` has no effect.
     pub fn for_quarto(&self, from: &Path, data: &Path) -> HashMap<String, String> {
         const PROFILE: &str = "local({\n  old <- setwd(Sys.getenv(\"OVERGLYPH_R_PROJECT\"))\n  on.exit(setwd(old))\n  source(\".Rprofile\")\n})\n";
         let mut vars = self.vars.clone();
-        // Quarto 1 让 Python 把自己的路径写到管道里，按 UTF-8 读；Windows 上的 Python 默认不这样写，路径里有中文就认不出来
+        // Quarto 1 has Python write its own path to a pipe and reads it as UTF-8; Python on Windows doesn't write it
+        // that way by default, so a path containing Chinese can't be recognized
         if env::var_os("PYTHONIOENCODING").is_none() {
             vars.insert("PYTHONIOENCODING".into(), "utf-8".into());
         }
@@ -426,7 +434,8 @@ impl Environment {
         vars
     }
 
-    /// 项目的环境里没有 Jupyter。要运行一次 Python，所以文件夹要先信任。用的不是环境时说不准，Quarto 可能用别的。
+    /// The project's environment has no Jupyter. This has to run Python once, so the folder must be trusted first. If
+    /// it is not an environment there is no way to be sure, since Quarto may use another one.
     pub fn lacks_jupyter(&self) -> bool {
         let Some(python) = self.python.as_ref().filter(|python| python.sort != Sort::System) else { return false };
         let mut ask = std::process::Command::new(&python.path);
@@ -438,7 +447,8 @@ impl Environment {
         host::process::output(ask, &[], &host::process::Cancel::default()).is_ok_and(|output| !output.ok)
     }
 
-    /// 把 Quarto 运行 Python 要的 Jupyter 装进这个环境，用建这个环境的那个工具。没有环境时是 `None`，不往系统里装。
+    /// Installs Jupyter, which Quarto needs to run Python, into this environment, using the tool that created it.
+    /// `None` if there is no environment; nothing is installed into the system.
     pub fn install_jupyter(&self) -> Option<Program> {
         self.install_jupyter_with(&Places::new())
     }
@@ -456,7 +466,7 @@ impl Environment {
             return program(tool, &["add", "jupyter"]);
         }
         if python.sort == Sort::Conda {
-            // conda 自己在 `base` 里，常常没有放进 `PATH`
+            // conda itself is in `base`, which is often not on `PATH`
             let bases = conda(places);
             let inside = |name: &str| {
                 bases
@@ -472,7 +482,7 @@ impl Environment {
             }
         }
         if let Some(uv) = places.find("uv") {
-            // uv 管着的项目要写进 `pyproject.toml`，不然下次 `uv sync` 又会删掉
+            // Projects managed by uv need it in `pyproject.toml`, otherwise the next `uv sync` would remove it again
             let folder = self.folder.as_ref().filter(|folder| folder.join("uv.lock").is_file());
             if folder.is_some_and(|folder| python.prefix == folder.join(".venv")) {
                 return program(uv, &["add", "--dev", "jupyter"]);
@@ -535,7 +545,7 @@ mod tests {
         let python = found.python.unwrap();
         assert_eq!((&*python.name, &*python.choice, python.sort), (".venv", ".venv", Sort::Venv));
 
-        // 指定的在最前；找不到时不能悄悄换成别的
+        // The chosen one comes first; if it is not found, it must not be silently replaced by another
         let other = venv(&project.join("envs/two"));
         assert_eq!(find(&chosen("./envs/two"), "").python.unwrap().path, other);
         assert_eq!(find(&chosen(other.to_str().unwrap()), "").python.unwrap().path, other);

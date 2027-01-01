@@ -1,6 +1,6 @@
 [package]
 name = "i18n"
-description = "Overglyph 的界面文字：中文和英文，编译时检查"
+description = "Overglyph's interface text in English and Chinese, checked at compile time"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

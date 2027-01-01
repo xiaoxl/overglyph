@@ -1,4 +1,4 @@
-//! 编辑器里不依赖界面的部分。
+//! The parts of the editor that don't depend on the UI.
 
 pub mod comment;
 pub mod complete;

@@ -1,12 +1,15 @@
-//! 读好宏包、停在正文里等着的引擎。
+//! An engine that has read the packages and stands by, stopped in the body.
 //!
-//! 每次编译都要重新读一遍所有宏包，短的文档大半时间花在这里。所以让引擎提前读完导言区，做完 `\begin{document}`
-//! 要做的事（读上一遍的 `.aux`，有的宏包这时才加载字体），停下来等着；要编译时才让它读后面的。
+//! Every build has to read all packages again, and for short documents most of the time goes there. So have the engine
+//! read the preamble ahead of time and do what `\begin{document}` has to do (read the last pass's `.aux`; some packages
+//! only load fonts at this point), then stop and wait. Only when a build is needed does it read the rest.
 //!
-//! 可以停在正文开头，也可以先排完前面的，停在正在写的地方前面（`stops`）。
+//! It can stop at the start of the body, or typeset the earlier part first and stop before the place being edited
+//! (`stops`).
 //!
-//! 它把所有东西写在自己的文件夹里，不碰上一次的结果。排完以后，新旧 `.aux` 一样，这一遍就是最终结果。拿不准的时候
-//! 一律当作不能用，回到正常编译。
+//! It writes everything in its own folder and doesn't touch the previous results. If the old and new `.aux` are the
+//! same after typesetting, this pass is the final result. Whenever in doubt, it is treated as unusable and we go back
+//! to a normal build.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -30,44 +33,47 @@ use crate::stops::{Deep, head};
 use crate::texts::{Texts, plain};
 use crate::{Job, Output, log};
 
-/// 等着的引擎用的文件夹，在输出文件夹里面。每个引擎在里面还有自己的一个。
+/// The folder for standby engines, inside the output folder. Each engine has its own folder in there.
 const FOLDER: &str = "standby";
 
-/// 导言区的副本；日志里会出现它的名字，行号和主文件的一样。不叫 `.tex`，在项目里查找时才不会找到它。引擎打开着它，所以不能直接用原来的文件：Windows 上会存不了盘。
+/// The copy of the preamble; its name shows up in the log, with the same line numbers as the main file. It isn't called
+/// `.tex`, so searches in the project don't find it. The engine keeps it open, so the original file can't be used
+/// directly: on Windows it couldn't be saved.
 const COPY: &str = "overglyph-standby.aux";
 
-/// 唤醒之前写好的、变了的编号。
+/// The changed numbers, written before waking the engine.
 const NUMBERS: &str = "overglyph-numbers.aux";
 
-/// 让 `hyperref` 以后再读书签的代码。它读了这个，才是真的推迟了。
+/// Code that makes `hyperref` read the bookmarks later. They are only really deferred once the engine has read this.
 const LATER: &str = "overglyph-later.aux";
 
-/// 唤醒以后要读的书签，不带 `.out`。引擎已经打开了原来的 `.out` 来写。
+/// The bookmarks to read after waking, without `.out`. The engine has already opened the original `.out` for writing.
 const BOOKMARKS: &str = "overglyph-bookmarks";
 
-/// 后面的文字放在自己文件夹里的这里，唤醒之前才写：可能还没有存盘。
+/// The rest of the text goes here in the engine's own folder, written only just before waking: it may not be saved yet.
 const TAILS: &str = "overglyph-tail";
 
-/// 别的程序占着文件时最多等这么久。
+/// Wait at most this long when another program is holding a file.
 const PATIENCE: Duration = Duration::from_secs(3);
 
-/// 引擎说出这个，就是准备好了。
+/// When the engine says this, it is ready.
 const MARK: &str = "OVERGLYPH-STANDBY-READY";
 
-/// 等得再久就不用了：`\today` 可能已经不对。
+/// Don't use it after waiting longer than this: `\today` may be wrong by then.
 const OLD: Duration = Duration::from_secs(3600);
 
-/// 等一行输入，再读变了的编号。
+/// Waits for a line of input, then reads the changed numbers.
 const WAIT: &str = r"\scrollmode\immediate\write16{@MARK@}\read-1 to\OGa\nonstopmode
 \csname @@input\expandafter\endcsname\detokenize{@NUMBERS@} %
 ";
 
-/// 写在 `\begin{document}` 前面，同一行。没有用 `hyperref`，或者 LaTeX 太旧，就什么都不做。
-/// `\bibcite` 过了 `\begin{document}` 就不能用了，它用的 `\@newl@bel` 也是，所以记下来。
+/// Written before `\begin{document}`, on the same line. Does nothing without `hyperref` or if LaTeX is too old.
+/// `\bibcite` can't be used after `\begin{document}`, and neither can the `\@newl@bel` it uses, so save them.
 const DEFER: &str = r"\ifdefined\AddToHook\AddToHook{begindocument/before}{\global\let\OGc\bibcite\global\expandafter\let\expandafter\OGn\csname @newl@bel\endcsname}\fi\ifdefined\ReadBookmarks\ifx\ReadBookmarks\relax\else\ifdefined\AddToHookNext\csname @@input\expandafter\endcsname\detokenize{@LATER@} \fi\fi\fi";
 
-/// [`LATER`] 的内容。`\ReadBookmarks` 先读 `.out`，再打开它来写；现在只做后一半，唤醒以后由 `\OGl` 做前一半。
-/// XeTeX 的书签是 `\special`，插在正文里会影响间距，所以等到输出下一页时才放。
+/// The contents of [`LATER`]. `\ReadBookmarks` first reads the `.out`, then opens it for writing; for now only the
+/// second half is done, and `\OGl` does the first half after waking. XeTeX bookmarks are `\special`s, which would
+/// affect spacing if inserted in the body, so they are only placed when the next page is output.
 const DEFERRED: &str = r"\begingroup\catcode64=11 \endlinechar=-1
 \global\let\OGr\ReadBookmarks
 \gdef\ReadBookmarks{\let\OGi\pdf@ifdraftmode\let\pdf@ifdraftmode\@firstoftwo\OGr\let\pdf@ifdraftmode\OGi}
@@ -79,98 +85,99 @@ const DEFERRED: &str = r"\begingroup\catcode64=11 \endlinechar=-1
 \endgroup
 ";
 
-/// 读后面的文字。
+/// Reads the rest of the text.
 const NEXT: &str = r"\csname @@input\expandafter\endcsname\detokenize{@TAIL@} %
 ";
 
-/// 停在开头时接在 [`WAIT`] 后面：读整个主文件，跳过 `\begin{document}` 和以前的部分。
-/// 读整个文件，报错的行号和 SyncTeX 才是对的。`\begin` 可能是导言区里别的环境，所以要一个个看。
+/// Follows [`WAIT`] when stopped at the start: reads the whole main file, skipping `\begin{document}` and everything
+/// before it. Only by reading the whole file are error line numbers and SyncTeX right. A `\begin` may belong to another
+/// environment in the preamble, so they have to be checked one by one.
 const SKIP: &str = r"\long\def\OGs#1\begin#2{\def\OGa{#2}\ifx\OGa\OGb\expandafter\OGd\else\expandafter\OGs\fi}%
 \def\OGb{document}\def\OGd{\ignorespaces}%
 \expandafter\expandafter\expandafter\OGs\csname @@input\expandafter\endcsname\detokenize{@MAIN@} %
 ";
 
-/// 编译开始时的源码。以后再读，可能已经改了，或者正写到一半。
+/// The source at the start of the build. Reading it later might get a changed or half-written version.
 pub(crate) struct Seen {
-    /// 主文件。
+    /// The main file.
     pub text: Vec<u8>,
     pub scan: Option<Arc<Scan>>,
     pub texts: Texts,
 }
 
-/// 等着正文的引擎。
+/// An engine waiting for the body.
 pub(crate) struct Standby {
     held: Held,
     job: Job,
-    /// 自己的文件夹，用完就删掉。
+    /// Its own folder, deleted after use.
     own: Folder,
-    /// 它读的导言区。
+    /// The preamble it read.
     preamble: Vec<u8>,
-    /// 启动的时间，用来看读过的文件后来有没有改。
+    /// When it was started, used to see whether files it read have changed since.
     started: SystemTime,
     since: Instant,
-    /// 放进它的文件夹里的 `.aux` 这类文件，有的它已经读过了。
+    /// The `.aux` and similar files put in its folder, some of which it has already read.
     given: HashMap<PathBuf, Vec<u8>>,
-    /// 它读到的编号。
+    /// The numbers it read.
     state: State,
-    /// 停下来以前已经读过的，换掉也没有用了。
+    /// Already read before the stop, so replacing them no longer helps.
     used: HashSet<PathBuf>,
-    /// 已经打开来写的，里面原来是什么都没有关系了。
+    /// Already opened for writing, so what was in them no longer matters.
     opened: HashSet<PathBuf>,
-    /// 书签等到唤醒以后才读。
+    /// The bookmarks are only read after waking.
     later: bool,
-    /// 停下来以前读过的、我们给它的副本：那时还没有存盘。
+    /// Copies we gave it that were read before the stop: they weren't saved at that time.
     early: Vec<(PathBuf, String)>,
-    /// 停下来以前直接读的文件。
+    /// Files read directly before the stop.
     inputs: HashSet<PathBuf>,
-    /// 其中不是 TeX 自己带的，读的时候是什么时间。
+    /// The modification times, when read, of those that don't come with TeX.
     times: HashMap<PathBuf, Option<SystemTime>>,
-    /// 放进它的文件夹里的副本。
+    /// The copies put in its folder.
     copied: Vec<PathBuf>,
     deep: Option<Deep>,
 }
 
-/// 现在的情况。
+/// The current state.
 pub(crate) struct Now {
-    /// 输出文件夹里下一遍要读的文件。
+    /// The files in the output folder that the next pass reads.
     pub files: HashMap<PathBuf, Vec<u8>>,
-    /// 这一遍排出来应该是什么样子。
+    /// What this pass should produce.
     pub guess: Guess,
-    /// 要排的源码。
+    /// The source to typeset.
     pub texts: Texts,
 }
 
-/// 要告诉引擎什么。
+/// What to tell the engine.
 pub(crate) struct Plan {
-    /// 它照着排的编号，排出来的也是这样就对了。
+    /// The numbers it typesets with; if the output has the same ones, it is right.
     expected: State,
     changes: Changes,
-    /// 引擎已经打开来写的，只记下来。
+    /// Those the engine has already opened for writing; only noted.
     opened: HashMap<PathBuf, Vec<u8>>,
-    /// 换成新的文件。
+    /// Files to replace with new ones.
     files: HashMap<PathBuf, Vec<u8>>,
 }
 
-/// 排得怎么样。
+/// How typesetting went.
 pub(crate) enum Finished {
     Made(Made),
-    /// 有这些错误，没有要这一遍。
+    /// There were these errors, and the pass was discarded.
     Held(Vec<log::Problem>),
-    /// 结果不可靠。
+    /// The result is not reliable.
     Doubtful,
 }
 
-/// 排好的一遍。
+/// A finished pass.
 pub(crate) struct Made {
-    /// 它的 [`last`](Output::last) 是真的：排出来的跟读进去的一致，也没有程序要运行。
+    /// Its [`last`](Output::last) is true if what was typeset agrees with what was read and no program has to run.
     pub output: Output,
-    /// 跟读进去的一致，只要 [`tools`](Self::tools) 的结果不变就是最后的。
+    /// It agrees with what was read; it is final as long as the results of [`tools`](Self::tools) don't change.
     pub settled: bool,
-    /// 要重新运行这些程序。`None`：不知道该怎么办，要由 `latexmk` 处理。
+    /// Programs that must run again. `None`: we don't know what to do, and `latexmk` has to handle it.
     pub tools: Option<Vec<Tool>>,
-    /// 直接读的文件，不算我们给它的副本。
+    /// Files read directly, not counting the copies we gave it.
     pub inputs: HashSet<PathBuf>,
-    /// 什么时候开始排的。
+    /// When typesetting started.
     pub begun: SystemTime,
 }
 
@@ -182,7 +189,7 @@ impl Drop for Folder {
     }
 }
 
-/// `\begin{document}` 以前的部分；它不在这个文件里就是 `None`。
+/// The part before `\begin{document}`; `None` if that isn't in this file.
 fn preamble(text: &[u8]) -> Option<&[u8]> {
     const BEGIN: &[u8] = b"\\begin{document}";
     let mut start = 0;
@@ -197,7 +204,7 @@ fn preamble(text: &[u8]) -> Option<&[u8]> {
     None
 }
 
-/// 编译的结果，或者只跟某一次运行有关。其余的是下一遍要读的。
+/// A product of the build, or something that only concerns one run. Everything else is read by the next pass.
 fn is_product(name: &str) -> bool {
     name.starts_with("overglyph-")
         || [".pdf", ".log", ".synctex.gz", ".synctex", ".synctex(busy)", ".fls", ".fdb_latexmk", ".blg", ".ilg", ".xdv"]
@@ -205,7 +212,7 @@ fn is_product(name: &str) -> bool {
             .any(|end| name.ends_with(end))
 }
 
-/// `dir` 里下一遍要读的文件，路径是相对的。
+/// The files in `dir` that the next pass reads, with relative paths.
 pub(crate) fn carried(dir: &Path) -> io::Result<HashMap<PathBuf, Vec<u8>>> {
     let (mut found, mut next) = (HashMap::new(), vec![PathBuf::new()]);
     while let Some(folder) = next.pop() {
@@ -224,17 +231,19 @@ pub(crate) fn carried(dir: &Path) -> io::Result<HashMap<PathBuf, Vec<u8>>> {
     Ok(found)
 }
 
-/// 只写不读的：`biblatex` 告诉别的程序该做什么，宏包只看有没有这个文件。
+/// Written but never read: `biblatex` telling other programs what to do. The package only checks whether the file
+/// exists.
 fn is_note(name: &Path) -> bool {
     name.to_string_lossy().ends_with(".run.xml")
 }
 
-/// Windows 上，杀毒软件和网盘会在别的程序刚写完文件时打开它看，这时换不了也删不掉。等一会儿就好，不值得从头再排一遍。
+/// On Windows, antivirus software and cloud drives open a file to look at it just after another program has written it,
+/// and then it can't be replaced or deleted. Waiting a moment is enough; it isn't worth typesetting from scratch.
 pub(crate) fn patient<R>(mut act: impl FnMut() -> io::Result<R>) -> io::Result<R> {
     let begun = Instant::now();
     loop {
         let result = act();
-        // 32 和 33：别的程序正在用
+        // 32 and 33: another program is using it
         let busy = |e: &io::Error| {
             cfg!(windows) && (e.kind() == io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(32 | 33)))
         };
@@ -263,11 +272,12 @@ fn put(dir: &Path, name: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn copy(dir: &Path, name: &Path, text: &str) -> io::Result<()> {
-    // 有同名的文件夹时放不下不带 .tex 的，排完会看它有没有读到
+    // If there is a folder of the same name, the one without .tex can't be placed; after typesetting we check whether
+    // it was read
     places(name).filter(|place| !dir.join(place).is_dir()).try_for_each(|place| put(dir, &place, text.as_bytes()))
 }
 
-/// TeX 自己带的，几百个，几乎不会变；真的变了，排完以后 [`stale`] 会看出来。
+/// Comes with TeX. There are hundreds and they almost never change; if one does, [`stale`] notices after typesetting.
 fn is_installed(path: &Path) -> bool {
     path.components().any(|part| {
         let part = part.as_os_str().to_string_lossy();
@@ -279,7 +289,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok()?.modified().ok()
 }
 
-/// 清掉程序突然结束时没有收拾好的。
+/// Cleans up what was left behind when the program ended abruptly.
 pub(crate) fn sweep(job: &Job) {
     outside::sweep(&job.folder().join(FOLDER), OLD);
 }
@@ -288,7 +298,7 @@ fn next(folder: &str, name: &Path) -> String {
     NEXT.replace("@TAIL@", &format!("\"{folder}/{TAILS}/{}\"", slashes(name)))
 }
 
-/// 记录里 `kind` 是这个的、`folder` 里的文件。
+/// The files in `folder` whose kind in the record is `kind`.
 fn used(record: &str, kind: &str, folder: &str) -> HashSet<PathBuf> {
     let names = record.lines().filter_map(|line| line.strip_prefix(kind));
     let inside = names.filter_map(|name| {
@@ -298,14 +308,14 @@ fn used(record: &str, kind: &str, folder: &str) -> HashSet<PathBuf> {
     inside.collect()
 }
 
-/// 记录里直接读的文件，不算 `folder` 里的。
+/// Files the record says were read directly, not counting those in `folder`.
 fn direct(record: &str, dir: &Path, folder: &str) -> HashSet<PathBuf> {
     let names = record.lines().filter_map(|line| line.strip_prefix("INPUT "));
     let outside = names.filter(|name| !name.replace('\\', "/").contains(&format!("{folder}/")));
     outside.map(|name| plain(&dir.join(name))).collect()
 }
 
-/// 副本放在哪里。`\input{two}` 在输出文件夹里只找 `two`，不会加上 `.tex`。
+/// Where copies go. For `\input{two}` only `two` is looked for in the output folder, without adding `.tex`.
 fn places(name: &Path) -> impl Iterator<Item = PathBuf> {
     let short = name.extension().is_some_and(|x| x == "tex").then(|| name.with_extension(""));
     [name.to_owned()].into_iter().chain(short)
@@ -316,8 +326,8 @@ fn slashes(name: &Path) -> String {
 }
 
 impl Standby {
-    /// 启动引擎，停下来以后返回。要在编译成功以后调用。`deep` 是停在哪里，没有就停在正文开头。
-    /// 不适合这样做的文档返回 `None`。
+    /// Starts an engine and returns once it has stopped. Call after a successful build. `deep` is where to stop;
+    /// without it, at the start of the body. Returns `None` for documents this doesn't suit.
     pub fn prepare(
         job: &Job,
         seen: &Seen,
@@ -331,7 +341,7 @@ impl Standby {
         };
         let (Some(stem), Some(engine)) = (name.strip_suffix(".tex"), job.engine) else { return Ok(None) };
         let Some(preamble) = preamble(&seen.text) else { return Ok(None) };
-        // 引号和 % 放不进文件名的写法里；subfiles 的导言区在别的主文件里
+        // Quotes and % can't be written in a file name; with subfiles the preamble is in another main file
         let odd = |name: &str| name.contains(['"', '%', '{', '}', '#', '~']) || name.contains("..");
         if odd(name) || preamble.windows(10).any(|w| w == b"{subfiles}") {
             return Ok(None);
@@ -363,7 +373,7 @@ impl Standby {
                 if at == 0 && copy.as_bytes().starts_with(preamble) {
                     copy.insert_str(preamble.len(), &defer);
                 }
-                // 引擎先在输出文件夹里找，所以 \include{ch/one} 读到的是我们的副本
+                // The engine looks in the output folder first, so \include{ch/one} reads our copy
                 if at == 0 {
                     put(&own.0, Path::new(COPY), copy.as_bytes()).map_err(Failure::Io)?;
                 } else {
@@ -385,7 +395,7 @@ impl Standby {
             Path::new(name) == job.main.file_name().unwrap_or_default()
                 || deep.iter().flat_map(|deep| &deep.stop.chain).any(|(file, _)| file == name)
         };
-        // 还没存盘的，引擎先在自己的文件夹里找到我们的副本
+        // For unsaved files, the engine finds our copies in its own folder first
         let mut copied = vec![];
         for (name, text) in seen.texts.unsaved.iter().filter(|(name, _)| !inside(name)) {
             copy(&own.0, name, text).map_err(Failure::Io)?;
@@ -415,7 +425,7 @@ impl Standby {
         let early = copied.iter().filter(|name| places(name).any(|place| used.contains(&place)));
         let early = early.map(|name| (name.clone(), seen.texts.unsaved[name].clone())).collect();
         let inputs = direct(&record, dir, &folder);
-        // 准备的时候又改了的，不知道读到的是哪一份
+        // If it changed again during preparation, we don't know which version was read
         let time = |path: &PathBuf| modified(path).filter(|time| *time <= started);
         let times = inputs.iter().filter(|path| !is_installed(path)).map(|path| (path.clone(), time(path))).collect();
         let later = used.contains(Path::new(LATER));
@@ -440,12 +450,13 @@ impl Standby {
         }))
     }
 
-    /// 停在正文开头，不是中间。
+    /// Stopped at the start of the body, not in the middle.
     pub fn at_start(&self) -> bool {
         self.deep.is_none()
     }
 
-    /// 还能不能用来编译这份文档，`now` 是现在的情况；能就返回要告诉它什么。
+    /// Whether it can still be used to build this document, `now` being the current state; if so, returns what to tell
+    /// it.
     pub fn fits(&self, job: &Job, now: &Now) -> Option<Plan> {
         let dir = job.main.parent()?;
         let same = self.job == *job
@@ -456,7 +467,7 @@ impl Standby {
             return None;
         }
         let read = |name: &Path| now.texts.text(name);
-        // 前面读过的又改了，不管存没存
+        // Something read earlier has changed again, saved or not
         if self.early.iter().any(|(name, old)| read(name).as_ref() != Some(old))
             || now.texts.unsaved.keys().any(|name| self.inputs.contains(&dir.join(name)))
         {
@@ -479,7 +490,7 @@ impl Standby {
         }
         let mut expected = now.guess.state.clone();
         let changes = self.state.changes(&mut expected)?;
-        // 目录这类文件也变了：还没有读过就换成新的
+        // The table of contents or similar changed too: if not read yet, replace it with the new one
         let is_aux = |name: &Path| name.extension().is_some_and(|x| x == "aux");
         if self.given.keys().any(|name| !is_aux(name) && !now.files.contains_key(name)) {
             return None;
@@ -489,12 +500,12 @@ impl Standby {
         let deferred = |name: &Path| self.later && name == bookmarks;
         let toc = PathBuf::from(job.main.with_extension("toc").file_name()?);
         for (name, guess) in [(toc, &now.guess.contents), (bookmarks.clone(), &now.guess.bookmarks)] {
-            // 只是估计的，换不了就算了，不对的话会再排一遍
+            // It is only an estimate; if it can't be replaced, never mind: if it is wrong, there will be another pass
             if let Some(guess) = guess.clone().filter(|_| !self.used.contains(&name) || deferred(&name)) {
                 files.insert(name, guess);
             }
         }
-        // 推迟了的书签总要写出来
+        // Deferred bookmarks always have to be written out
         files.retain(|name, bytes| {
             !is_aux(name) && !is_note(name) && (deferred(name) || self.given.get(name) != Some(bytes))
         });
@@ -502,7 +513,8 @@ impl Standby {
             return None;
         }
         let opened = files.extract_if(|name, _| self.opened.contains(name) && !deferred(name)).collect();
-        // 前面已经用旧的编号排好了。标签可能是拼出来的，所以只看最后一段
+        // The earlier part has been typeset with the old numbers. Labels may be pieced together, so only look at the
+        // last segment
         let used = |deep: &Deep, key: &String| {
             let key = key.strip_suffix("@cref").unwrap_or(key);
             let part = key.rsplit([':', '-', '_', '.', '/', ' ']).next().unwrap_or(key);
@@ -512,7 +524,8 @@ impl Standby {
         (!self.deep.as_ref().is_some_and(wrong)).then_some(Plan { expected, changes, opened, files })
     }
 
-    /// 排后面的，`plan` 是 [`fits`](Self::fits) 给的。`allow`：有错误时，看这些错误能不能接受。
+    /// Typesets the rest; `plan` comes from [`fits`](Self::fits). `allow`: if there are errors, decides whether they
+    /// are acceptable.
     pub fn finish(
         self,
         plan: Plan,
@@ -530,14 +543,14 @@ impl Standby {
         let numbers = plan.changes.code + if later { "\\OGl %\n" } else { "" };
         fs::write(own.join(NUMBERS), numbers).map_err(Failure::Io)?;
         let bookmarks = bookmarks(&job);
-        // 停在里面的文件，已经读过的部分在 `fits` 里比较过了
+        // For the file it stopped in, the part already read was compared in `fits`
         let main = PathBuf::from(job.main.file_name().unwrap_or_default());
         let chain = deep.as_ref().map_or_else(|| vec![(main, 0)], |deep| deep.stop.chain.clone());
         let seen: Vec<_> = chain.iter().map(|(name, _)| dir.join(name)).collect();
         let mut reached = job.main.clone();
         for (name, lines) in &chain {
             let Some(bytes) = now.texts.bytes(name) else { return Ok(Finished::Doubtful) };
-            // 每行一个 %，行号就和原来的一样
+            // One % per line keeps the line numbers the same as the original
             let start = bytes.split_inclusive(|b| *b == b'\n').take(*lines).map(<[u8]>::len).sum::<usize>();
             let tail = [&b"%\n".repeat(*lines), &bytes[start..]].concat();
             reached = own.join(TAILS).join(name);
@@ -572,16 +585,16 @@ impl Standby {
         }
         let read = direct(&record, dir, &slashes(own.strip_prefix(dir).unwrap_or(own)));
         if now.texts.unsaved.keys().any(|name| read.contains(&dir.join(name))) {
-            // 没有读到我们的副本，排的是存盘的
+            // Our copy wasn't read; the saved version was typeset
             return Ok(Finished::Doubtful);
         }
 
-        // 副本的名字换回原来的
+        // Change the copies' names back to the original ones
         let main = job.main.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let folder = slashes(own.strip_prefix(dir).unwrap_or(own));
         let mut names = vec![(format!("{folder}/{COPY}"), main)];
         names.extend(chain.iter().map(|(name, _)| (format!("{folder}/{TAILS}/{}", slashes(name)), slashes(name))));
-        // 长的名字在前面，`two` 才不会先把 `two.tex` 换掉一半
+        // Longer names first, so `two` doesn't replace half of `two.tex`
         let copies: Vec<_> = chain[1..].iter().map(|(name, _)| name).chain(unsaved().map(|(name, _)| name)).collect();
         for name in &copies {
             names.extend(places(name).map(|place| (format!("{folder}/{}", slashes(&place)), slashes(name))));
@@ -612,7 +625,8 @@ impl Standby {
         let mut after = carried(own).map_err(Failure::Io)?;
         after.retain(|name, _| !copies.contains(name));
         let changed: Vec<_> = after.iter().filter(|(name, bytes)| now.files.get(*name) != Some(bytes)).collect();
-        // latexmk 不知道有这一遍，会以为以前的结果还是新的；没有记录它才会从头检查
+        // latexmk doesn't know about this pass and would think the earlier results are still current; without the
+        // record it checks from scratch
         match patient(|| fs::remove_file(out.join(format!("{stem}.fdb_latexmk")))) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(Failure::Io(e)),
             _ => {}
@@ -624,7 +638,8 @@ impl Standby {
             patient(|| fs::rename(made(end), out.join(format!("{stem}.{end}")))).map_err(Failure::Io)?;
         }
         let place = |end: &str| Some(out.join(format!("{stem}.{end}")));
-        // .aux 看的是意思：多引用一次同一篇文献，或者编号跟我们算的一样，都不用再编译
+        // For .aux files the meaning counts: citing the same entry once more, or numbers that match what we worked out,
+        // need no new build
         let is_aux = |name: &Path| name.extension().is_some_and(|x| x == "aux");
         let moved =
             after.iter().filter(|(name, bytes)| !is_aux(name) && !is_note(name) && given.get(*name) != Some(bytes));
@@ -632,7 +647,7 @@ impl Standby {
         let state = State::read(&stem, &after);
         let before = State::read(&stem, &now.files);
         let used = used(&String::from_utf8_lossy(&inputs), "INPUT ", &folder);
-        // 哪个程序的输入
+        // Which program's input it is
         let tool = |name: &Path| match name.extension()?.to_str()? {
             _ if name.file_stem() != job.main.file_stem() => None,
             "idx" => Some(Tool::Makeindex),
@@ -640,19 +655,20 @@ impl Standby {
             _ => None,
         };
         let known = |name: &Path| tool(name).filter(|tool| others.has(*tool)).is_some();
-        // 上次的结果以后才变的，那个程序还没有读过
+        // Only changed since the last results, so that program hasn't read it yet
         let mut tools: Vec<_> = changed.iter().filter_map(|(name, _)| tool(name)).collect();
         if before.needs_bibtex(&state) {
             tools.push(Tool::Bibtex);
         }
-        // 引擎自己不读的，是给别的程序的；主文件的 .aux 没有提到的 .aux 也是
+        // Files the engine doesn't read itself are for other programs; so are .aux files not mentioned in the main
+        // file's .aux
         let odd = moved.iter().any(|name| !known(name) && !used.contains(*name) && !(later && **name == bookmarks))
             || changed.iter().any(|(name, _)| is_aux(name) && !state.has_read(name))
             || before.other_bibtex(&state)
             || tools.iter().any(|tool| !others.has(*tool));
         let settled = !odd && plan.expected.same_text(&state) && moved.iter().all(|name| known(name));
         if settled {
-            // 书签换过了，它拿来比较的还是旧的
+            // The bookmarks were replaced, but it still compares with the old ones
             problems.retain(|problem| !problem.message.contains("has changed") || !problem.message.contains(".out"));
         }
         let last = settled && tools.is_empty();
@@ -661,12 +677,12 @@ impl Standby {
     }
 }
 
-/// `hyperref` 的书签文件叫什么。
+/// The name of `hyperref`'s bookmarks file.
 fn bookmarks(job: &Job) -> PathBuf {
     job.main.with_extension("out").file_name().map(PathBuf::from).unwrap_or_default()
 }
 
-/// SyncTeX 里副本的名字换回原来的；同一个文件分成了两份的，合成一份。
+/// Changes the copies' names in SyncTeX back to the original ones, and merges files that were split in two.
 fn unify(sync: &[u8], names: &[(String, String)]) -> Vec<u8> {
     let mut out = Vec::with_capacity(sync.len());
     let (mut first, mut tags): (HashMap<String, String>, HashMap<Vec<u8>, String>) = Default::default();
@@ -689,7 +705,7 @@ fn unify(sync: &[u8], names: &[(String, String)]) -> Vec<u8> {
             tags.insert(tag.to_vec(), one);
             continue;
         }
-        // 记录是一个字符，然后是文件的编号和行号
+        // A record is one character, then the file number and the line number
         let digits = line.iter().skip(1).take_while(|b| b.is_ascii_digit()).count();
         let record = digits > 0 && line.get(digits + 1) == Some(&b',') && b"[(hvxkg$rf".contains(&line[0]);
         match tags.get(line.get(1..=digits).unwrap_or_default()).filter(|_| record) {
@@ -704,7 +720,8 @@ fn unify(sync: &[u8], names: &[(String, String)]) -> Vec<u8> {
     out
 }
 
-/// 停下来以前读过的文件，在引擎启动以后改过，不算 `seen`。`next` 是停下来以后读的第一个。
+/// A file read before the stop was modified after the engine started, not counting `seen`. `next` is the first one read
+/// after the stop.
 fn stale(record: &str, dir: &Path, next: &Path, seen: &[PathBuf], started: SystemTime) -> bool {
     let next = plain(next);
     let own = dir.join("");
@@ -714,7 +731,7 @@ fn stale(record: &str, dir: &Path, next: &Path, seen: &[PathBuf], started: Syste
         reached = *path == next;
         !reached
     });
-    // 自己写的文件（导言区的副本、.aux）当然是新的
+    // Files we wrote ourselves (the copy of the preamble, .aux) are new, of course
     let changed = early
         .filter(|path| !path.strip_prefix(&own).is_ok_and(|rest| rest.components().any(|c| c.as_os_str() == FOLDER)))
         .filter(|path| !seen.contains(path))

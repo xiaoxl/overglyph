@@ -1,4 +1,4 @@
-//! 数学公式：收集文档里的宏，补上 RaTeX 不认识的写法，再排版。
+//! Math: collects the macros in a document, fills in syntax RaTeX does not know, then typesets.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -9,7 +9,7 @@ pub use ratex_types::color::Color;
 pub use ratex_types::display_item::{DisplayItem, DisplayList};
 use ratex_types::math_style::MathStyle;
 
-/// 常用宏包里的命令，RaTeX 没有，换成等价的写法。
+/// Commands from common packages that RaTeX lacks, replaced by equivalents.
 const BUILTIN: &[(&str, &str)] = &[
     ("abs", r"\def\abs#1{\left\lvert #1\right\rvert}"),
     ("norm", r"\def\norm#1{\left\lVert #1\right\rVert}"),
@@ -28,12 +28,13 @@ const BUILTIN: &[(&str, &str)] = &[
     ("operatornamewithlimits", r"\def\operatornamewithlimits#1{\operatorname*{#1}}"),
 ];
 
-/// 文档里定义的宏。
+/// The macros defined in a document.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Macros(BTreeMap<String, String>);
 
 impl Macros {
-    /// 从整篇文档里找宏定义，后面的覆盖前面的。只看写法，不管在不在公式里。
+    /// Finds macro definitions in the whole document; later ones override earlier ones. Goes by syntax only, whether or
+    /// not they are inside math.
     pub fn collect(text: &str) -> Macros {
         let mut found = BTreeMap::new();
         for (i, _) in text.match_indices('\\') {
@@ -44,7 +45,7 @@ impl Macros {
         Macros(found)
     }
 
-    /// 没有定义任何宏。
+    /// Returns whether no macros are defined.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -54,14 +55,14 @@ impl Macros {
         self.0.get(name).map(String::as_str).or_else(builtin)
     }
 
-    /// `formula` 用到的定义，包括定义里再用到的。
+    /// The definitions `formula` uses, including those used by other definitions.
     fn prelude(&self, formula: &str) -> String {
         let mut names: Vec<&str> = commands(formula).collect();
         let (mut seen, mut out) = (vec![], String::new());
         while let Some(name) = names.pop() {
             if let Some(definition) = self.get(name).filter(|_| !seen.contains(&name)) {
                 seen.push(name);
-                // 第一个是正在定义的名字自己
+                // The first is the name being defined
                 names.extend(commands(definition).skip(2));
                 out.push_str(definition);
             }
@@ -70,7 +71,7 @@ impl Macros {
     }
 }
 
-/// 文字里用到的命令名。
+/// The names of the commands used in the text.
 fn commands(text: &str) -> impl Iterator<Item = &str> {
     text.match_indices('\\').filter_map(|(i, _)| {
         let rest = &text[i + 1..];
@@ -79,7 +80,7 @@ fn commands(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// 开头的一对花括号里的内容，和后面剩下的。
+/// Returns the contents of the pair of braces at the start, and the rest.
 fn braced(text: &str) -> Option<(&str, &str)> {
     let text = text.trim_start();
     let mut depth = 0usize;
@@ -104,7 +105,7 @@ fn braced(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// `\名字` 或者 `{\名字}`，和后面剩下的。
+/// Returns the name from `\name` or `{\name}`, and the rest.
 fn command_name(text: &str) -> Option<(&str, &str)> {
     let (inside, rest) = braced(text).map_or((text.trim_start(), None), |(name, rest)| (name.trim(), Some(rest)));
     let name = inside.strip_prefix('\\')?;
@@ -112,9 +113,9 @@ fn command_name(text: &str) -> Option<(&str, &str)> {
     (len > 0).then(|| (&name[..len], rest.unwrap_or(&name[len..])))
 }
 
-/// 开头如果是宏定义，给出名字、统一成 `\def` 的定义，和后面剩下的。
+/// If the text starts with a macro definition, returns its name, the definition rewritten as `\def`, and the rest.
 ///
-/// 用 `\def` 是因为 `\newcommand` 不能覆盖 RaTeX 自带的命令，例如 `\R`。
+/// It uses `\def` because `\newcommand` cannot override commands built into RaTeX, such as `\R`.
 fn definition(text: &str) -> Option<(String, String, &str)> {
     let first = commands(text).next()?;
     let rest = &text[1 + first.len()..];
@@ -127,7 +128,7 @@ fn definition(text: &str) -> Option<(String, String, &str)> {
                 params = n.trim().parse::<u8>().ok().filter(|n| *n <= 9)?;
                 rest = after;
             }
-            // 带默认值的参数没有等价的 \def
+            // Arguments with a default value have no \def equivalent
             if rest.trim_start().starts_with('[') {
                 return None;
             }
@@ -151,7 +152,8 @@ fn definition(text: &str) -> Option<(String, String, &str)> {
     }
 }
 
-/// 去掉公式里的宏定义和 `\label`，编号由文档统一给；换掉 RaTeX 没有的环境。
+/// Removes macro definitions and `\label` from the math, since the document assigns all numbers, and replaces
+/// environments RaTeX lacks.
 fn prepare(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let mut rest = source;
@@ -167,7 +169,7 @@ fn prepare(source: &str) -> String {
         match (name, braced(after)) {
             ("label", Some((_, after))) => rest = after,
             ("begin" | "end", Some((env, after))) => {
-                // 不加星号会从 1 开始自己编号
+                // Without the star it would number the equations itself from 1
                 let env = match env {
                     "align" | "gather" | "alignat" | "equation" => Cow::Owned(format!("{env}*")),
                     "multline" | "multline*" => "gather*".into(),
@@ -179,7 +181,8 @@ fn prepare(source: &str) -> String {
                 rest = after;
             }
             _ => {
-                // 反斜杠和后面的一个字符一起走，`\\` 后面的不会被当成命令
+                // A backslash is taken together with the next character, so what follows `\\` is not mistaken for a
+                // command
                 let len =
                     1 + if name.is_empty() { rest[1..].chars().next().map_or(0, char::len_utf8) } else { name.len() };
                 out.push_str(&rest[..len]);
@@ -191,12 +194,13 @@ fn prepare(source: &str) -> String {
     out
 }
 
-/// 排版一个公式。单位是字号，原点在左上角。`Err` 是给用户看的原因；只有宏定义的公式排出来是空的。
+/// Typesets a formula. The unit is the font size and the origin is the top left corner. `Err` is a reason to show the
+/// user; a formula with only macro definitions gives an empty result.
 pub fn typeset(source: &str, macros: &Macros, display: bool) -> Result<DisplayList, String> {
     let formula = prepare(source);
     let input = macros.prelude(&formula) + &formula;
     let style = if display { MathStyle::Display } else { MathStyle::Text };
-    // 预览不能因为一个公式让整个程序退出
+    // One formula in the preview must not bring down the whole app
     catch_unwind(|| {
         ratex_parser::parse(&input)
             .map(|ast| to_display_list(&layout(&ast, &LayoutOptions { style, ..Default::default() })))

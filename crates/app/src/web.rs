@@ -1,4 +1,4 @@
-//! 网页面板：显示 Quarto 的结果、本地 HTML 和普通网址。用系统自带的浏览器内核。
+//! The web panel: shows Quarto output, local HTML and ordinary URLs, using the system's own browser engine.
 
 use std::borrow::Cow;
 use std::ops::RangeInclusive;
@@ -17,53 +17,53 @@ use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebViewBuilder};
 use crate::dock::{Panel, Zone};
 use crate::sidebar::display_name;
 
-/// 本地文件的网址开头。Windows 的内核只认 http 形式的。
+/// The URL prefix for local files. The engine on Windows only accepts the http form.
 const LOCAL: &str = if cfg!(windows) { "http://overglyph.localhost/" } else { "overglyph://localhost/" };
 
-/// 网页里发生的事。
+/// What happened in the page.
 enum Page {
     Url(String),
     Title(String),
-    /// 要打开新窗口。
+    /// It wants to open a new window.
     Popup(String),
-    /// 要下载，或者要打开其他程序。
+    /// It wants to download something or open another program.
     Blocked(String),
-    /// `page.js` 说的话。
+    /// A message from `page.js`.
     Said(String),
 }
 
-/// 面板要告诉窗口的事。
+/// What the panel tells the window.
 pub enum WebEvent {
-    /// 网页想下载文件或打开其他程序，没有让它做。
+    /// The page tried to download a file or open another program, and was not allowed to.
     Blocked(String),
-    /// 跳到源码的这一行。行号都从 1 开始。
+    /// Jump to this source line. All line numbers start from 1.
     Jump(usize),
-    /// 滚到了源码的这一行。
+    /// Scrolled to this source line.
     Scrolled(usize),
-    /// 选中的内容来自这些行；`None` 是取消选中。
+    /// The selected content comes from these lines; `None` means the selection was cleared.
     Selected(Option<RangeInclusive<usize>>),
-    /// 用户关掉了面板。
+    /// The user closed the panel.
     Closed,
 }
 
-/// 网页面板。
+/// The web panel.
 pub struct WebPanel {
     focus: FocusHandle,
     address: Entity<InputState>,
-    /// 建不起来时是原因，比如没有装 WebView2。
+    /// The reason if it could not be created, for example because WebView2 is not installed.
     view: Result<Entity<WebView>, String>,
-    /// 现在能读哪个文件夹里的本地文件。
+    /// The folder whose local files can currently be read.
     root: Arc<RwLock<Option<PathBuf>>>,
     url: String,
     title: SharedString,
     active: bool,
-    /// 正在拖动标签，网页会盖住能放在哪里的提示。
+    /// A tab is being dragged, and the page would cover the hints showing where it can be dropped.
     dragged_over: bool,
-    /// 画在哪个窗口里。
+    /// The window it is drawn in.
     window: WindowId,
-    /// 重建网页时要用。
+    /// Needed when rebuilding the web view.
     send: async_channel::Sender<Page>,
-    // 要比网页活得久
+    // Must outlive the web view
     context: Option<WebContext>,
     _subscriptions: Vec<Subscription>,
     _pages: Task<()>,
@@ -72,11 +72,12 @@ pub struct WebPanel {
 impl EventEmitter<WebEvent> for WebPanel {}
 
 impl WebPanel {
-    /// 空的网页面板。
+    /// An empty web panel.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (send, pages) = async_channel::unbounded();
         let root = Arc::new(RwLock::new(None::<PathBuf>));
-        // Windows 上默认写在程序旁边，那里不一定能写。Linux 要先准备好 GTK 才能建，用它默认的就行
+        // On Windows the default is to write next to the program, which may not be writable. On Linux GTK must be set
+        // up before this can be created, and its default is fine
         let folder = || host::dirs::app_dirs().map(|dirs| dirs.data.join("web"));
         let mut context = (!cfg!(target_os = "linux")).then(|| WebContext::new(folder()));
         let view = build(context.as_mut(), root.clone(), send.clone(), window, cx).map(|view| cx.new(|_| view));
@@ -111,20 +112,22 @@ impl WebPanel {
         }
     }
 
-    /// 键盘从网页还给程序。网页是系统的另一个控件，点过以后按键都归它。
+    /// Gives the keyboard back from the page to the program. The page is a separate system control, and once clicked it
+    /// receives all key presses.
     pub fn release_keys(&self, cx: &App) {
         if let Ok(view) = &self.view {
             let _ = view.read(cx).raw().focus_parent();
         }
     }
 
-    /// 显示的是哪个本地文件；普通网页是 `None`。
+    /// The local file being shown; `None` for an ordinary web page.
     pub fn file(&self) -> Option<PathBuf> {
         let path = self.url.strip_prefix(LOCAL)?.split(['?', '#']).next()?;
         Some(self.root.read().unwrap().as_ref()?.join(decode(path)))
     }
 
-    /// 显示本地文件，网页可以读 `root` 里的文件。已经在显示的就重新加载，位置不变。
+    /// Shows a local file; the page may read files in `root`. If it is already shown, it is reloaded and keeps its
+    /// position.
     pub fn open_file(&mut self, path: &Path, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let same = self.file().is_some_and(|file| file == path);
         let Ok(inside) = path.strip_prefix(root) else { return };
@@ -137,25 +140,25 @@ impl WebPanel {
         self.load(format!("{LOCAL}{}", parts.join("/")), window, cx);
     }
 
-    /// 显示这个网址；已经在显示就不动。
+    /// Shows this URL; does nothing if it is already shown.
     pub fn open_url(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.url != url {
             self.load(url.to_owned(), window, cx);
         }
     }
 
-    /// 正在显示的网址。
+    /// The URL being shown.
     pub fn url(&self) -> &str {
         &self.url
     }
 
-    /// 标出来自源码这些行的内容，需要时滚过去。
+    /// Marks the content that comes from these source lines, scrolling to it if needed.
     pub fn mark(&self, lines: Option<RangeInclusive<usize>>, cx: &App) {
         let (from, to) = lines.map_or((0, 0), |lines| (*lines.start(), *lines.end()));
         self.script(&format!("window.__overglyph?.mark({from}, {to}, true)"), cx);
     }
 
-    /// 把来自源码这一行的内容滚到最上面。
+    /// Scrolls the content that comes from this source line to the top.
     pub fn align(&self, line: usize, cx: &App) {
         self.script(&format!("window.__overglyph?.align({line})"), cx);
     }
@@ -185,14 +188,14 @@ impl WebPanel {
         self.at(url, window, cx);
     }
 
-    /// 重新加载。
+    /// Reloads the page.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         if let Ok(view) = &self.view {
             let _ = view.read(cx).raw().reload();
         }
     }
 
-    /// 现在的网址是这个。
+    /// This is the current URL.
     fn at(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         if url == self.url || url == "about:blank" {
             return;
@@ -229,14 +232,14 @@ impl WebPanel {
         }
     }
 
-    /// 网页是系统的窗口，会盖住我们自己画的东西，也会抢走鼠标，这时要先藏起来。
+    /// The page is a system window that covers what we draw and takes the mouse, so it has to be hidden at these times.
     fn covered(window: &Window, cx: &App) -> bool {
         let above = |name: &str| window.context_stack().iter().any(|context| context.contains(name));
-        // 其他系统上菜单能显示在网页上面
+        // On other systems menus can appear on top of the page
         cx.has_active_drag() || cfg!(windows) && ["PopupMenu", "Popover", "Dialog"].iter().any(|name| above(name))
     }
 
-    /// 标签换到了另一个窗口，网页是系统的控件，要自己跟过去。
+    /// The tab moved to another window; the page is a system control, so we have to move it there ourselves.
     fn follow_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let here = window.window_handle().window_id();
         if std::mem::replace(&mut self.window, here) == here {
@@ -245,7 +248,7 @@ impl WebPanel {
         if self.view.as_ref().is_ok_and(|view| reparent(view.read(cx), window)) {
             return;
         }
-        // 搬不过去就在新窗口里重新打开
+        // If it can't be moved, open it again in the new window
         let view = build(self.context.as_mut(), self.root.clone(), self.send.clone(), window, cx);
         self.view = view.map(|mut view| {
             if !self.url.is_empty() {
@@ -297,7 +300,7 @@ impl WebPanel {
     }
 }
 
-/// 把网页原样搬到这个窗口，不用重新加载。返回搬过去没有。
+/// Moves the page as it is to this window, without reloading. Returns whether it was moved.
 #[cfg(windows)]
 fn reparent(view: &WebView, window: &Window) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -370,7 +373,7 @@ fn build(
     WebView::build(builder, window, cx).map_err(|e| e.to_string())
 }
 
-/// 听懂 `page.js` 说的话。别的网页也能说，所以只认这几种。
+/// Interprets messages from `page.js`. Other pages can send messages too, so only these few kinds are accepted.
 fn heard(text: &str) -> Option<WebEvent> {
     let mut words = text.split(' ');
     let kind = words.next()?;
@@ -384,12 +387,12 @@ fn heard(text: &str) -> Option<WebEvent> {
     })
 }
 
-/// 可以在面板里打开的网址。
+/// URLs that may be opened in the panel.
 fn allowed(url: &str) -> bool {
     ["http://", "https://", "about:", "data:", "blob:", LOCAL].iter().any(|start| url.starts_with(start))
 }
 
-/// 补全用户输入的网址。
+/// Completes a URL typed by the user.
 fn full_url(text: &str) -> String {
     if text.contains("://") {
         text.to_owned()
@@ -405,7 +408,7 @@ fn encode(part: &str) -> String {
     part.bytes().map(|b| if plain(b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-/// 还原 `%E4` 这样的写法。
+/// Decodes sequences such as `%E4`.
 pub(crate) fn decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let (mut out, mut i) = (Vec::with_capacity(bytes.len()), 0);
@@ -425,7 +428,7 @@ pub(crate) fn decode(text: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
 }
 
-/// 只给 `root` 里面的文件；先解析符号链接和 `..` 再检查。
+/// Only serves files inside `root`; symlinks and `..` are resolved before checking.
 fn serve(root: Option<&Path>, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let read = || {
         let root = root?.canonicalize().ok()?;
@@ -502,7 +505,7 @@ impl Panel for WebPanel {
 impl Render for WebPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_window(window, cx);
-        // 菜单开没开，这一帧画完才知道
+        // Whether a menu is open is only known once this frame has been drawn
         cx.on_next_frame(window, |this, window, cx| this.update_visible(window, cx));
         let page = match &self.view {
             Ok(view) => view.clone().into_any_element(),

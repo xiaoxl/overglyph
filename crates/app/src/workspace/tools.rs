@@ -1,4 +1,5 @@
-//! “检查工具”：各种外部程序在哪里、什么版本，这个项目实际用哪一套。找到的记下来，以后所有地方都用它。
+//! "Check tools": where the external programs are, which versions they have, and which ones this project really uses.
+//! What is found is recorded and used everywhere from then on.
 
 use std::time::Instant;
 
@@ -10,16 +11,16 @@ use overglyph_terminal::tools as finder;
 
 use super::*;
 
-/// 状态文件里记在哪一项。
+/// The key it is recorded under in the state file.
 pub(crate) const STATE: &str = "tools";
 
-/// 窗口里的内容。
+/// The content of the window.
 pub struct ToolsView {
     workspace: WeakEntity<Workspace>,
     window: AnyWindowHandle,
-    /// 正在找。
+    /// Searching now.
     checking: bool,
-    /// 上次找了多久。
+    /// How long the last search took.
     took: Option<Duration>,
     work: Task<()>,
 }
@@ -38,19 +39,19 @@ fn label(tool: Tool) -> &'static str {
 impl ToolsView {
     fn new(workspace: WeakEntity<Workspace>, window: AnyWindowHandle, cx: &mut Context<Self>) -> ToolsView {
         let mut view = ToolsView { workspace, window, checking: false, took: None, work: Task::ready(()) };
-        // 还没有问过版本，或者第一次打开
+        // The versions have not been asked for yet, or this is the first time it is opened
         if tools::known().0.values().any(|spot| spot.version.is_empty()) {
             view.check(cx);
         }
         view
     }
 
-    /// 正在找。
+    /// Whether it is searching now.
     pub fn checking(&self) -> bool {
         self.checking
     }
 
-    /// 全部重新找一遍。
+    /// Searches for everything again.
     pub fn check(&mut self, cx: &mut Context<Self>) {
         self.checking = true;
         cx.notify();
@@ -66,12 +67,12 @@ impl ToolsView {
         });
     }
 
-    /// 以后都用这些。
+    /// Uses these from now on.
     fn use_tools(&mut self, found: Tools, cx: &mut Context<Self>) {
         tools::remember(found);
         cx.notify();
         let (workspace, window) = (self.workspace.clone(), self.window);
-        // 等这个窗口的更新完成，再去改别的
+        // Wait until this window's update is done before changing anything else
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
                 let _ = workspace.update(cx, |this, cx| this.find_programs(window, cx));
@@ -106,12 +107,12 @@ impl ToolsView {
         });
     }
 
-    /// 用户指定了一个。
+    /// The user chose one.
     pub fn chosen(&mut self, tool: Tool, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         let mut known = tools::known();
         known.0.insert(tool, spot);
         self.use_tools(known, cx);
-        // 设置里写的优先，不去掉的话这里指定了也没有用
+        // The one in the settings has priority; unless it is removed, choosing one here has no effect
         if tool == Tool::Python && !cx.global::<Session>().settings().python.is_empty() {
             let workspace = self.workspace.clone();
             window.defer(cx, move |window, cx| {
@@ -196,7 +197,7 @@ impl Render for ToolsView {
 }
 
 impl Workspace {
-    /// 打开“检查工具”。
+    /// Opens "Check tools".
     pub fn check_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (DialogId, Entity<ToolsView>) {
         let (workspace, handle) = (cx.weak_entity(), window.window_handle());
         let view = cx.new(|cx| ToolsView::new(workspace, handle, cx));
@@ -207,7 +208,7 @@ impl Workspace {
         (id, view)
     }
 
-    /// 记下找到的，下次启动直接用。
+    /// Records what was found, to use it directly at the next start.
     pub(super) fn keep_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = tools::known().to_json();
         if cx.global::<Session>().get(STATE) != Some(&now) {

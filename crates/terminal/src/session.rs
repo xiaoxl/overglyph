@@ -1,4 +1,4 @@
-//! 一个正在运行的终端。
+//! A running terminal.
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -23,24 +23,24 @@ use crate::keys::{self, Mods};
 use crate::program::{Kind, Program};
 use crate::screen::{self, Screen};
 
-/// 往上能滚多少行。
+/// How many lines can be scrolled back.
 const HISTORY: usize = 10_000;
 
-/// 程序结束以后，等多久最后的输出。
+/// How long to wait for the last output after the program ends.
 const LAST_WORDS: Duration = Duration::from_millis(200);
 
-/// 屏幕有多大。
+/// The size of the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
-    /// 几格宽。
+    /// Width in columns.
     pub columns: usize,
-    /// 几行高。
+    /// Height in lines.
     pub lines: usize,
 }
 
 impl Size {
     fn sane(self) -> Size {
-        // 太小的话，Windows 不接受
+        // Windows doesn't accept sizes that are too small
         Size { columns: self.columns.clamp(8, 1000), lines: self.lines.clamp(2, 500) }
     }
 
@@ -63,39 +63,39 @@ impl Dimensions for Size {
     }
 }
 
-/// 终端里发生了什么。
+/// Something that happened in the terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Note {
-    /// 屏幕变了。
+    /// The screen changed.
     Changed,
-    /// 程序结束了，是不是正常结束。
+    /// The program ended, and whether it ended normally.
     Exited(bool),
 }
 
-/// 界面的颜色，程序会来问，好决定用深色还是浅色的配色。
+/// The UI's colors. Programs ask for them to decide between a dark and a light color scheme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
-    /// 文字，红绿蓝。
+    /// The text, as red, green and blue.
     pub text: [u8; 3],
-    /// 背景。
+    /// The background.
     pub background: [u8; 3],
 }
 
-/// 选多大的一段。
+/// How much to select at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pick {
-    /// 按字。
+    /// By character.
     Letters,
-    /// 按词。
+    /// By word.
     Words,
-    /// 按行。
+    /// By line.
     Lines,
 }
 
-/// 和读程序输出的线程共用的东西。
+/// What is shared with the thread that reads the program's output.
 struct Shared {
     note: Box<dyn Fn(Note) + Send + Sync>,
-    /// 已经说过屏幕变了，界面还没有来看。
+    /// We already said that the screen changed, and the UI has not looked yet.
     told: AtomicBool,
     sender: OnceLock<EventLoopSender>,
     look: Mutex<Look>,
@@ -105,7 +105,7 @@ impl Shared {
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
         let bytes = bytes.into();
         if let Some(sender) = self.sender.get().filter(|_| !bytes.is_empty()) {
-            // 程序已经结束时送不出去，没有关系
+            // This fails if the program has already ended, which doesn't matter
             let _ = sender.send(Msg::Input(bytes));
         }
     }
@@ -119,7 +119,8 @@ impl EventListener for Listener {
         match event {
             Event::Wakeup if !self.0.told.swap(true, Ordering::AcqRel) => (self.0.note)(Note::Changed),
             Event::ChildExit(status) => {
-                // 这时在读输出的线程里，之后只再读一次。Windows 会晚一点才把最后的输出送来
+                // This runs in the thread that reads the output, which reads only once more afterwards. Windows
+                // delivers the last output a little late
                 if cfg!(windows) {
                     std::thread::sleep(LAST_WORDS);
                 }
@@ -135,35 +136,36 @@ impl EventListener for Listener {
                 };
                 self.0.write(answer(Rgb { r, g, b }).into_bytes());
             }
-            // 不让程序自己动剪贴板
+            // Programs may not touch the clipboard themselves
             _ => {}
         }
     }
 }
 
-/// 等程序准备好了再送的代码。
+/// Code to send once the program is ready.
 #[derive(Default)]
 struct Waiting {
     code: VecDeque<String>,
-    /// 程序认得“这是贴进来的”。认得的程序只在等输入时才打开这个，正好知道它忙不忙。
+    /// The program can recognize pasted text. Programs that can only turn this on while waiting for input, which
+    /// conveniently tells us whether they are busy.
     pastes: bool,
-    /// 送过一段，程序还没有开始运行它。
+    /// A piece was sent and the program has not started running it yet.
     sent: bool,
 }
 
-/// 怎么启动。
+/// How to start.
 pub struct Start<'a> {
-    /// 运行什么。
+    /// What to run.
     pub program: &'a Program,
-    /// 在哪个文件夹里。
+    /// Which folder to run it in.
     pub folder: &'a Path,
-    /// 开头多大。
+    /// The initial size.
     pub size: Size,
-    /// 界面的颜色。
+    /// The UI's colors.
     pub look: Look,
 }
 
-/// 一个终端。没有了，里面的程序也就结束。
+/// A terminal. Dropping it also ends the program inside.
 pub struct Terminal {
     kind: Kind,
     folder: PathBuf,
@@ -182,7 +184,8 @@ impl Drop for Terminal {
 }
 
 impl Terminal {
-    /// 启动程序。有事时在别的线程里调用 `note`；说过屏幕变了以后，要等 [`Terminal::screen`] 看过才会再说。
+    /// Starts the program. `note` is called on another thread when something happens; after reporting a screen change,
+    /// it reports no more until [`Terminal::screen`] has looked at it.
     pub fn start(start: Start, note: impl Fn(Note) + Send + Sync + 'static) -> io::Result<Terminal> {
         let Start { program, folder, size, look } = start;
         let size = size.sane();
@@ -196,7 +199,7 @@ impl Terminal {
         env.insert("TERM".into(), "xterm-256color".into());
         env.insert("COLORTERM".into(), "truecolor".into());
         let path = program.path.to_string_lossy().into_owned();
-        // 在 Windows 上，参数会加引号，程序的路径不会
+        // On Windows, arguments get quoted but the program's path doesn't
         let path = if cfg!(windows) && path.contains(' ') { format!("\"{path}\"") } else { path };
         let options = Options {
             shell: Some(Shell::new(path, program.args.clone())),
@@ -216,23 +219,23 @@ impl Terminal {
         Ok(Terminal { kind: program.kind, folder: folder.to_owned(), term, shared, size, waiting: Waiting::default() })
     }
 
-    /// 里面是哪一种程序。
+    /// Which kind of program is inside.
     pub fn kind(&self) -> Kind {
         self.kind
     }
 
-    /// 在哪个文件夹里启动的。
+    /// The folder it was started in.
     pub fn folder(&self) -> &Path {
         &self.folder
     }
 
-    /// 现在屏幕上有什么。
+    /// What is on the screen now.
     pub fn screen(&self) -> Screen {
         self.shared.told.store(false, Ordering::Release);
         screen::read(&self.term.lock())
     }
 
-    /// 界面变大变小了。
+    /// The UI was resized.
     pub fn resize(&mut self, size: Size) {
         let size = size.sane();
         if std::mem::replace(&mut self.size, size) != size {
@@ -243,7 +246,7 @@ impl Terminal {
         }
     }
 
-    /// 界面换了颜色。
+    /// The UI changed its colors.
     pub fn set_look(&self, look: Look) {
         *self.shared.look.lock().unwrap() = look;
     }
@@ -260,29 +263,29 @@ impl Terminal {
         self.shared.write(bytes);
     }
 
-    /// 用户按了一个键。返回有没有用上；没有用上的是普通的字。
+    /// The user pressed a key. Returns whether it was used; if not, it is ordinary text.
     pub fn key(&mut self, key: &str, typed: Option<&str>, mods: Mods) -> bool {
         let application = self.mode().contains(TermMode::APP_CURSOR);
         let Some(bytes) = keys::bytes(key, typed, mods, application) else { return false };
         if bytes == [3] {
-            // 用户要停下来，排着的也不要了
+            // The user wants to stop, so drop the queued code too
             self.waiting.code.clear();
         }
         self.input(bytes);
         true
     }
 
-    /// 用户打的字。
+    /// Text typed by the user.
     pub fn type_text(&self, text: &str) {
         self.input(text.replace('\n', "\r").into_bytes());
     }
 
-    /// 贴一段文字。
+    /// Pastes text.
     pub fn paste(&self, text: &str) {
         self.input(keys::paste(text, self.mode().contains(TermMode::BRACKETED_PASTE)));
     }
 
-    /// 上下滚动，正的是往上。返回有没有用上；全屏的程序由它自己滚。
+    /// Scrolls up or down; positive is up. Full-screen programs scroll by themselves.
     pub fn scroll(&self, lines: i32) {
         let mode = self.mode();
         if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
@@ -294,7 +297,7 @@ impl Terminal {
         }
     }
 
-    /// 上下滚一屏。
+    /// Scrolls up or down by one screen.
     pub fn scroll_page(&self, up: bool) {
         self.term.lock().scroll_display(if up { Scroll::PageUp } else { Scroll::PageDown });
     }
@@ -304,7 +307,7 @@ impl Terminal {
         viewport_to_point(term.grid().display_offset(), Point::new(line, Column(column)))
     }
 
-    /// 从屏幕上的这一格开始选。`right`：点在这一格的右半边。
+    /// Starts selecting at this cell of the screen. `right`: the click was in the right half of the cell.
     pub fn select(&self, line: usize, column: usize, right: bool, pick: Pick) {
         let mut term = self.term.lock();
         let point = self.point(&term, line, column);
@@ -316,7 +319,7 @@ impl Terminal {
         term.selection = Some(Selection::new(kind, point, side(right)));
     }
 
-    /// 选到这一格。
+    /// Extends the selection to this cell.
     pub fn select_to(&self, line: usize, column: usize, right: bool) {
         let mut term = self.term.lock();
         let point = self.point(&term, line, column);
@@ -325,17 +328,17 @@ impl Terminal {
         }
     }
 
-    /// 选中的文字。
+    /// The selected text.
     pub fn selected(&self) -> Option<String> {
         self.term.lock().selection_to_string().filter(|text| !text.is_empty())
     }
 
-    /// 不选了。
+    /// Clears the selection.
     pub fn unselect(&self) {
         self.term.lock().selection = None;
     }
 
-    /// 运行一段代码：程序正忙时先排着。
+    /// Runs a piece of code; it is queued while the program is busy.
     pub fn run(&mut self, code: &str) {
         let code = code.trim_end().trim_matches('\n');
         if !code.is_empty() {
@@ -344,8 +347,8 @@ impl Terminal {
         }
     }
 
-    /// 屏幕变了以后，看看能不能送排着的代码。`quiet`：已经安静了一会儿，不认得“贴进来”的程序也该准备好了。
-    /// 返回还有没有排着的。
+    /// After the screen changed, checks whether the queued code can be sent. `quiet`: it has been quiet for a while, so
+    /// programs that don't recognize pasted text should be ready too. Returns whether anything is still queued.
     pub fn send_waiting(&mut self, quiet: bool) -> bool {
         let ready = self.mode().contains(TermMode::BRACKETED_PASTE);
         self.waiting.pastes |= ready;
@@ -363,17 +366,18 @@ fn side(right: bool) -> Direction {
     if right { Direction::Right } else { Direction::Left }
 }
 
-/// 送给程序的字节，最后让它运行。
+/// The bytes to send to the program, ending with what makes it run the code.
 fn sent(kind: Kind, code: &str, ready: bool) -> Vec<u8> {
     let lines = code.contains('\n');
     if ready {
         let mut out = keys::paste(code, true);
-        // IPython 里有好几行时，回车只是换行；Esc 加回车总是运行。别的 Python 用空行结束
+        // With several lines in IPython, Enter only inserts a new line; Esc followed by Enter always runs. Other
+        // Pythons finish with a blank line
         out.extend_from_slice(if lines && kind == Kind::Python { b"\x1b\r" } else { b"\r" });
         return out;
     }
     if lines && kind == Kind::Python {
-        // 一行一行地送，函数里的空行会提前结束它
+        // Sent line by line, a blank line inside a function would end it early
         let quoted: String = code.chars().flat_map(|c| if c == '\n' { vec!['\\', 'n'] } else { escaped(c) }).collect();
         return format!("exec(compile(\"{quoted}\", \"<editor>\", \"exec\"))\r").into_bytes();
     }

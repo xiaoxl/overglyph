@@ -1,4 +1,4 @@
-//! 让程序跟上用户的设置，以及向用户解释设置文件。
+//! Makes the program follow the user's settings, and explains the settings file to the user.
 
 use std::fmt::Write as _;
 
@@ -10,13 +10,13 @@ use overglyph_core::settings::{Expected, Interface, Key, Look, Problem, Settings
 
 use crate::session::Session;
 
-/// 设置文件的名字。
+/// The name of the settings file.
 pub const FILE: &str = "settings.toml";
 
-/// 一次最多说几个问题。
+/// The most problems to report at once.
 const MAX_PROBLEMS: usize = 5;
 
-/// 语言、明暗和字体。
+/// Language, light or dark mode, and fonts.
 pub fn apply_look(cx: &mut App) {
     let settings = cx.global::<Session>().settings().clone();
     crate::set_language(match settings.language {
@@ -33,10 +33,10 @@ pub fn apply_look(cx: &mut App) {
     let standard = Theme::default();
     let font = |name: &str, or: SharedString| if name.is_empty() { or } else { name.to_owned().into() };
     Theme::update(cx, |theme| {
-        // 半透明，才不会盖住这一行上的同步标记
+        // Translucent, so it doesn't cover the sync marks on this line
         let ink = theme.foreground.opacity(0.05);
         std::sync::Arc::make_mut(&mut theme.highlight_theme).style.editor_active_line = Some(ink);
-        // 自带的深色主题里表头几乎看不清
+        // Table headers are almost unreadable in the built-in dark theme
         theme.table_head_foreground = theme.muted_foreground;
         theme.font_family = font(&settings.ui_font, standard.font_family);
         theme.font_size = px(settings.ui_font_size as f32);
@@ -45,12 +45,12 @@ pub fn apply_look(cx: &mut App) {
     });
 }
 
-/// 设置变了以后，让所有窗口跟上。
+/// Brings all windows up to date after the settings change.
 pub fn changed(old: Settings, cx: &mut App) {
     if *cx.global::<Session>().settings() == old {
         return;
     }
-    // 更新途中不能再更新同一个窗口，等这一步做完
+    // A window can't be updated again while it is being updated, so wait until this step is done
     cx.defer(move |cx| {
         apply_look(cx);
         crate::actions::set_menus(cx);
@@ -63,12 +63,12 @@ pub fn changed(old: Settings, cx: &mut App) {
     });
 }
 
-/// 缩进多宽。
+/// The indentation width.
 pub fn tab_size(settings: &Settings) -> TabSize {
     TabSize { tab_size: settings.tab_width, hard_tabs: false }
 }
 
-/// 设置文件里每一项上面的说明。
+/// The explanation above each entry in the settings file.
 pub fn help(key: Key) -> String {
     let msg = match key {
         Key::Language => Msg::SettingLanguage,
@@ -96,7 +96,7 @@ pub fn help(key: Key) -> String {
     t(msg).to_owned()
 }
 
-/// 告诉用户设置文件哪里不对。
+/// Tells the user what is wrong in the settings file.
 pub fn explain(problems: &[Problem]) -> String {
     let mut text = t(Msg::SettingsProblems).to_owned();
     for problem in problems.iter().take(MAX_PROBLEMS) {

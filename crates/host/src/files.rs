@@ -1,17 +1,19 @@
-//! 写文件。改自 bg-kit 的 `storage.rs`：路径改用 [`Path`]，错误直接用 [`io::Error`]，临时文件名不再固定，
-//! 改名前先落盘。
+//! Writing files. Adapted from `storage.rs` in bg-kit: paths are now [`Path`], errors are plain [`io::Error`],
+//! temporary file names are no longer fixed, and data is flushed to disk before the rename.
 //!
-//! 这里只管字节。用户文档的编码、是否被别的程序改过，由文档那一层负责。
+//! This deals only with bytes. The encoding of user documents, and whether another program has changed them, are up to
+//! the document layer.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// 整个替换一个文件：先写进同一个文件夹里的临时文件，再改名。中途断电或磁盘写满时，原来的文件还是完整的。
-/// 需要时建上级文件夹。
+/// Replaces a whole file: writes to a temporary file in the same folder, then renames it. If the power fails or the
+/// disk fills up midway, the original file is still intact. Creates parent folders as needed.
 ///
-/// `path` 是符号链接时，换掉的是它指向的文件，链接留着；原文件的权限也留着。
+/// If `path` is a symbolic link, the file it points to is replaced and the link stays; the original file's permissions
+/// are kept too.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let target = match path.canonicalize() {
         Ok(p) => p,
@@ -37,7 +39,8 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-/// 在目标旁边建一个没人用过的临时文件，两个窗口同时存也不会互相覆盖。
+/// Creates a temporary file next to the target with a name nobody uses, so two windows saving at once don't overwrite
+/// each other.
 fn create_temp(target: &Path) -> io::Result<(File, PathBuf)> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let name = target.file_name().ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
@@ -54,7 +57,8 @@ fn create_temp(target: &Path) -> io::Result<(File, PathBuf)> {
     }
 }
 
-/// 打开一个按行追加的文件，没有就新建。上次写到一半断了时，先截掉最后不完整的一行，新的行不会粘在它后面。
+/// Opens a file for appending lines, creating it if missing. If the last write was cut off, first truncates the
+/// incomplete last line so that new lines don't stick to it.
 pub(crate) fn open_lines(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -101,7 +105,7 @@ mod tests {
     #[test]
     fn a_failed_write_keeps_the_target_and_cleans_up() {
         let dir = tempfile::tempdir().unwrap();
-        // 目标是一个非空文件夹，改名一定失败。
+        // The target is a non-empty folder, so the rename always fails.
         let path = dir.path().join("target");
         std::fs::create_dir(&path).unwrap();
         std::fs::write(path.join("keep"), b"x").unwrap();

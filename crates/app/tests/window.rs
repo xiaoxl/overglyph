@@ -1,4 +1,4 @@
-//! 在模拟窗口里走一遍用户会做的事：打开、编辑、保存、关闭、拆分、崩溃恢复。
+//! Goes through what a user does in a simulated window: open, edit, save, close, split, crash recovery.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -40,14 +40,14 @@ fn new_window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Workspace>) {
 
 impl App0 {
     fn new(cx: &mut TestAppContext) -> App0 {
-        // 读写文件在真的后台线程里，模拟的时钟要等它们
+        // Files are read and written on real background threads, and the simulated clock has to wait for them
         cx.executor().allow_parking();
         let dir = tempfile::tempdir().unwrap();
         let (recovery, _) = Recovery::open(&dir.path().join("recovery")).unwrap();
         let mut state = host::state::State::load(dir.path().join("state.json")).unwrap().state;
-        // 预览会多占一个分区，只在测它的时候打开
+        // The preview takes up an extra pane, so it is only on when it is being tested
         state.set("preview", false.into()).unwrap();
-        // 只在测它的时候打开，免得别的测试等着等着就存了
+        // Only on when it is being tested, so other tests don't save while waiting
         state.set("auto_save", false.into()).unwrap();
         state.set("lang", "en".into()).unwrap();
         cx.update(|cx| {
@@ -108,13 +108,13 @@ impl App0 {
         self.workspace.read_with(cx, |w, cx| w.tabs().iter().map(|t| t.read(cx).name().to_string()).collect())
     }
 
-    /// 每个分区里有几个标签。
+    /// How many tabs each pane has.
     fn groups(&self, cx: &mut TestAppContext) -> Vec<usize> {
         self.workspace
             .read_with(cx, |w, cx| w.dock().read(cx).groups(cx).iter().map(|group| group.panels.len()).collect())
     }
 
-    /// 用鼠标把一个标签拖到另一个标签上，再往下 `below` 那么远。
+    /// Drags a tab onto another tab with the mouse, and then down by `below`.
     fn drag(&self, cx: &mut TestAppContext, panel: PanelId, onto: PanelId, below: f32) {
         let center = |cx: &mut TestAppContext, id| {
             self.workspace.read_with(cx, |w, cx| w.dock().read(cx).tab_bounds(id, cx)).expect("标签画出来了").center()
@@ -130,7 +130,7 @@ impl App0 {
     }
 }
 
-/// 面板所在的窗口。
+/// The window the panel is in.
 fn place(app: &App0, cx: &mut TestAppContext, id: PanelId) -> AnyWindowHandle {
     app.workspace.read_with(cx, |w, cx| w.dock().read(cx).window_of(id, cx)).expect("窗口开好了")
 }
@@ -142,7 +142,7 @@ fn take_out(app: &App0, cx: &mut TestAppContext, id: PanelId) -> AnyWindowHandle
     out
 }
 
-/// 两个项目 a、b 和一个资料文件夹。
+/// Two projects, a and b, and a folder of notes.
 struct Projects {
     a: PathBuf,
     b: PathBuf,
@@ -315,7 +315,7 @@ async fn split_and_merge(cx: &mut TestAppContext) {
     app.type_text(cx, "1");
     assert_eq!(app.text(cx), "1b", "拆开以后焦点还在这个标签里");
 
-    // 拖到另一组里，再分到下边
+    // Drag into another group, then split to the bottom
     let ids = app.workspace.read_with(cx, |w, _| [0, 1].map(|i| w.tabs()[i].entity_id()));
     app.drag(cx, ids[0], ids[1], 0.);
     assert_eq!(app.groups(cx), [2]);
@@ -327,7 +327,7 @@ async fn split_and_merge(cx: &mut TestAppContext) {
     let b_tab = app.workspace.read_with(cx, |w, _| w.tabs()[1].clone());
     app.update(cx, |w, window, cx| w.show(&b_tab, window, cx));
 
-    // 新文件开在当前这一组
+    // A new file opens in the current group
     app.act(cx, NewFile);
     assert_eq!(app.groups(cx), [2, 1]);
     app.act(cx, NextTab);
@@ -347,7 +347,7 @@ async fn notices_changes_on_disk(cx: &mut TestAppContext) {
     let path = app.file("a.md", "一\n二\n三\n");
     app.open(cx, &[&path]);
     let (other, _) = new_window(cx);
-    // 切到别的窗口再切回来
+    // Switch to another window and back
     let look = |cx: &mut TestAppContext| {
         for window in [other, app.window] {
             cx.update_window(window, |_, window, _| window.activate_window()).unwrap();
@@ -482,7 +482,7 @@ async fn files_outside_the_project_are_read_only(cx: &mut TestAppContext) {
     app.act(cx, Save);
     assert_eq!(read(&note), "1n1");
 
-    // 只对这一个文件生效；另存到项目里以后就是项目的文件
+    // Applies only to this one file; once saved into the project under another name, it is a project file
     app.open(cx, &[&p.notes.join("n2.md")]);
     assert!(app.locked(cx));
     let copy = p.a.join("n2.md");
@@ -492,7 +492,7 @@ async fn files_outside_the_project_are_read_only(cx: &mut TestAppContext) {
     assert!(!app.locked(cx));
     assert_eq!(read(&copy), "n2");
 
-    // 新文件存到项目外面，还要接着写
+    // Save a new file outside the project and keep writing
     app.act(cx, NewFile);
     app.type_text(cx, "新");
     app.act(cx, Save);
@@ -516,19 +516,19 @@ async fn references_open_beside_the_writing(cx: &mut TestAppContext) {
     app.type_text(cx, "1");
     assert_eq!(app.text(cx), "1x");
 
-    // 旁边已经有参考，再点就在那里换
+    // There is already a reference on the side, so another click replaces it there
     app.click(cx, FilesEvent::Open(note("n2.md")));
     assert_eq!(app.groups(cx), [1, 1]);
     assert_eq!(app.names(cx), ["x.md", "n2.md"]);
     assert_eq!(app.text(cx), "1x");
 
-    // 正在看旁边那个时也一样，焦点留在旁边
+    // The same when the one on the side is active; the focus stays on the side
     app.open(cx, &[&note("n2.md")]);
     app.click(cx, FilesEvent::Open(note("n3.md")));
     assert_eq!(app.names(cx), ["x.md", "n3.md"]);
     assert_eq!(app.text(cx), "n3");
 
-    // 允许编辑过的不会被换掉
+    // One that was allowed to be edited is not replaced
     app.active(cx).update(cx, |_, cx| cx.emit(overglyph::editor::TabEvent::AllowEdit));
     cx.run_until_parked();
     app.open(cx, &[&p.a.join("x.md")]);
@@ -573,7 +573,7 @@ async fn projects_remember_what_was_open(cx: &mut TestAppContext) {
     let recent = cx.update(|cx| cx.global::<Session>().projects().iter().map(|p| p.path.clone()).collect::<Vec<_>>());
     assert_eq!(recent, [p.a.clone(), p.b.clone()]);
 
-    // 关窗口时存好的文件，下次也要打开
+    // A file saved while closing the window is also opened next time
     app.type_text(cx, "改");
     let closed = app.update(cx, |w, window, cx| w.close_window(window, cx));
     cx.simulate_prompt_answer(t(Msg::PromptSave));
@@ -594,7 +594,7 @@ async fn side_sections_stay_folded(cx: &mut TestAppContext) {
     };
     app.open(cx, &[&p.a]);
     assert_eq!(folded(cx), (vec![], false));
-    // 没有标题就只剩一行，不算用户收起来的
+    // Without headings only one line is left; that does not count as folded by the user
     use overglyph::dock::Panel as _;
     let slim = |cx: &mut TestAppContext| {
         cx.executor().advance_clock(Duration::from_secs(1));
@@ -616,7 +616,7 @@ async fn side_sections_stay_folded(cx: &mut TestAppContext) {
     assert_eq!(folded(cx), (vec![], false), "每个项目各记各的");
     app.open(cx, &[&p.a]);
     assert_eq!(folded(cx), (vec![Section::References], true));
-    // 加了参考就展开给人看
+    // Adding a reference unfolds the section to show it
     app.click(cx, FilesEvent::AddReferences(vec![p.notes.clone()]));
     assert_eq!(folded(cx), (vec![], true));
 }
@@ -637,7 +637,7 @@ async fn the_project_kind_can_be_changed(cx: &mut TestAppContext) {
     app.update(cx, |w, window, cx| w.set_kind(None, window, cx));
     assert_eq!(app.kind(cx), Kind::Quarto);
 
-    // 新写的文件让它变成 LaTeX 项目
+    // A newly written file turns it into a LaTeX project
     app.open(cx, &[&p.notes, &p.notes.join("n1.md")]);
     app.act(cx, NewFile);
     app.type_text(cx, "\\documentclass{article}");
@@ -674,7 +674,7 @@ fn has_tex() -> bool {
     found
 }
 
-/// 等渲染 PDF 的线程；它不受模拟的时钟控制。
+/// Waits for the thread that renders the PDF; the simulated clock does not control it.
 fn settle(cx: &mut TestAppContext) {
     for _ in 0..20 {
         std::thread::sleep(Duration::from_millis(20));
@@ -712,7 +712,7 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
         |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_open(Edge::Bottom, cx));
     assert_eq!((errors(cx), problems_open(cx)), (1, true));
 
-    // 点问题跳到出错的文件
+    // Click a problem to jump to the file with the error
     app.open(cx, &[&main]);
     let problems = app.workspace.read_with(cx, |w, _| w.problems().clone());
     problems.update(cx, |_, cx| cx.emit(overglyph::problems::ProblemsEvent::Open(one.clone(), Some(3))));
@@ -723,7 +723,7 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     };
     assert_eq!(line(cx), 2);
 
-    // 改好后保存，自动编译，问题面板收起来
+    // Save after fixing it: builds automatically and the problems panel closes
     let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
     let select = |cx: &mut TestAppContext, range: std::ops::Range<usize>| {
         editor.update(cx, |e, cx| {
@@ -741,7 +741,7 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
     assert_eq!(pdf.read_with(cx, |p, _| p.page_count()), 1);
 
-    // 选中正文，PDF 上标出来；取消选中就没有了
+    // Select in the body and the PDF marks it; clear the selection and the mark is gone
     let marks = |cx: &mut TestAppContext| pdf.read_with(cx, |p, _| p.marks().to_vec());
     select(cx, 0..3);
     let second = marks(cx);
@@ -751,7 +751,7 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     select(cx, 3..3);
     assert!(marks(cx).is_empty());
 
-    // 在 PDF 上选中，正文里标出来
+    // Select in the PDF and the body marks it
     let spot = second[0];
     let sync = pdf.read_with(cx, |p, _| p.sync().unwrap().clone());
     let (_, files) = sync.within(spot);
@@ -768,14 +768,14 @@ async fn builds_and_syncs_with_the_pdf(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(source_marks(cx).is_empty());
 
-    // 定位不受开关影响，两个方向都行
+    // Locating does not depend on the switch and works in both directions
     app.act(cx, ShowInPdf);
     assert_eq!(marks(cx), second);
     pdf.update(cx, |_, cx| cx.emit(overglyph::preview::PdfEvent::Jump(main.clone(), 3)));
     cx.run_until_parked();
     assert_eq!((app.text(cx).starts_with("\\documentclass"), line(cx)), (true, 2));
 
-    // 关掉 PDF 面板，再编译又会打开
+    // Close the PDF panel; the next build opens it again
     app.update(cx, |w, _, cx| {
         let pdf = w.pdfs()[0].clone();
         w.dock().clone().update(cx, |dock, cx| dock.remove(pdf.entity_id(), cx));
@@ -807,7 +807,7 @@ async fn previews_markdown_beside_the_text(cx: &mut TestAppContext) {
     settle(cx);
     assert!(shown(cx).starts_with("新的# 标题"), "边写边更新");
 
-    // 预览里选中一段，正文标出来；双击跳过去
+    // Select a passage in the preview and the body marks it; double-click to jump there
     view.update(cx, |_, cx| cx.emit(overglyph::markdown::MarkdownEvent::Selected(8..30)));
     cx.run_until_parked();
     assert_eq!(app.active(cx).read_with(cx, |t, _| t.marks()), [0, 1, 2]);
@@ -816,7 +816,7 @@ async fn previews_markdown_beside_the_text(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(app.active(cx).read_with(cx, |t, cx| t.editor.read(cx).cursor_position().line), 4);
 
-    // 切到别的格式时预览不变，Markdown 都关了预览才关
+    // The preview stays when switching to another format, and closes only when all Markdown files are closed
     app.open(cx, &[&tex]);
     settle(cx);
     assert!(shown(cx).starts_with("新的"));
@@ -826,7 +826,7 @@ async fn previews_markdown_beside_the_text(cx: &mut TestAppContext) {
     settle(cx);
     assert!(app.workspace.read_with(cx, |w, _| w.markdown().is_none()));
 
-    // 用户关掉以后不再自动打开
+    // Once the user has closed it, it no longer opens automatically
     app.open(cx, &[&md]);
     assert!(app.workspace.read_with(cx, |w, _| w.markdown().is_some()));
     app.act(cx, ToggleMarkdown);
@@ -899,7 +899,7 @@ async fn creates_and_renames_in_the_tree(cx: &mut TestAppContext) {
 
     app.open(cx, &[&old]);
     app.type_text(cx, "没保存");
-    // 只选中名字，不含扩展名
+    // Select only the name, without the extension
     send(cx, FilesEvent::AskRename(old.clone()));
     app.type_text(cx, "b");
     cx.simulate_keystrokes(app.window, "enter");
@@ -910,7 +910,7 @@ async fn creates_and_renames_in_the_tree(cx: &mut TestAppContext) {
     app.act(cx, Save);
     assert_eq!(std::fs::read_to_string(dir.join("b.md")).unwrap(), "没保存x");
 
-    // 不能盖掉别的文件
+    // Must not overwrite another file
     send(cx, FilesEvent::Rename(dir.join("b.md"), dir.join("新.tex")));
     assert!(dir.join("b.md").exists());
     send(cx, FilesEvent::AskCreate(dir.clone(), false));
@@ -1035,7 +1035,7 @@ async fn saves_after_a_pause(cx: &mut TestAppContext) {
     wait(cx, 600);
     assert_eq!((read(&path), app.dirty(cx)), ("XYone\n".into(), false));
 
-    // 别的程序改过的不覆盖，也不弹窗
+    // Don't overwrite what another program changed, and don't show a dialog either
     app.type_text(cx, "Z");
     std::fs::write(&path, "other\n").unwrap();
     wait(cx, 2100);
@@ -1043,14 +1043,14 @@ async fn saves_after_a_pause(cx: &mut TestAppContext) {
     assert!(!cx.has_pending_prompt());
     assert_eq!((read(&path), app.dirty(cx)), ("other\n".into(), true));
 
-    // 没有名字的新文件不自动存
+    // A new file without a name is not saved automatically
     app.act(cx, NewFile);
     app.type_text(cx, "new");
     wait(cx, 2100);
     assert!(!cx.has_pending_prompt() && app.dirty(cx));
 }
 
-/// 机器忙、等得久的时候，状态栏说在等什么；平时不说。
+/// When the machine is busy and the wait is long, the status bar says what it is waiting for; normally it says nothing.
 #[gpui_kit::test]
 async fn says_why_the_pdf_is_late(cx: &mut TestAppContext) {
     let app = App0::new(cx);
@@ -1072,7 +1072,8 @@ async fn says_why_the_pdf_is_late(cx: &mut TestAppContext) {
     assert_eq!(said(cx, 99.0, 2100, true, true).as_deref(), Some(t(Msg::StatusWaitTyping)));
 }
 
-/// 几个主文件时，编译读了正在写的那个；从来没有编译过，也不用先按保存。
+/// With several main files, builds the one that reads the file being written; this works without any earlier build and
+/// without saving first.
 #[gpui_kit::test]
 async fn writing_builds_the_right_document(cx: &mut TestAppContext) {
     if !has_tex() {
@@ -1097,7 +1098,7 @@ async fn writing_builds_the_right_document(cx: &mut TestAppContext) {
         settle(cx);
         app.workspace.read_with(cx, |w, _| w.live_note())
     };
-    // 没有信任，说一声
+    // Not trusted, so say so
     let off = fill(t(Msg::StatusLiveOff), &[("why", &t(Msg::StatusLiveUntrusted))]);
     assert_eq!(write(cx), Some(off));
     assert!(!folder.join("out").exists());
@@ -1108,7 +1109,7 @@ async fn writing_builds_the_right_document(cx: &mut TestAppContext) {
     assert_eq!(pdf.read_with(cx, |pdf, _| pdf.page_count()), 3, "没存盘的也排了");
 }
 
-/// 打开以前编译过的项目，直接写，PDF 就更新，不用先编译一次。
+/// Open a project that was built before and just type: the PDF updates without a build first.
 #[gpui_kit::test]
 async fn writing_continues_from_the_last_result(cx: &mut TestAppContext) {
     if !has_tex() {
@@ -1117,7 +1118,7 @@ async fn writing_continues_from_the_last_result(cx: &mut TestAppContext) {
     let app = App0::new(cx);
     std::fs::create_dir(app.dir.path().join("p")).unwrap();
     let main = app.file("p/main.tex", "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}\n");
-    // 跟上次关掉以前一样
+    // As it was before closing last time
     let job = overglyph_tex::job(&main, overglyph_tex::target::engine(&main, None, Default::default()));
     let mut before = overglyph_tex::quicktex::Session::new(job);
     before.build(overglyph_tex::quicktex::Mode::Quick, false, &Default::default(), &mut |_| {}).unwrap();
@@ -1180,12 +1181,12 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
         editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
         cx.run_until_parked();
     };
-    // 有错误：不报告，也不更新；自动保存了也一样
+    // With an error: neither report nor update, even after an automatic save
     write(cx, "One.\n\n\\oops\n\nTwo.\n\\end{document}\n");
     assert_eq!(state(cx), (0, 2));
     assert!(read(&body).contains("oops"), "存了盘");
     assert_eq!(notes(cx).1, Some(fill(t(Msg::StatusHeld), &[("line", &3)])));
-    // 没有封口：光标还在那一段里就不说
+    // Not closed: say nothing while the cursor is still in that paragraph
     write(cx, "One $x.\n\nTwo.\n\\newpage Three.\\newpage Four.\n\\end{document}\n");
     assert_eq!(state(cx), (0, 2));
     put_cursor(cx, 3);
@@ -1195,7 +1196,7 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     put_cursor(cx, 12);
     let open = fill(t(Msg::StatusOpen), &[("line", &1), ("what", &"$")]);
     assert_eq!((notes(cx).1, faults(cx)), (Some(open.clone()), vec![(0, open)]));
-    // 封了口，没存盘就更新
+    // Closed: updates without saving
     put_cursor(cx, 6);
     app.type_text(cx, "$");
     cx.executor().advance_clock(Duration::from_millis(400));
@@ -1204,15 +1205,15 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     assert!(app.dirty(cx));
     assert_eq!((pdf.read_with(cx, |pdf, _| pdf.page_count()), notes(cx).1), (3, None));
     assert_eq!(state(cx), (0, 3));
-    // 自己保存就编译，并且列出错误；有错误也照样更新
+    // Saving by hand builds and lists the errors; it still updates despite the errors
     write(cx, "One.\\newpage Two.\\newpage Three.\\newpage Four.\n\n\\oops\n\n\\end{document}\n");
     app.act(cx, Save);
     assert_eq!(state(cx), (1, 4));
     assert!(!notes(cx).0.contains(t(Msg::StatusBuildFailed)), "PDF 是新的：{}", notes(cx).0);
-    // 错误标在正文里，跟着走；那一行改了就不标了
+    // The error is marked in the body and moves along with the text; once that line is changed, the mark is gone
     let oops = |line: usize| vec![(line, "Undefined control sequence. \\oops".to_owned())];
     assert_eq!(faults(cx), oops(2));
-    // 停在上面就说是什么错
+    // Hover over it to see what the error is
     put_cursor(cx, 0);
     let row = editor.read_with(cx, |e, _| e.row_bounds(2).unwrap());
     let to = point(row.origin.x + px(70.), row.center().y);
@@ -1229,7 +1230,8 @@ async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     assert_eq!(state(cx), (1, 1));
 }
 
-/// 新的 PDF 来了，跟着正在写的地方走；自己翻过就不动，再打字才又跟着。
+/// When a new PDF arrives, it follows the place being written; after the user turns pages it stays put, and follows
+/// again once they type.
 #[gpui_kit::test]
 async fn the_pdf_follows_the_writing(cx: &mut TestAppContext) {
     if !has_tex() {
@@ -1269,7 +1271,7 @@ async fn the_pdf_follows_the_writing(cx: &mut TestAppContext) {
     write(cx, "Page 6");
     wait(cx);
     assert_eq!(place(cx), six, "看得见就不动");
-    // 打完字，结果来以前翻回第一页
+    // After typing, go back to the first page before the result arrives
     write(cx, "Page 8");
     let first = pdf.read_with(cx, |pdf, _| pdf.sync().unwrap().nearest(&main, 3)).unwrap();
     pdf.update(cx, |pdf, cx| pdf.mark(vec![first], true, cx));
@@ -1285,7 +1287,7 @@ async fn the_pdf_follows_the_writing(cx: &mut TestAppContext) {
     assert!(place(cx) > six);
 }
 
-/// 边写边编译正在排时按了保存：不会丢，最后是存下来的样子。
+/// Saving while a build while typing is running: nothing is lost, and the final result is the saved version.
 #[gpui_kit::test]
 async fn saving_takes_over_from_writing(cx: &mut TestAppContext) {
     if !has_tex() {
@@ -1302,7 +1304,7 @@ async fn saving_takes_over_from_writing(cx: &mut TestAppContext) {
     settle(cx);
     let aux = || std::fs::read_to_string(main.with_file_name("out").join("main.aux")).unwrap();
     let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
-    // 停下来以后、正在排的时候、排完以后
+    // After typing stops, while typesetting, and after typesetting is done
     for (i, wait) in [0, 301, 301].into_iter().enumerate() {
         let at = app.text(cx).find("\\end{document}").unwrap();
         editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
@@ -1356,7 +1358,8 @@ async fn closes_brackets_and_maths(cx: &mut TestAppContext) {
     assert_eq!(write(cx, "$"), ("$".to_owned(), 1));
 }
 
-/// 大纲和补全里的编号：没有编译、没有保存也有；编译以后和真的对照。
+/// Numbers in the outline and completion: available without building or saving, and checked against the real ones after
+/// a build.
 #[gpui_kit::test]
 async fn numbers_show_before_building(cx: &mut TestAppContext) {
     let app = App0::new(cx);
@@ -1385,7 +1388,7 @@ async fn numbers_show_before_building(cx: &mut TestAppContext) {
         (fill(t(Msg::NumberSection), &[("number", &1)]), fill(t(Msg::NumberEquation), &[("number", &1)]))
     );
 
-    // 前面的文件里加一节，还没有保存
+    // Add a section in an earlier file, not saved yet
     app.act(cx, NextTab);
     assert_eq!(outline(cx), ["1 One"]);
     let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
@@ -1399,7 +1402,7 @@ async fn numbers_show_before_building(cx: &mut TestAppContext) {
     if !has_tex() {
         return;
     }
-    // 编号的样子改过的，编译以后就只用真的
+    // If the number format was customized, only the real numbers are used after a build
     app.act(cx, NextTab);
     let at = app.text(cx).find("\\begin{document}").unwrap();
     editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
@@ -1430,7 +1433,7 @@ async fn saving_uses_the_waiting_engine(cx: &mut TestAppContext) {
     cx.run_until_parked();
     settle(cx);
     let out = main.with_file_name("out");
-    // latexmk 编译过才有它
+    // Only exists after latexmk has built
     let record = out.join("main.fdb_latexmk");
     assert!(record.is_file() && out.join("standby").is_dir());
 
@@ -1448,19 +1451,19 @@ async fn saving_uses_the_waiting_engine(cx: &mut TestAppContext) {
     let before = time();
     assert_eq!(replace("See", "Look at", cx), 0);
     assert!(!record.exists() && time() > before, "只改文字，不用 latexmk");
-    // 接着写也一样，加小节也一样：编号事先算好了
+    // The same when typing on or adding a subsection: the numbers were computed in advance
     let before = time();
     assert_eq!(replace("Look at", "Hm, see", cx), 0);
     assert!(!record.exists() && time() > before);
     assert_eq!(replace("\\section{One}", "\\section{Zero}\\section{One}", cx), 0);
     assert!(!record.exists());
     assert!(std::fs::read_to_string(out.join("main.aux")).unwrap().contains("\\newlabel{one}{{2}{1}"));
-    // 页码算不出来，等着的引擎再排一遍
+    // Page numbers can't be computed, so the standby engine runs another pass
     assert_eq!(replace("Hm", "\\newpage Hm\\label{hm}", cx), 0);
     assert!(!record.exists());
     assert!(std::fs::read_to_string(out.join("main.aux")).unwrap().contains("\\newlabel{hm}{{2}{2}"));
 
-    // 不自动编译了，就结束等着的引擎，只用 latexmk
+    // With automatic builds off, end the standby engines and use only latexmk
     let waiting = || std::fs::read_dir(out.join("standby")).unwrap().count();
     assert!(waiting() > 0);
     app.act(cx, BuildByHand);
@@ -1490,11 +1493,11 @@ async fn saving_uses_the_waiting_engine(cx: &mut TestAppContext) {
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git").current_dir(dir).args(args).output().unwrap();
     assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    // Windows 上写进只有一行的文件里的换行是 CRLF
+    // On Windows, the newline written into a one-line file is CRLF
     String::from_utf8_lossy(&output.stdout).trim().replace("\r\n", "\n")
 }
 
-/// 只在这个仓库里设好名字，不碰本机的设置。
+/// Sets the name only in this repository, without touching the local machine's settings.
 fn sign(dir: &Path, name: &str) {
     for (key, value) in
         [("user.name", name), ("user.email", "t@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
@@ -1508,7 +1511,7 @@ impl App0 {
         self.workspace.read_with(cx, |w, _| w.git_panel().clone())
     }
 
-    /// 在 Git 面板里做一件事，等它做完。
+    /// Does something in the Git panel and waits until it is done.
     fn git_do(&self, cx: &mut TestAppContext, event: GitEvent) {
         self.git(cx).update(cx, |_, cx| cx.emit(event));
         self.git_done(cx);
@@ -1563,7 +1566,7 @@ async fn keeps_a_paper_in_git(cx: &mut TestAppContext) {
     let added = |name: &str| (name.to_owned(), Change::Added);
     assert_eq!(app.git_files(cx), [added(".gitignore"), added("main.tex"), added("x.md")]);
 
-    // 没有选的不提交；打开着的先保存
+    // Unselected files are not committed; open files are saved first
     app.open(cx, &[&dir.join("main.tex")]);
     app.type_text(cx, "% 开头\n");
     app.git(cx).update(cx, |git, cx| git.choose(Path::new("x.md"), false, cx));
@@ -1575,7 +1578,7 @@ async fn keeps_a_paper_in_git(cx: &mut TestAppContext) {
     assert_eq!(app.git(cx).read_with(cx, |git, cx| git.message(cx)), "", "提交以后说明清空");
 
     app.git(cx).update(cx, |git, cx| git.choose(Path::new("x.md"), true, cx));
-    // 用快捷键也行；没有写说明时不提交
+    // The shortcut works too; without a message nothing is committed
     app.act(cx, ShowGit);
     cx.simulate_keystrokes(app.window, "ctrl-enter");
     app.git_done(cx);
@@ -1586,7 +1589,7 @@ async fn keeps_a_paper_in_git(cx: &mut TestAppContext) {
     assert_eq!(git(&dir, &["log", "-1", "--format=%s", "--name-only"]), "第二次\n\nx.md");
     app.open(cx, &[&dir.join("main.tex")]);
 
-    // 对比跟着保存更新
+    // The diff updates on save
     app.type_text(cx, "新的一行\n");
     app.act(cx, Save);
     settle(cx);
@@ -1603,7 +1606,7 @@ async fn keeps_a_paper_in_git(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(rows(cx), before + 1);
 
-    // 放弃修改：先问，打开着的跟着变
+    // Discard changes: asks first, and the open file changes along
     app.git(cx).update(cx, |_, cx| cx.emit(GitEvent::Discard(file.clone())));
     settle(cx);
     cx.simulate_prompt_answer(t(Msg::PromptCancel));
@@ -1634,7 +1637,7 @@ async fn shares_a_paper_through_a_remote(cx: &mut TestAppContext) {
     app.git_do(cx, GitEvent::Push);
     assert_eq!(app.git_error(cx), None);
 
-    // 别人改了，拉下来以后打开着的文件跟着变
+    // Someone else made changes; after pulling, the open file changes along
     git(app.dir.path(), &["clone", "-q", "remote.git", "other"]);
     sign(&other, "乙");
     let theirs = |text: &str| {
@@ -1647,7 +1650,7 @@ async fn shares_a_paper_through_a_remote(cx: &mut TestAppContext) {
     assert_eq!(app.git_error(cx), None);
     assert_eq!(app.text(cx), "乙写的");
 
-    // 两边改了同一行：推不上去，拉的时候先问，再列出冲突
+    // Both sides changed the same line: the push is rejected, and the pull asks first and then lists the conflicts
     theirs("乙又写的");
     app.type_text(cx, "甲：");
     app.act(cx, Save);
@@ -1665,7 +1668,7 @@ async fn shares_a_paper_through_a_remote(cx: &mut TestAppContext) {
     };
     conflict(cx);
 
-    // 放弃合并，回到原来
+    // Abort the merge and go back to how it was
     app.git(cx).update(cx, |_, cx| cx.emit(GitEvent::AbortMerge));
     settle(cx);
     cx.simulate_prompt_answer(t(Msg::GitAbort));
@@ -1673,7 +1676,7 @@ async fn shares_a_paper_through_a_remote(cx: &mut TestAppContext) {
     assert_eq!(app.text(cx), "甲：乙写的");
     assert_eq!(app.git_files(cx), []);
 
-    // 再来一次，还有标记时不让提交，改好了才行
+    // Once more: committing is refused while markers remain, and works only after they are resolved
     conflict(cx);
     app.git_do(cx, GitEvent::Commit);
     assert!(app.git_error(cx).is_some_and(|e| e.contains("x.md")));
@@ -1686,7 +1689,8 @@ async fn shares_a_paper_through_a_remote(cx: &mut TestAppContext) {
     assert_eq!(read(&other.join("x.md")), "一起写的");
 }
 
-/// 跟上次提交不一样的行标在行号旁边，写的时候跟着变，提交以后没有了。
+/// Lines that differ from the last commit are marked next to the line numbers; the marks change while typing and are
+/// gone after committing.
 #[gpui_kit::test]
 async fn marks_the_lines_that_changed(cx: &mut TestAppContext) {
     use overglyph_git::diff::Lines;
@@ -1709,7 +1713,7 @@ async fn marks_the_lines_that_changed(cx: &mut TestAppContext) {
     app.git_commit(cx, "第一次");
     assert_eq!(app.git_error(cx), None);
     assert_eq!(changes(cx), []);
-    // 还没存盘就标出来
+    // Marked before saving
     app.type_text(cx, "new\nchanged ");
     assert_eq!(changes(cx), [Lines::Changed(0..2)]);
     let editor = app.active(cx).read_with(cx, |tab, _| tab.editor.clone());
@@ -1722,7 +1726,7 @@ async fn marks_the_lines_that_changed(cx: &mut TestAppContext) {
     assert_eq!(changes(cx), [], "提交以后");
 }
 
-/// 命令面板：打几个字，回车，焦点回到正文。
+/// The command palette: type a few characters, press Enter, and the focus returns to the body.
 #[gpui_kit::test]
 async fn finds_commands(cx: &mut TestAppContext) {
     let app = App0::new(cx);
@@ -1753,7 +1757,7 @@ async fn runs_git_only_where_allowed(cx: &mut TestAppContext) {
     let app = App0::new(cx);
     let dir = app.projects().a;
     git(&dir, &["init", "-q"]);
-    // 仓库的设置可以让 `git status` 运行程序
+    // A repository's settings can make `git status` run a program
     git(&dir, &["config", "core.fsmonitor", "touch ran; false"]);
     app.open(cx, &[&dir]);
     settle(cx);
@@ -1763,7 +1767,7 @@ async fn runs_git_only_where_allowed(cx: &mut TestAppContext) {
     git(&dir, &["config", "--unset", "core.fsmonitor"]);
     app.git_do(cx, GitEvent::Allow);
     assert!(allowed(cx));
-    // 记住了，下次不再问
+    // Remembered, so it doesn't ask again
     assert!(cx.read(|cx| cx.global::<Session>().allows_git()(&dir)));
 }
 
@@ -1780,7 +1784,8 @@ async fn follows_the_settings_file(cx: &mut TestAppContext) {
     let locked = app.active(cx).read_with(cx, |tab, _| tab.locked());
     assert!(!locked, "设置文件在项目以外，也能直接改");
 
-    // 界面语言是所有测试共用的，要写明，不然会跟随系统，影响同时在跑的别的测试
+    // All tests share the UI language, so it must be set explicitly; otherwise it follows the system and affects other
+    // tests running at the same time
     let write = |app: &App0, cx: &mut TestAppContext, text: &str| {
         let editor = app.active(cx).read_with(cx, |tab, _| tab.editor.clone());
         app.update(cx, |_, window, cx| editor.update(cx, |e, cx| e.set_value(text.to_owned(), window, cx)));
@@ -1799,7 +1804,7 @@ async fn follows_the_settings_file(cx: &mut TestAppContext) {
     );
     assert_eq!(font(cx), ("Fira Code".to_owned(), px(20.), true));
 
-    // 写错一项，别的照样生效，这一项保持原样
+    // With one wrong entry, the others still take effect and this one keeps its value
     write(
         &app,
         cx,
@@ -1866,7 +1871,7 @@ async fn builds_the_main_file_the_user_chose(cx: &mut TestAppContext) {
     assert!(root.join("out/slides.pdf").exists(), "自动：编译正在写的");
 }
 
-/// 一张 2×1 的 BMP，Windows 的截图就是这种格式。
+/// A 2×1 BMP, the format of Windows screenshots.
 fn bitmap() -> Vec<u8> {
     let mut out = b"BM".to_vec();
     let header = [62u32, 0, 54, 40, 2, 1, 1 | 24 << 16, 0, 8, 0, 0, 0, 0];
@@ -1897,7 +1902,7 @@ async fn pastes_pictures(cx: &mut TestAppContext) {
     };
     let shot = || ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Bmp, bitmap()));
 
-    // 截图：按日期和时间存，路径从主文件算起，转成 LaTeX 能用的格式
+    // Screenshot: saved by date and time, with the path relative to the main file, converted to a format LaTeX can use
     paste(cx, shot());
     let text = app.text(cx);
     let path = text.split("\\linewidth]{").nth(1).unwrap().split('}').next().unwrap();
@@ -1908,7 +1913,7 @@ async fn pastes_pictures(cx: &mut TestAppContext) {
     app.type_text(cx, "caption");
     assert!(app.text(cx).contains("\\caption{caption}"), "光标在说明里");
 
-    // 有名字的文件：复制进 assets；Markdown 的路径从自己算起
+    // A file with a name: copied into assets; paths in Markdown are relative to the document itself
     app.open(cx, &[&notes]);
     paste(cx, ClipboardItem::new_string("words".into()));
     assert_eq!(app.text(cx), "words", "文字照常粘贴");
@@ -1922,7 +1927,7 @@ async fn pastes_pictures(cx: &mut TestAppContext) {
     paste(cx, copied(&root.join(path)));
     assert_eq!(app.text(cx), format!("![](../{path})"), "项目里的不再复制，选中的被换掉");
 
-    // 新文件还没有位置
+    // A new file has no location yet
     app.act(cx, NewFile);
     let before = app.text(cx);
     paste(cx, shot());
@@ -1957,7 +1962,7 @@ async fn shows_the_contents_of_a_pdf(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let place = |cx: &mut TestAppContext| pdf.read_with(cx, |pdf, _| pdf.place());
     assert!(place(cx) > before + 100., "滚到第二页");
-    // 翻页：先到开头，再一页一页到底
+    // Turning pages: first to the start, then page by page to the end
     let turn = |cx: &mut TestAppContext, forward| {
         pdf.update(cx, |pdf, cx| pdf.turn(forward, cx));
         cx.run_until_parked();
@@ -2005,13 +2010,13 @@ async fn quarto_pdfs_sync_with_the_source(cx: &mut TestAppContext) {
     cx.executor().timer(Duration::from_secs(1)).await;
     cx.run_until_parked();
     assert!(!app.dir.path().join("a.tex").exists());
-    // 源码 → PDF
+    // Source → PDF
     let marks = |cx: &mut TestAppContext| pdf.read_with(cx, |p, _| p.marks().to_vec());
     let at = text.find("First").unwrap();
     select(&app, cx, at..at + 5);
     let first = marks(cx);
     assert_eq!(first.len(), 1);
-    // PDF → 源码
+    // PDF → source
     let files: Vec<_> = pdf.read_with(cx, |p, _| {
         p.sync().unwrap().within(first[0]).1.into_iter().map(|(p, l)| (p.to_owned(), l)).collect()
     });
@@ -2019,10 +2024,10 @@ async fn quarto_pdfs_sync_with_the_source(cx: &mut TestAppContext) {
     pdf.update(cx, |_, cx| cx.emit(overglyph::preview::PdfEvent::Selected(files)));
     cx.run_until_parked();
     assert_eq!(app.active(cx).read_with(cx, |t, _| t.marks()), [4]);
-    // 在正文里另选一处，标过来的就过时了
+    // Select somewhere else in the body, and the mark that came from the PDF is outdated
     select(&app, cx, 0..2);
     assert!(app.active(cx).read_with(cx, |t, _| t.marks()).is_empty());
-    // PDF 开着，保存以后更新的是它，不是网页
+    // With the PDF open, saving updates the PDF, not the web page
     select(&app, cx, 0..0);
     select(&app, cx, at..at);
     app.type_text(cx, "New ");
@@ -2030,7 +2035,7 @@ async fn quarto_pdfs_sync_with_the_source(cx: &mut TestAppContext) {
     wait_for_build(&app, cx).await;
     assert!(!app.dir.path().join("a.html").exists());
 
-    // 手写的同名文件不能被覆盖
+    // A handwritten file with the same name must not be overwritten
     let tex = app.file("a.tex", "mine");
     app.act(cx, BuildPdf);
     wait_for_build(&app, cx).await;
@@ -2062,7 +2067,7 @@ async fn live_preview_follows_and_syncs(cx: &mut TestAppContext) {
     let web = app.workspace.read_with(cx, |w, _| w.web().cloned()).expect("打开网页面板");
     assert_eq!(web.read_with(cx, |w, _| w.url().to_owned()), url);
 
-    // 网页 → 源码
+    // Web page → source
     let say = |cx: &mut TestAppContext, event: WebEvent| {
         web.update(cx, |_, cx| cx.emit(event));
         cx.run_until_parked();
@@ -2076,7 +2081,7 @@ async fn live_preview_follows_and_syncs(cx: &mut TestAppContext) {
     let line = app.active(cx).read_with(cx, |t, cx| t.editor.read(cx).cursor_position().line);
     assert_eq!(line, 7);
 
-    // 关掉面板，预览也结束
+    // Closing the panel also ends the preview
     app.act(cx, ToggleWeb);
     assert_eq!(live(cx), None);
     let port = url["http://".len()..].split('/').next().unwrap().to_owned();
@@ -2086,7 +2091,7 @@ async fn live_preview_follows_and_syncs(cx: &mut TestAppContext) {
     });
     assert!(gone, "程序还在运行");
 
-    // 已经信任过，不用再问
+    // Already trusted, so it doesn't ask again
     app.act(cx, ToggleLive);
     assert!(live(cx).is_some());
 }
@@ -2111,7 +2116,7 @@ async fn previews_stay_apart_and_follow(cx: &mut TestAppContext) {
     wait_for_build(&app, cx).await;
     assert_eq!(app.groups(cx), [2, 2]);
 
-    // 每一组里显示的面板
+    // The panel shown in each group
     let shown = |cx: &mut TestAppContext| {
         app.workspace.read_with(cx, |w, cx| {
             w.dock().read(cx).groups(cx).iter().map(|group| group.shown.unwrap()).collect::<Vec<_>>()
@@ -2135,7 +2140,7 @@ async fn previews_stay_apart_and_follow(cx: &mut TestAppContext) {
     app.open(cx, &[&papers[1], &papers[0]]);
     assert_eq!(shown(cx)[1], a);
 
-    // 拖到另一区的标签上、内容上，都放不进去
+    // Dropping it on a tab or on the content of the other area does nothing
     let source = app.active(cx).entity_id();
     for (from, onto) in [(a, source), (source, a)] {
         for below in [0., 200.] {
@@ -2145,14 +2150,14 @@ async fn previews_stay_apart_and_follow(cx: &mut TestAppContext) {
         }
     }
 
-    // 在预览区里可以拆开，再拖回去
+    // Inside the preview area it can be split off and dragged back
     app.update(cx, |w, _, cx| w.dock().clone().update(cx, |dock, cx| dock.split(a, Beside::Below, cx)));
     assert_eq!(app.groups(cx), [2, 1, 1]);
     app.drag(cx, a, b, 0.);
     assert_eq!(app.groups(cx), [2, 2]);
     assert_eq!(shown(cx), [source, a]);
 
-    // 快速预览是两个文件共用的，切回来仍然是上次看的 PDF
+    // The two files share the quick preview, so switching back still shows the PDF viewed last
     let choose = |cx: &mut TestAppContext, panel: PanelId| {
         app.update(cx, |w, _, cx| w.dock().clone().update(cx, |dock, cx| dock.select(panel, cx)));
     };
@@ -2164,7 +2169,7 @@ async fn previews_stay_apart_and_follow(cx: &mut TestAppContext) {
     assert_eq!(shown(cx)[1], a);
     app.act(cx, ToggleMarkdown);
 
-    // 关掉的预览，换回那个文件时用编译好的重新打开
+    // For a closed preview, switching back to that file reopens it from the existing build
     app.open(cx, &[&papers[1]]);
     app.update(cx, |w, _, cx| {
         let view = w.pdfs().iter().find(|p| p.entity_id() == a).unwrap().clone();
@@ -2178,7 +2183,7 @@ async fn previews_stay_apart_and_follow(cx: &mut TestAppContext) {
     assert_eq!(app.groups(cx), [2, 2]);
 }
 
-/// 打开文件以后，等它找完以前渲染好的结果。
+/// After opening a file, waits until it has looked for results rendered earlier.
 async fn look(cx: &mut TestAppContext) {
     cx.executor().timer(Duration::from_millis(500)).await;
     cx.run_until_parked();
@@ -2201,7 +2206,7 @@ async fn shows_what_was_rendered_before(cx: &mut TestAppContext) {
     };
     let web = |app: &App0, cx: &mut TestAppContext| app.workspace.read_with(cx, |w, _| w.web().unwrap().entity_id());
 
-    // LaTeX：没有编译过，预览区没有开，也直接打开
+    // LaTeX: opens directly, even though it was never built here and the preview area is closed
     let tex = app.file("t.tex", "\\documentclass{article}\n\\begin{document}\na\n\\end{document}\n");
     let plain = app.file("plain.tex", "\\documentclass{article}\n\\begin{document}\nb\n\\end{document}\n");
     let built = app.file("t.pdf", "not really");
@@ -2216,7 +2221,7 @@ async fn shows_what_was_rendered_before(cx: &mut TestAppContext) {
     assert!(app.text(cx).starts_with('%'), "焦点还在正文");
     app.act(cx, gpui_kit::component::input::Undo);
 
-    // 用户关掉以后，换来换去不会再弹出来
+    // Once the user has closed it, switching back and forth doesn't bring it up again
     let view = app.workspace.read_with(cx, |w, _| w.pdfs()[0].entity_id());
     app.update(cx, |w, _, cx| w.dock().clone().update(cx, |dock, cx| dock.remove(view, cx)));
     app.open(cx, &[&plain]);
@@ -2224,7 +2229,7 @@ async fn shows_what_was_rendered_before(cx: &mut TestAppContext) {
     look(cx).await;
     assert_eq!(app.groups(cx), [2]);
 
-    // 网页要信任以后才显示；快速预览让到后面
+    // The web page is shown only after it is trusted; the quick preview moves behind it
     let one = app.file("one.qmd", "# One\n");
     let two = app.file("two.md", "# Two\n");
     let pages = ["one.html", "two.html"].map(|name| app.file(name, "<p>x</p>"));
@@ -2241,7 +2246,7 @@ async fn shows_what_was_rendered_before(cx: &mut TestAppContext) {
     app.open(cx, &[&two]);
     look(cx).await;
     assert_eq!(page(&app, cx), Some(pages[1].clone()));
-    // 换回来还是它自己的网页
+    // Switching back still shows its own page
     app.open(cx, &[&one]);
     look(cx).await;
     assert_eq!(page(&app, cx), Some(pages[0].clone()));
@@ -2258,7 +2263,7 @@ async fn documents_can_have_their_own_window(cx: &mut TestAppContext) {
     assert_eq!(app.groups(cx), [1, 1]);
     assert_eq!(app.active(cx).entity_id(), b, "拆出去的还是当前标签");
 
-    // 在那边打字，命令也能用
+    // Typing works there, and so do commands
     cx.simulate_input(out, "x");
     cx.run_until_parked();
     assert_eq!(app.text(cx), "xb\nsecond\n");
@@ -2266,7 +2271,7 @@ async fn documents_can_have_their_own_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(read(&paths[1]), "xb\nsecond\n");
 
-    // 新打开的放在主窗口，跳转去它已经在的窗口
+    // A newly opened file goes to the main window; jumping to a file goes to the window it is already in
     app.open(cx, &[&paths[2]]);
     assert_eq!(app.groups(cx), [2, 1]);
     app.type_text(cx, "y");
@@ -2277,7 +2282,7 @@ async fn documents_can_have_their_own_window(cx: &mut TestAppContext) {
     assert_eq!(app.text(cx), "xb\nzsecond\n");
     assert_eq!(app.groups(cx), [2, 1]);
 
-    // 关窗口：没保存的先问
+    // Closing the window: asks first about unsaved files
     let close = |cx: &mut TestAppContext| {
         app.workspace.update(cx, |w, cx| {
             let dock = w.dock().clone();
@@ -2297,7 +2302,7 @@ async fn documents_can_have_their_own_window(cx: &mut TestAppContext) {
     assert_eq!(app.names(cx), ["a.md", "c.md"]);
     assert_eq!(cx.windows().len(), 1, "空的窗口自己关掉");
 
-    // 都拆出去再放回来，主窗口空过也能放回原处
+    // Pull all of them out and put them back; even after the main window was empty they return to their place
     let ids = app.workspace.read_with(cx, |w, _| w.tabs().iter().map(|tab| tab.entity_id()).collect::<Vec<_>>());
     for id in &ids {
         take_out(&app, cx, *id);
@@ -2315,7 +2320,7 @@ async fn documents_can_have_their_own_window(cx: &mut TestAppContext) {
     assert_eq!(app.groups(cx), [2]);
     assert_eq!(cx.windows().len(), 1);
 
-    // 主窗口关了，拆出来的也关
+    // When the main window closes, the pulled-out ones close too
     take_out(&app, cx, ids[0]);
     app.act(cx, Save);
     app.update(cx, |w, window, cx| w.close_window(window, cx)).detach();
@@ -2345,7 +2350,7 @@ async fn previews_can_have_their_own_window(cx: &mut TestAppContext) {
     let b = app.workspace.read_with(cx, |w, _| w.pdfs()[0].entity_id());
     let out = take_out(&app, cx, b);
 
-    // 再编译还在那个窗口里更新；别的文件的预览在主窗口打开
+    // Building again still updates in that window; another file's preview opens in the main window
     app.act(cx, Build);
     wait_for_build(&app, cx).await;
     assert_eq!(app.workspace.read_with(cx, |w, _| w.pdfs().len()), 1);
@@ -2355,7 +2360,7 @@ async fn previews_can_have_their_own_window(cx: &mut TestAppContext) {
     wait_for_build(&app, cx).await;
     assert_eq!(app.groups(cx), [2, 1, 1]);
 
-    // 从那边双击跳到正文，焦点在主窗口的正文里
+    // Double-clicking there jumps to the body, with the focus in the body in the main window
     let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
     pdf.update(cx, |_, cx| cx.emit(overglyph::preview::PdfEvent::Jump(papers[1].clone(), 3)));
     cx.run_until_parked();
@@ -2363,7 +2368,7 @@ async fn previews_can_have_their_own_window(cx: &mut TestAppContext) {
     assert!(app.text(cx).contains("\n%b\n"), "{}", app.text(cx));
     app.act(cx, Save);
 
-    // 那个窗口关掉以后，再编译就在主窗口里打开
+    // After that window is closed, building again opens it in the main window
     app.workspace.update(cx, |w, cx| {
         let dock = w.dock().clone();
         let id = dock.read(cx).groups(cx).into_iter().find_map(|group| group.out).unwrap();
@@ -2377,7 +2382,8 @@ async fn previews_can_have_their_own_window(cx: &mut TestAppContext) {
     assert_eq!(app.groups(cx), [2, 2]);
 }
 
-/// 拆出来的窗口下次打开项目时还在：同一个窗口里的还在一起，位置不变；PDF 等到显示时才放过去。
+/// Pulled-out windows are still there the next time the project is opened: tabs from the same window stay together in
+/// the same place; a PDF is moved there only once it is shown.
 #[gpui_kit::test]
 async fn own_windows_come_back(cx: &mut TestAppContext) {
     let app = App0::new(cx);
@@ -2406,13 +2412,13 @@ async fn own_windows_come_back(cx: &mut TestAppContext) {
     let before = places(cx);
     assert_eq!(before.len(), 2);
 
-    // 换到别的项目，它们关掉；换回来又都在
+    // Switch to another project and they close; switch back and they are all there again
     app.open(cx, &[&b]);
     assert_eq!(cx.windows().len(), 1);
     app.open(cx, &[&a]);
     assert_eq!(app.names(cx), ["one.md", "two.md", "three.md"]);
     assert_eq!(app.groups(cx), [1, 2]);
-    // 还没有显示 PDF 就又走了，也不会忘
+    // Leaving again before the PDF was shown doesn't forget it
     app.open(cx, &[&b]);
     app.open(cx, &[&a]);
     app.open(cx, &[&pdf]);
@@ -2424,7 +2430,7 @@ async fn own_windows_come_back(cx: &mut TestAppContext) {
     });
     assert_eq!(shown.as_deref(), Some("one.md"));
 
-    // 用户放回主窗口的，下次就在主窗口
+    // What the user put back into the main window is in the main window next time
     app.update(cx, |w, _, cx| {
         w.dock().clone().update(cx, |dock, cx| {
             let out = dock.groups(cx)[1].out.unwrap();
@@ -2435,7 +2441,7 @@ async fn own_windows_come_back(cx: &mut TestAppContext) {
     app.open(cx, &[&a]);
     assert_eq!(app.groups(cx), [3]);
 
-    // 刚拆出来就关掉程序，也记得
+    // Remembered even when the app is closed right after pulling it out
     take_out_last(&app, cx);
     let saved = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<Session>().project(&a).unwrap().outs.len());
     assert_eq!(saved(cx), 1, "PDF 的窗口");
@@ -2448,7 +2454,8 @@ fn take_out_last(app: &App0, cx: &mut TestAppContext) {
     take_out(app, cx, id);
 }
 
-/// 真的启动 Python：运行正文里的代码，变量留着，光标往下走，焦点不离开正文。
+/// Starts a real Python: runs code from the body, variables are kept, the cursor moves down, and the focus stays in the
+/// body.
 #[gpui_kit::test]
 async fn runs_code_in_a_console(cx: &mut TestAppContext) {
     if usual_python().is_none() {
@@ -2494,7 +2501,7 @@ async fn runs_code_in_a_console(cx: &mut TestAppContext) {
     };
     assert!(!focused(cx));
 
-    // 换到终端，打字进的是终端，快捷键也归它；再按一次回到正文
+    // Switch to the terminal: typing goes to the terminal, and so do shortcuts; press again to return to the body
     app.act(cx, ShowTerminal);
     assert!(focused(cx));
     let before = app.text(cx);
@@ -2508,7 +2515,7 @@ async fn runs_code_in_a_console(cx: &mut TestAppContext) {
         |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_open(Edge::Bottom, cx));
     assert!(!open(cx));
 
-    // 问题面板和终端在一起，按哪个显示哪个
+    // The problems panel and the terminal share a place; each shortcut shows its own
     app.act(cx, ToggleProblems);
     let problems = app.workspace.read_with(cx, |w, _| w.problems().entity_id());
     let id = console.entity_id();
@@ -2522,7 +2529,8 @@ async fn runs_code_in_a_console(cx: &mut TestAppContext) {
     assert!(!open(cx));
 }
 
-/// 控制台画了图就显示在预览区，不抢焦点；再画的接在后面，改过的换掉原来的。
+/// A plot drawn in the console is shown in the preview area without taking the focus; further plots are added after it,
+/// and a changed one replaces the original.
 #[gpui_kit::test]
 async fn shows_plots_beside_the_text(cx: &mut TestAppContext) {
     use overglyph::console::ConsoleEvent;
@@ -2577,7 +2585,7 @@ async fn shows_plots_beside_the_text(cx: &mut TestAppContext) {
     assert!(app.workspace.read_with(cx, |w, cx| w.dock().read(cx).is_shown(id, cx)));
     let focused = cx.update_window(app.window, |_, window, cx| view_focus(&app, window, cx)).unwrap();
     assert!(!focused, "焦点不动");
-    // 复制的是原来的图，不是缩小以后的
+    // Copies the original picture, not the downscaled one
     view(cx).unwrap().update(cx, |view, cx| view.copy(cx));
     let copied = cx.read_from_clipboard().and_then(|item| match item.into_entries().next() {
         Some(ClipboardEntry::Image(image)) => image::load_from_memory(&image.bytes).ok(),
@@ -2590,7 +2598,8 @@ fn view_focus(app: &App0, window: &Window, cx: &gpui_kit::App) -> bool {
     app.workspace.read(cx).plots().unwrap().focus_handle(cx).is_focused(window)
 }
 
-/// 预览里的大照片缩小以后才放进内存；文件变了就换成新的。
+/// Large photos in the preview are downscaled before they are kept in memory; when the file changes, the new one is
+/// shown.
 #[gpui_kit::test]
 async fn shows_photos_at_the_size_of_the_preview(cx: &mut TestAppContext) {
     let app = App0::new(cx);
@@ -2619,14 +2628,15 @@ async fn shows_photos_at_the_size_of_the_preview(cx: &mut TestAppContext) {
     until(cx, "换过的照片", &|size| size == (200, 50));
 }
 
-/// 本机平时用的 Python。
+/// The Python normally used on this machine.
 fn usual_python() -> Option<PathBuf> {
     use overglyph_terminal::environment::{Chosen, Environment};
     let found = Environment::find(None, &Chosen::default(), &overglyph_terminal::program::Wanted::default());
     found.python.map(|python| python.path)
 }
 
-/// 项目里建了环境就用它；改了 `.overglyph.toml` 换成指定的，打开着的控制台说一声要重新启动。
+/// An environment created in the project is used; after `.overglyph.toml` is changed the chosen one is used, and an
+/// open console says it needs a restart.
 #[gpui_kit::test]
 async fn follows_the_projects_environment(cx: &mut TestAppContext) {
     let Some(python) = usual_python() else { return };
@@ -2688,7 +2698,7 @@ async fn follows_the_projects_environment(cx: &mut TestAppContext) {
     until(cx, "找不到时不用别的", &|cx| used(cx).is_none());
 }
 
-/// 没有保存，PDF 也跟着编辑器走；存盘以后不用再排。
+/// The PDF follows the editor even without saving; after saving there is no need to typeset again.
 #[gpui_kit::test]
 async fn builds_unsaved_text_after_a_pause(cx: &mut TestAppContext) {
     if !has_tex() {
@@ -2721,12 +2731,12 @@ async fn builds_unsaved_text_after_a_pause(cx: &mut TestAppContext) {
     replace("One.", "One.\\newpage Two.", cx);
     assert_eq!(state(cx), (0, 2));
     assert!(app.dirty(cx) && read(&main) == old, "没有动文件");
-    // 写到一半：不报错，接着显示上一份
+    // Half-written: no error is reported, and the previous version stays on screen
     replace("Two.", "\\oops", cx);
     assert_eq!(state(cx), (0, 2));
     replace("\\oops", "Two.\\newpage Three.", cx);
     assert_eq!(state(cx), (0, 3));
-    // 页数不变，一遍就全对，存盘时不用再排
+    // The page count is unchanged, so one pass gets everything right and saving needs no further typesetting
     replace("Three.", "Three!", cx);
     assert_eq!(state(cx), (0, 3));
     let made = || std::fs::metadata(main.with_file_name("out").join("main.pdf")).unwrap().modified().unwrap();
@@ -2736,13 +2746,13 @@ async fn builds_unsaved_text_after_a_pause(cx: &mut TestAppContext) {
     assert_eq!(state(cx), (0, 3));
     assert_eq!((app.dirty(cx), made()), (false, before));
 
-    // 关掉就等保存
+    // When turned off, wait for a save
     app.act(cx, BuildOnSave);
     replace("Three!", "Three.\\newpage Four.", cx);
     assert_eq!(state(cx), (0, 3));
 }
 
-/// 工具的位置记下来，指定了就用指定的。
+/// Tool locations are recorded, and a chosen one is used.
 #[gpui_kit::test]
 async fn remembers_where_tools_are(cx: &mut TestAppContext) {
     use host::tools::{self, Tool};
@@ -2758,7 +2768,7 @@ async fn remembers_where_tools_are(cx: &mut TestAppContext) {
     let known = tools::known();
     let spot = &known.0[&Tool::Latexmk];
     assert!(spot.path.is_file() && !spot.version.is_empty() && !spot.chosen, "{spot:?}");
-    // 画得出来
+    // It can be drawn
     cx.update_window(app.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
     let mut mine = spot.clone();
     mine.chosen = true;

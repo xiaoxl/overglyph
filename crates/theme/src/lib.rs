@@ -1,65 +1,68 @@
-//! 颜色：控件只说自己用哪个角色（[`Role`]），不写死颜色；浅色和深色各一套（[`Palette`]）。
+//! Colors: controls only say which role ([`Role`]) they use and never hard-code colors; there is one set each for light
+//! and dark ([`Palette`]).
 //!
-//! 悬停、按下、选中这些状态由角色混出来，字的颜色保证看得清（[`contrast`]）。
+//! States such as hovered, pressed and selected are mixed from the roles, and text colors are guaranteed to be readable
+//! ([`contrast`]).
 //!
-//! 改自 bg-kit 的 `theme/roles.rs`、`theme/contrast.rs`（xiaoxl/bg-kit 2d7a6c8）：换掉了 egui 的颜色类型，
-//! 去掉了主题文件；浅色的完成色、警告色和两套轮廓色调到够看清；深色的强调色从金色改成蓝色，和编辑器的语法颜色分开。
+//! Adapted from `theme/roles.rs` and `theme/contrast.rs` in bg-kit (xiaoxl/bg-kit 2d7a6c8): egui's color type was
+//! replaced and theme files were removed; the light success and warning colors and both outline colors were adjusted
+//! until readable; the dark accent was changed from gold to blue, to keep it apart from the editor's syntax colors.
 
 pub mod contrast;
 
-/// 不透明的 sRGB 颜色。
+/// An opaque sRGB color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
 impl Rgb {
-    /// 黑。
+    /// Black.
     pub const BLACK: Rgb = Rgb(0, 0, 0);
-    /// 白。
+    /// White.
     pub const WHITE: Rgb = Rgb(255, 255, 255);
 
-    /// `0xrrggbb`。
+    /// From `0xrrggbb`.
     pub const fn hex(v: u32) -> Rgb {
         Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
     }
 
-    /// `0xrrggbb`，交给界面库用。
+    /// As `0xrrggbb`, for the UI library.
     pub const fn to_hex(self) -> u32 {
         (self.0 as u32) << 16 | (self.1 as u32) << 8 | self.2 as u32
     }
 }
 
-/// 颜色的用途。
+/// What a color is used for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Role {
-    /// 窗口最底层、面板之间的间隙。
+    /// The bottom layer of the window and the gaps between panels.
     Canvas,
-    /// 编辑区、侧栏、面板的底。
+    /// The base of the editor, sidebar and panels.
     Surface,
-    /// 菜单、弹窗、按钮。
+    /// Menus, dialogs and buttons.
     SurfaceRaised,
-    /// 正文、标题、按钮的字。
+    /// Body text, headings and button labels.
     Text,
-    /// 次要的字：行号、说明。
+    /// Secondary text: line numbers, descriptions.
     TextMuted,
-    /// 输入框和控件的轮廓。
+    /// Outlines of input fields and controls.
     Border,
-    /// 主要操作、选中、焦点、链接。
+    /// Primary actions, selection, focus and links.
     Accent,
-    /// 错误、破坏性操作。
+    /// Errors and destructive actions.
     Danger,
-    /// 警告。
+    /// Warnings.
     Warning,
-    /// 完成、编译成功。
+    /// Completion and successful builds.
     Success,
 }
 
-/// 一套颜色。
+/// A set of colors.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette([Rgb; 10]);
 
 impl Palette {
-    /// 浅色。
+    /// Light.
     pub const LIGHT: Palette = Palette([
         Rgb::hex(0xe9e7e2),
         Rgb::hex(0xf6f5f2),
@@ -73,7 +76,7 @@ impl Palette {
         Rgb::hex(0x236b33),
     ]);
 
-    /// 深色。
+    /// Dark.
     pub const DARK: Palette = Palette([
         Rgb::hex(0x14161a),
         Rgb::hex(0x1e222a),
@@ -87,32 +90,32 @@ impl Palette {
         Rgb::hex(0x78c878),
     ]);
 
-    /// 一个角色的颜色。
+    /// The color of a role.
     pub const fn get(&self, role: Role) -> Rgb {
         self.0[role as usize]
     }
 
-    /// 控件悬停时的底：往字的颜色靠一点。
+    /// The background of a hovered control: slightly closer to the text color.
     pub fn hover(&self, base: Rgb) -> Rgb {
         contrast::mix(base, self.get(Role::Text), 0.10)
     }
 
-    /// 控件按下时的底。
+    /// The background of a pressed control.
     pub fn pressed(&self, base: Rgb) -> Rgb {
         contrast::mix(base, self.get(Role::Text), 0.20)
     }
 
-    /// 选中项的底：混进一些强调色。
+    /// The background of a selected item: mixed with some of the accent color.
     pub fn selected(&self, base: Rgb) -> Rgb {
         contrast::mix(base, self.get(Role::Accent), 0.22)
     }
 
-    /// 分隔线：比轮廓淡。
+    /// Separators: fainter than outlines.
     pub fn separator(&self) -> Rgb {
         contrast::mix(self.get(Role::Border), self.get(Role::Surface), 0.6)
     }
 
-    /// 压在 `bg` 上的字：优先用正文颜色，看不清时用黑或白。
+    /// Text on top of `bg`: the body text color if readable, otherwise black or white.
     pub fn text_on(&self, bg: Rgb) -> Rgb {
         contrast::readable(&[self.get(Role::Text)], bg, contrast::BODY)
     }

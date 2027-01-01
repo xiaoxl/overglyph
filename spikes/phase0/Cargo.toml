@@ -1,6 +1,6 @@
 [package]
 name = "phase0"
-description = "阶段 0 的技术验证程序，不保留"
+description = "Phase 0 technical experiments, not meant to be kept"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -21,7 +21,7 @@ ratex-parser = "=0.1.16"
 ratex-types = "=0.1.16"
 ratex-katex-fonts = "=0.1.16"
 
-# WebView 的焦点、遮挡和进程退出只在 Windows 上验证
+# WebView focus, occlusion and process exit are only verified on Windows
 [target.'cfg(windows)'.dependencies]
 gpui-webview = { version = "=1.1.0", default-features = false, features = ["gpui-fast"] }
 wry = "0.57.3"

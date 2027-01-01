@@ -1,6 +1,7 @@
-//! 渲染 PDF。
+//! Renders PDFs.
 //!
-//! 每份文档有自己的线程：`hayro` 的缓存不能跨线程共享，也不能单独清空，文档关掉时线程结束，缓存一起释放。
+//! Each document has its own thread: the caches in `hayro` cannot be shared between threads or cleared separately. When
+//! the document is closed, the thread ends and the caches are freed with it.
 
 pub mod text;
 
@@ -20,75 +21,76 @@ use hayro::{RenderCache, RenderSettings, render_into};
 
 use text::{Entry, PageText, Reader};
 
-/// 一次最多渲染成多少像素，免得占用几百 MB；超过时整页的画面会比要的小。
+/// The most pixels to render at once, to avoid using hundreds of MB; beyond this, the image of a whole page is smaller
+/// than requested.
 const MAX_PIXELS: f32 = 16e6;
 
-/// 一页里的一块，单位是像素。
+/// A part of a page, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Part {
-    /// 左边。
+    /// Left edge.
     pub x: u32,
-    /// 上边。
+    /// Top edge.
     pub y: u32,
-    /// 宽。
+    /// Width.
     pub width: u32,
-    /// 高。
+    /// Height.
     pub height: u32,
 }
 
-/// 要渲染什么。
+/// What to render.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Want {
-    /// 第几页，从 0 开始。
+    /// The page, counted from 0.
     pub page: usize,
-    /// 整页有多少像素宽。
+    /// The width of the whole page in pixels.
     pub width: u32,
-    /// 只要这一块；`None` 是整页。
+    /// Only this part; `None` is the whole page.
     pub part: Option<Part>,
 }
 
-/// 一页或者一块的画面。
+/// The image of a page or part of one.
 pub struct Bitmap {
-    /// 要的是什么；整页的画面可能比要的小。
+    /// What was requested; the image of a whole page may be smaller.
     pub want: Want,
-    /// 画面的宽度。
+    /// The width of the image.
     pub width: u32,
-    /// 画面的高度。
+    /// The height of the image.
     pub height: u32,
-    /// 每像素 4 字节，顺序是蓝、绿、红、透明度。
+    /// 4 bytes per pixel, in the order blue, green, red, alpha.
     pub bgra: Vec<u8>,
 }
 
-/// 后台线程做好的东西。
+/// Something the background thread has finished.
 pub enum Ready {
-    /// 一页的画面。
+    /// The image of a page.
     Image(Bitmap),
-    /// 一页（从 0 开始）的文字和链接。
+    /// The text and links of a page (counted from 0).
     Text(usize, PageText),
-    /// 文档自带的目录，可能是空的。空闲时给一次。
+    /// The document's own outline, possibly empty. Sent once, when idle.
     Outline(Vec<Entry>),
 }
 
 #[derive(Default)]
 struct Wanted {
-    /// 还要渲染的，先要的在前。
+    /// What is still to be rendered, earliest request first.
     pages: Vec<Want>,
-    /// 没有要渲染的页时，读出所有页的文字。
+    /// Read the text of all pages when there are none to render.
     text: bool,
     closed: bool,
 }
 
 type Shared = Arc<(Mutex<Wanted>, Condvar)>;
 
-/// 打开着的 PDF。
+/// An open PDF.
 pub struct Document {
     shared: Shared,
     pages: Vec<(f32, f32)>,
 }
 
 impl Document {
-    /// 打开。会等到读出页数为止，不要在界面线程上调用。之后每做好一页就在后台线程上调用 `done`；
-    /// 渲染过的页会接着给出文字。
+    /// Opens a PDF. Blocks until the page count is known, so don't call it on the UI thread. After that, `done` is
+    /// called on the background thread for each finished page; the text of a rendered page follows.
     pub fn open(bytes: Vec<u8>, done: impl Fn(Ready) + Send + 'static) -> Result<Document, String> {
         let shared = Shared::default();
         let (opened, wait) = channel();
@@ -99,23 +101,23 @@ impl Document {
                 move || run(bytes, &shared, &opened, &done)
             })
             .map_err(|e| e.to_string())?;
-        // 线程崩溃时通道会断开
+        // The channel is closed if the thread panics
         let pages = wait.recv().unwrap_or_else(|_| Err("PDF".into()))?;
         Ok(Document { shared, pages })
     }
 
-    /// 每页的宽和高，单位是点。
+    /// The width and height of each page, in points.
     pub fn pages(&self) -> &[(f32, f32)] {
         &self.pages
     }
 
-    /// 现在需要哪些，重要的在前。以前要过、还没开始的不再渲染。
+    /// Sets what is needed now, most important first. Earlier requests that have not started are dropped.
     pub fn want(&self, pages: Vec<Want>) {
         self.shared.0.lock().unwrap().pages = pages;
         self.shared.1.notify_one();
     }
 
-    /// 要所有页的文字，搜索时用。
+    /// Requests the text of all pages, for searching.
     pub fn want_text(&self) {
         self.shared.0.lock().unwrap().text = true;
         self.shared.1.notify_one();
@@ -141,7 +143,7 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
     let _ = opened.send(Ok(pages.iter().map(|p| p.render_dimensions()).collect()));
     let mut cache = RenderCache::new();
     let reader = RefCell::new(Reader::new(&pdf));
-    // 还没有给出文字的页
+    // Pages whose text has not been sent yet
     let mut unread: Vec<bool> = vec![true; pages.len()];
     let mut outlined = false;
     let read = |index: usize, unread: &mut Vec<bool>| {
@@ -180,7 +182,7 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
         if !(w > 0. && h > 0.) {
             continue;
         }
-        // 一页有问题不影响其他页
+        // A problem with one page does not affect the others
         let drawn = catch_unwind(AssertUnwindSafe(|| draw(page, &cache, want)));
         let Ok(pixmap) = drawn else {
             cache = RenderCache::new();
@@ -195,7 +197,7 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
     }
 }
 
-/// 画一页或者一块，底色是白的。
+/// Draws a page or part of one on a white background.
 fn draw<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, want: Want) -> Pixmap {
     let (w, h) = page.render_dimensions();
     let mut scale = want.width as f32 / w;

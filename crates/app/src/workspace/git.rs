@@ -1,4 +1,4 @@
-//! 运行 Git 命令，让面板、状态栏和打开着的文件跟上。
+//! Runs Git commands and keeps the panel, the status bar and the open files up to date.
 
 use overglyph_git::{self as git, Change, Error, File, Repo, Status};
 
@@ -6,7 +6,7 @@ use super::*;
 use crate::editor::Commit;
 use crate::git::{DiffEvent, DiffView, Form, GitEvent, GitPanel, State};
 
-/// 看一眼文件夹和 Git 的关系。`allowed` 是用户允许过的仓库。
+/// Checks how the folder relates to Git. `allowed` tells which repositories the user has allowed.
 fn look(root: Option<PathBuf>, allowed: impl Fn(&Path) -> bool) -> State {
     let Some(root) = root else { return State::NoFolder };
     let Some(repo) = git::find(&root) else { return State::NoRepo };
@@ -19,7 +19,7 @@ fn look(root: Option<PathBuf>, allowed: impl Fn(&Path) -> bool) -> State {
     }
 }
 
-/// 给用户看的原因。
+/// The reason, as shown to the user.
 fn explain(error: &Error) -> String {
     match error {
         Error::NoGit => t(Msg::GitNoGit).to_owned(),
@@ -37,32 +37,32 @@ fn explain(error: &Error) -> String {
     }
 }
 
-/// 在后台运行的命令。
+/// A command to run in the background.
 type Run<T> = dyn FnOnce(&Repo, &Status, &Cancel) -> Result<T, Error> + Send;
 
-/// 要运行的一件事。
+/// A piece of work to run.
 struct Work<T> {
-    /// 面板里显示的说明。
+    /// The description shown in the panel.
     what: Msg,
-    /// 用户能不能中途停下。
+    /// Whether the user can stop it midway.
     can_stop: bool,
-    /// 先保存打开着的文件。
+    /// Save the open files first.
     save: bool,
     run: Box<Run<T>>,
 }
 
 impl Workspace {
-    /// Git 面板。
+    /// The Git panel.
     pub fn git_panel(&self) -> &Entity<GitPanel> {
         &self.git
     }
 
-    /// 对比面板。
+    /// The diff panel.
     pub fn diff(&self) -> Option<&Entity<DiffView>> {
         self.diff.as_ref()
     }
 
-    /// 在后台重新看一遍有什么变化。正在看时又要看，看完再来一次。
+    /// Checks for changes again in the background. If asked while already checking, checks once more afterwards.
     pub(super) fn refresh_git(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.git_looking, true) {
             self.git_look_again = true;
@@ -78,7 +78,7 @@ impl Workspace {
             let (root, state) = look.await;
             let _ = this.update(cx, |this, cx| {
                 this.git_looking = false;
-                // 看的时候可能已经换了项目
+                // The project may have changed in the meantime
                 let same = this.root(cx) == root.as_deref();
                 if same {
                     this.git.update(cx, |git, cx| git.set_state(state, cx));
@@ -94,7 +94,8 @@ impl Workspace {
         .detach();
     }
 
-    /// 让打开着的文件标出跟上次提交不一样的行。旧的内容只在提交变了以后重新读。
+    /// Marks the lines in open files that differ from the last commit. The old content is only read again after the
+    /// commit changes.
     pub(super) fn mark_changes(&mut self, cx: &mut Context<Self>) {
         let ready = self.git.read(cx).ready().map(|(repo, status)| (repo.clone(), status.clone()));
         for tab in self.tabs.clone() {
@@ -110,11 +111,11 @@ impl Workspace {
             if tab.read(cx).commit() == commit.as_ref() {
                 continue;
             }
-            // 先记下是哪一次，免得读的时候又来一遍
+            // Record which commit first, so this doesn't start again while reading
             tab.update(cx, |tab, cx| tab.set_committed(commit.clone(), None, cx));
             let Some((repo, commit)) = ready.as_ref().map(|(repo, _)| repo.clone()).zip(commit) else { continue };
             let Some(path) = commit.path.clone() else { continue };
-            // 不归 Git 管的（例如 `out` 里的）读不到，也就不标
+            // Files not tracked by Git (such as those in `out`) can't be read, so they get no marks
             let text = cx.background_spawn(async move { repo.committed(&path, &Cancel::default()).ok().flatten() });
             cx.spawn(async move |_, cx| {
                 let text = text.await;
@@ -130,7 +131,7 @@ impl Workspace {
         }
     }
 
-    /// 打开 Git 面板。
+    /// Opens the Git panel.
     pub(super) fn show_git(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let panel = self.git.entity_id();
         self.dock.update(cx, |dock, cx| dock.select(panel, cx));
@@ -140,7 +141,7 @@ impl Workspace {
         self.refresh_git(cx);
     }
 
-    /// 状态栏里的分支；点一下打开面板。
+    /// The branch in the status bar; click to open the panel.
     pub(super) fn git_status(&self, bar: StatusBar, cx: &App) -> StatusBar {
         let Some((_, status)) = self.git.read(cx).ready() else { return bar };
         let mut label = status.branch.clone().unwrap_or_else(|| t(Msg::GitDetached).to_owned());
@@ -153,7 +154,8 @@ impl Workspace {
         bar.left(button.on_click(|_, window, cx| window.dispatch_action(Box::new(ShowGit), cx)))
     }
 
-    /// 运行一件事；做完以后先更新面板，再交给 `then`。`then` 返回要显示的错误。
+    /// Runs a piece of work; when it is done, updates the panel first and then passes the result to `then`. `then`
+    /// returns the error to show.
     fn git_work<T: Send + 'static>(
         &mut self,
         work: Work<T>,
@@ -180,7 +182,7 @@ impl Workspace {
             let result = cx.background_spawn(async move { run(&repo, &status, &cancel) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.git.update(cx, |git, cx| git.end(None, cx));
-                // 做的时候换了项目，后面的事就和现在这个无关了
+                // If the project changed in the meantime, the rest has nothing to do with the current one
                 let same = this.git.read(cx).ready().is_some_and(|(repo, _)| repo.root == root);
                 if same && let Some(error) = then(this, result, window, cx) {
                     this.git.update(cx, |git, cx| git.end(Some(error), cx));
@@ -226,7 +228,7 @@ impl Workspace {
                         return Some(explain(&e));
                     }
                     this.git.update(cx, |git, cx| git.ask(None, window, cx));
-                    // 刚才就是因为不知道是谁，才没有提交成
+                    // The commit failed only because the author was unknown
                     cx.defer_in(window, |this, window, cx| this.git_commit(window, cx));
                     None
                 });
@@ -262,7 +264,7 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 let error = result.as_ref().err().map(explain);
                 this.git.update(cx, |git, cx| git.end(error, cx));
-                // 刚建好的，里面没有别人的设置
+                // Just created, so it contains no settings from anyone else
                 if let Ok(repo) = result {
                     this.git_allow(&repo, window, cx);
                 }
@@ -280,7 +282,7 @@ impl Workspace {
             return;
         }
         let run = Box::new(move |repo: &Repo, _: &Status, cancel: &Cancel| {
-            // 刚存过文件，再看一遍；用户没有见过的不提交
+            // Files were just saved, so check again; don't commit anything the user has not seen
             let status = repo.status(cancel)?;
             let seen = |file: &File| status.merging || chosen.iter().any(|other| other.path == file.path);
             let files: Vec<_> = status.files.iter().filter(|file| seen(file)).cloned().collect();
@@ -326,7 +328,7 @@ impl Workspace {
                 this.ask_merge(window, cx);
                 None
             }
-            // 面板会说明正在合并、该怎么做
+            // The panel explains that a merge is in progress and what to do
             Err(Error::Conflicts) => {
                 if this.git.read(cx).message(cx).is_empty() {
                     this.git.update(cx, |git, cx| git.set_message(t(Msg::GitMergeMessage), window, cx));
@@ -367,7 +369,7 @@ impl Workspace {
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 let run = Box::new(|repo: &Repo, _: &Status, cancel: &Cancel| repo.abort_merge(cancel));
-                // 先存好，没保存的修改才不会和恢复以后的内容混在一起
+                // Save first, so unsaved changes don't get mixed up with the restored content
                 let work = Work { what: Msg::GitWorking, can_stop: false, save: true, run };
                 this.git_work(work, window, cx, |this, result, window, cx| {
                     if result.is_ok() && this.git.read(cx).message(cx) == t(Msg::GitMergeMessage) {
@@ -382,7 +384,7 @@ impl Workspace {
 
     fn git_discard(&mut self, file: File, window: &mut Window, cx: &mut Context<Self>) {
         let name = display_name(&file.path);
-        // 新写的文件没有以前的样子可以恢复，移到回收站还能找回来
+        // A new file has no earlier version to restore; in the trash it can still be recovered
         let new = matches!(file.change, Change::Added | Change::Renamed);
         let detail = match file.change {
             Change::Added => Msg::GitDiscardNew,
@@ -424,14 +426,14 @@ impl Workspace {
         .detach();
     }
 
-    /// 打开着这个文件的标签；文件可能已经不在磁盘上。
+    /// The tab that has this file open; the file may no longer be on disk.
     fn find_open(&self, path: &Path, cx: &App) -> Option<Entity<Tab>> {
         self.tabs.iter().find(|tab| tab.read(cx).path.as_deref() == Some(path) && !tab.read(cx).dirty()).cloned()
     }
 
-    // ---- 对比 ----
+    // ---- Diff ----
 
-    /// 看一个文件改了什么；有冲突的，直接打开到第一处冲突。
+    /// Shows what changed in a file; one with conflicts is opened directly at the first conflict.
     fn git_show(&mut self, file: File, window: &mut Window, cx: &mut Context<Self>) {
         let Some(repo) = self.git.read(cx).ready().map(|(repo, _)| repo.clone()) else { return };
         let path = repo.root.join(&file.path);
@@ -463,12 +465,12 @@ impl Workspace {
         }
     }
 
-    /// 文件又变了，正在看的对比跟上。
+    /// The file changed again; the diff being viewed follows.
     fn refresh_diff(&mut self, cx: &mut Context<Self>) {
         let Some(diff) = &self.diff else { return };
         let Some((repo, status)) = self.git.read(cx).ready() else { return };
         let old = diff.read(cx).file();
-        // 已经提交或者改回去的，和上次提交一样
+        // Committed or changed back, so the same as the last commit
         let now = status.files.iter().find(|file| file.path == old.path);
         let file = now.cloned().unwrap_or_else(|| File { path: old.path.clone(), old: None, change: Change::Modified });
         self.load_diff(repo.clone(), file, cx);
@@ -480,7 +482,7 @@ impl Workspace {
             let file = file.clone();
             async move { repo.diff(&file, &Cancel::default()).map_err(|e| explain(&e)) }
         });
-        // 换掉上一次的：旧的晚到了也不会盖住新的
+        // Replaces the previous task, so a late old result can't overwrite the new one
         self.diff_task = cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {

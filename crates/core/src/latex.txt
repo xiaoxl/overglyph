@@ -1,4 +1,4 @@
-# 命令：名字 参数个数 说明（符号就是它自己）
+# Commands: name, number of arguments, description (for a symbol, the symbol itself)
 documentclass 1
 usepackage 1
 begin 1

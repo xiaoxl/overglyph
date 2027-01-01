@@ -1,4 +1,4 @@
-//! 一个窗口：菜单栏、侧栏、标签区、状态栏，以及打开、保存、关闭的流程。
+//! A window: menu bar, sidebar, tab area and status bar, plus the flows for opening, saving and closing.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -43,10 +43,10 @@ use crate::sidebar::{Files, FilesEvent, Folded, GoToLine, Outline, display_name}
 use crate::watch::Watch;
 use crate::web::{WebEvent, WebPanel};
 
-/// 菜单里最多列出几个主文件，别的可以在文件树里指定。
+/// The most main files listed in the menu; others can be chosen in the file tree.
 const MAX_MAINS: usize = 12;
 
-/// 停止输入多久后更新大纲。
+/// How long after typing stops to update the outline.
 const OUTLINE_DELAY: Duration = Duration::from_millis(200);
 
 mod aside;
@@ -65,7 +65,7 @@ mod settings;
 pub mod tools;
 mod wait;
 
-/// 编译到了哪一步。
+/// How far the build has got.
 #[derive(Clone, Copy, PartialEq)]
 enum BuildState {
     Idle,
@@ -74,184 +74,185 @@ enum BuildState {
     Failed,
 }
 
-/// 编译这边正在做什么。一次只做一件，保存和打字都只是说“又变了”。
+/// What the build side is doing. It does one thing at a time; saving and typing only say "it changed again".
 #[derive(Clone, Copy, PartialEq)]
 enum Work {
     Idle,
-    /// 编译存了盘的。
+    /// Building what is saved.
     Build,
-    /// 排没存盘的 LaTeX。`fresh`：正在排的就是现在的样子。
+    /// Typesetting unsaved LaTeX. `fresh`: what is being typeset is exactly the current text.
     Live {
         fresh: bool,
     },
 }
 
-/// 上次编译用了多久。
+/// How long the last build took.
 struct Spent {
     time: Duration,
-    /// 编译的是存了盘的。
+    /// The build was of the saved files.
     saved: bool,
-    /// 没有排出新的 PDF。有错误也常常排得出来。
+    /// No new PDF was produced. Even with errors, one often is.
     old: bool,
-    /// 为什么完整地编译。
+    /// Why it was a full build.
     why: Option<overglyph_tex::quicktex::Why>,
-    /// 机器忙，比平时慢得多。
+    /// The machine is busy and much slower than usual.
     slow: Option<wait::Slow>,
-    /// 没有运行 Quarto 文档里的代码。
+    /// The code in the Quarto document was not run.
     reused: bool,
 }
 
-/// 怎么保存。
+/// How to save.
 #[derive(Clone, Copy, PartialEq)]
 enum Saving {
-    /// 用户要求的，有问题就问。
+    /// Requested by the user; ask if there is a problem.
     Asked,
-    /// 存到别处。
+    /// Save to another location.
     As,
-    /// 自动的，不打扰用户；要问才能存的就先不存。
+    /// Automatic, without disturbing the user; if saving would require asking, don't save yet.
     Auto,
 }
 
-/// 要记住的东西：打开着什么。
+/// What to remember: what is open.
 struct Memory {
     files: Vec<PathBuf>,
     folder: Option<PathBuf>,
     project: Option<Project>,
 }
 
-/// 一个窗口。
+/// A window.
 pub struct Workspace {
     focus: FocusHandle,
     dock: Entity<Dock>,
     menu_bar: Entity<AppMenuBar>,
     files: Entity<Files>,
-    /// 用户指定的项目类型。
+    /// The project type chosen by the user.
     kind: Option<Kind>,
-    /// 检测到的项目类型。
+    /// The detected project type.
     detected: Kind,
     engine: Option<Engine>,
-    /// 用户指定的 LaTeX 主文件。
+    /// The main LaTeX file chosen by the user.
     entry: Option<PathBuf>,
-    /// 项目里可以当主文件的。
+    /// The files in the project that can be the main file.
     mains: Vec<PathBuf>,
-    /// 上次编译的主文件。
+    /// The main file of the last build.
     main: Option<PathBuf>,
     problems: Entity<Problems>,
-    /// 终端，最近用过的在后。
+    /// The terminals, most recently used last.
     consoles: Vec<Entity<Console>>,
-    /// 正在打开的控制台，和打开以后要运行的代码。
+    /// Consoles being opened, and the code to run once they are open.
     opening: Vec<(overglyph_terminal::program::Kind, Vec<String>)>,
-    /// 项目用的 Python 和 R，和能在终端里用的程序。
+    /// The Python and R used by the project, and the programs that can be used in the terminal.
     found: environment::Found,
     finding: Task<()>,
-    /// 正在装 Jupyter 的终端。
+    /// The terminal that is installing Jupyter.
     installing: Option<EntityId>,
-    /// 打开着的 PDF。
+    /// The open PDFs.
     pdfs: Vec<Entity<PdfView>>,
     markdown: Option<Entity<MarkdownView>>,
     plots: Option<Entity<PlotsView>>,
     web: Option<Entity<WebPanel>>,
-    /// Quarto 的实时预览。
+    /// Quarto's live preview.
     live: Option<live::Live>,
-    /// 用户渲染过的 Quarto 文件或网页，保存后自动更新它。
+    /// The Quarto file or web page the user has rendered, updated automatically after saving.
     rendered: Option<PathBuf>,
-    /// 哪些 `.qmd` 做成了 PDF，和 PDF 在哪里。PDF 开着时，保存后更新它。
+    /// Which `.qmd` files were made into PDFs, and where the PDFs are. While a PDF is open, it is updated after saving.
     rendered_pdfs: HashMap<PathBuf, PathBuf>,
-    /// 哪些文件渲染成了网页，和网页在哪里。
+    /// Which files were rendered to web pages, and where the pages are.
     made_pages: HashMap<PathBuf, PathBuf>,
-    /// 打开以后找过渲染结果的标签；每次打开只主动显示一次。
+    /// Tabs whose rendered output has been looked for since they were opened; it is shown automatically only once per
+    /// opening.
     looked: HashSet<EntityId>,
-    /// 每个文件上次看的是哪一种预览。
+    /// Which kind of preview was last viewed for each file.
     watched: HashMap<EntityId, PanelId>,
-    /// 刚才显示着哪些预览。
+    /// Which previews were showing a moment ago.
     previewed: Vec<PanelId>,
-    /// 上次让预览对齐到哪个标签的哪一行；`None` 表示接下来的滚动是预览引起的。
+    /// Which line of which tab the preview was last aligned to; `None` means the next scroll is caused by the preview.
     scrolled: Option<(EntityId, Option<usize>)>,
-    /// 上次在预览里标出了哪个标签的哪一段。
+    /// Which part of which tab was last marked in the preview.
     selected_source: Option<(EntityId, std::ops::Range<usize>)>,
     build: BuildState,
-    /// 取消最近一次编译。
+    /// Cancels the most recent build.
     cancel: Cancel,
     build_task: Task<()>,
-    /// 正在编译时又存了，编译完再来一次。
+    /// Saved again during a build, so build once more when it finishes.
     build_again: bool,
-    /// 忙的时候又写了，再排一次没存盘的。
+    /// Typed again while busy, so typeset the unsaved text once more.
     write_again: bool,
-    /// 在做什么，和这是第几件。
+    /// What is being done, and the sequence number of that work.
     work: Work,
     turn: usize,
-    /// 上次编译用了多久。
+    /// How long the last build took.
     spent: Option<Spent>,
-    /// 写到一半、所以没有更新 PDF 的地方。
+    /// The half-written place that kept the PDF from being updated.
     held: Option<overglyph_tex::quicktex::Held>,
-    /// 为什么没有边写边编译。
+    /// Why there is no live build while typing.
     blocked: Option<build::Blocked>,
-    /// 替用户先编译过一次的主文件。
+    /// Main files that have been built once on the user's behalf.
     begun: HashSet<PathBuf>,
-    /// 只能存盘以后更新 PDF 的 Quarto 文档。
+    /// Quarto documents whose PDF can only be updated after saving.
     saved_only: HashSet<PathBuf>,
-    /// 用户在等结果，编译的优先级高一点。
+    /// The user is waiting for the result, so the build gets a slightly higher priority.
     hurry: Option<host::urgency::Hurry>,
-    /// 现在这件事做了多久、机器忙不忙。
+    /// How long the current work has taken, and whether the machine is busy.
     wait: wait::Wait,
-    /// 每个主文件平时更新一次要多久。
+    /// How long an update usually takes for each main file.
     usual: HashMap<PathBuf, Duration>,
-    /// 等打字停下来。
+    /// Waits for typing to pause.
     pause: Task<()>,
-    /// 上次编译的 LaTeX 文档，里面有等着下一次的引擎。
+    /// The last LaTeX document built, holding the engine standing by for the next build.
     latex: Option<overglyph_tex::quicktex::Session>,
-    /// 排 Quarto 生成的 LaTeX；渲染时拿走，完了放回来。
+    /// Typesets the LaTeX generated by Quarto; taken out while rendering and put back afterwards.
     typesetter: Option<overglyph_quarto::engine::Typesetter>,
-    /// 刚按下右花括号，等它写进去。
+    /// A closing brace was just pressed; waiting for it to be inserted.
     closing_brace: bool,
-    /// 说过没有信任所以不自动编译了。
+    /// The user has been told that there are no automatic builds because the folder is not trusted.
     trust_explained: bool,
-    /// 问题面板是我们打开的，改好了就收起来。
+    /// We opened the problems panel, so we close it once the problems are fixed.
     opened_problems: bool,
-    /// 上次渲染哪个文件用了多久，决定保存时要不要再运行它的代码。
+    /// Which file was last rendered and how long it took, used to decide whether to run its code again on save.
     render_time: Option<(PathBuf, Duration)>,
-    /// 上次按哪个标签的哪些行去 PDF 里找过。
+    /// Which lines of which tab were last looked up in the PDF.
     synced: Option<(EntityId, std::ops::RangeInclusive<usize>)>,
-    /// 正文里上次选中的行，用来知道选择有没有变。
+    /// The lines last selected in the text, used to tell whether the selection changed.
     chosen: Option<(EntityId, std::ops::RangeInclusive<usize>)>,
     outline: Entity<Outline>,
     find: Entity<Find>,
     git: Entity<GitPanel>,
-    /// 停止正在运行的 Git 命令。
+    /// Stops the running Git command.
     git_cancel: Cancel,
-    /// 正在看有什么变化；看完还要不要再看一次。
+    /// Checking for changes right now; whether to check again afterwards.
     git_looking: bool,
     git_look_again: bool,
     diff: Option<Entity<DiffView>>,
     diff_task: Task<()>,
-    /// 补全用的标签、文献和文件。
+    /// Labels, references and files used for completion.
     library: Rc<RefCell<Library>>,
     indexing: Task<()>,
     watch: Option<Watch>,
     watching: Task<()>,
     tabs: Vec<Entity<Tab>>,
     active: Option<Entity<Tab>>,
-    /// 每个标签上次在哪一组，用来发现用户把它拖到了别处。
+    /// The group each tab was last in, used to notice when the user drags it elsewhere.
     groups: HashMap<EntityId, NodeId>,
-    /// “在旁边打开”用的标签：再打开别的就换掉它。
+    /// The tab used by "open beside": opening something else replaces it.
     side: Option<Entity<Tab>>,
     untitled: usize,
-    /// 编译前正在保存所有文件，不要每存一个就编译一次。
+    /// Saving all files before a build, so don't start a build for each one saved.
     saving_all: bool,
-    /// 用户刚点了关闭的标签，可能一次关好几个，一起问。
+    /// Tabs the user has just asked to close; there may be several at once, so ask about them together.
     asked_to_close: Vec<Entity<Tab>>,
-    /// 正在问要不要保存，不要再问一遍。
+    /// Already asking whether to save, so don't ask again.
     closing: bool,
     outline_task: Option<Task<()>>,
-    /// 上次拆出来、现在还没有全部恢复的窗口。
+    /// Windows detached last time that have not all been restored yet.
     outs: Vec<out::Waiting>,
-    /// 哪个主文件，和它编译出来的编号；没有编译过就是 `None`。
+    /// Which main file, and the numbers from building it; `None` if it has never been built.
     evidence: Option<(PathBuf, Option<Evidence>)>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Workspace {
-    /// 建一个空窗口的内容。
+    /// Creates the contents of an empty window.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let files = cx.new(Files::new);
         let outline = cx.new(Outline::new);
@@ -259,7 +260,8 @@ impl Workspace {
         let find = cx.new(|cx| Find::new(window, cx));
         let git = cx.new(|cx| GitPanel::new(window, cx));
         let side = [vec![(&files).into(), (&find).into(), (&git).into()], vec![(&outline).into()]];
-        let dock = cx.new(|cx| Dock::new(side, vec![(&problems).into()], window, cx).expect("开头的摆放是固定的"));
+        let dock =
+            cx.new(|cx| Dock::new(side, vec![(&problems).into()], window, cx).expect("the initial layout is fixed"));
         let subscriptions = vec![
             cx.subscribe_in(&files, window, Self::on_files),
             cx.subscribe_in(&outline, window, |this, _, _: &Folded, window, cx| {
@@ -288,7 +290,8 @@ impl Workspace {
                     || key.key == "}"
                     || (key.key == "]" && key.modifiers.shift && !key.modifiers.control);
                 if this.closing_brace {
-                    // 字可能已经写进去了，也可能还没有；没有的话，编辑器有变化时再看
+                    // The character may or may not have been inserted already; if not, look again when the editor
+                    // changes
                     cx.defer_in(window, |this, window, cx| this.close_environment(window, cx));
                 }
             }),
@@ -397,61 +400,61 @@ impl Workspace {
         this
     }
 
-    /// 打开着的标签。
+    /// The open tabs.
     pub fn tabs(&self) -> &[Entity<Tab>] {
         &self.tabs
     }
 
-    /// 当前标签。
+    /// The current tab.
     pub fn active(&self) -> Option<&Entity<Tab>> {
         self.active.as_ref()
     }
 
-    /// 大纲面板。
+    /// The outline panel.
     pub fn outline(&self) -> &Entity<Outline> {
         &self.outline
     }
 
-    /// 文件树面板。
+    /// The file tree panel.
     pub fn files(&self) -> &Entity<Files> {
         &self.files
     }
 
-    /// 当前项目的文件夹。
+    /// The current project's folder.
     pub fn root<'a>(&self, cx: &'a App) -> Option<&'a Path> {
         self.files.read(cx).root()
     }
 
-    /// 当前项目的类型：用户指定的，或者检测到的。
+    /// The current project's type: chosen by the user, or detected.
     pub fn kind(&self) -> Kind {
         self.kind.unwrap_or(self.detected)
     }
 
-    /// 标签区。
+    /// The tab area.
     pub fn dock(&self) -> &Entity<Dock> {
         &self.dock
     }
 
-    /// 重新读菜单内容。
+    /// Reloads the menu contents.
     pub fn reload_menu(&mut self, cx: &mut Context<Self>) {
         self.menu_bar.update(cx, |bar, cx| bar.reload(cx));
         cx.notify();
     }
 
-    /// 显示一条提示。
+    /// Shows a notification.
     pub fn notify_user(&self, kind: NotificationType, text: String, window: &mut Window, cx: &mut App) {
         window.push_notification(Notification::new().message(text).with_type(kind), cx);
     }
 
-    // ---- 打开 ----
+    // ---- Opening ----
 
-    /// 新建一个空文件。
+    /// Creates an empty file.
     pub fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.untitled += 1;
         self.add_tab(Source::New(self.untitled), None, window, cx);
     }
 
-    /// 恢复一份上次没保存的内容。
+    /// Recovers content that was not saved last time.
     pub fn restore(&mut self, draft: overglyph_core::recovery::Draft, window: &mut Window, cx: &mut Context<Self>) {
         if draft.path.is_none() {
             self.untitled += 1;
@@ -459,14 +462,15 @@ impl Workspace {
         self.add_tab(Source::Draft(draft, self.untitled), None, window, cx);
     }
 
-    /// 打开一个项目，代替现在的。返回有没有打开；用户不想关掉没保存的文件时不打开。
+    /// Opens a project in place of the current one. Returns whether it was opened; it is not if the user doesn't want
+    /// to close unsaved files.
     pub fn open_folder(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         let old = self.root(cx).map(Path::to_owned);
         if old.as_ref() == Some(&path) {
             return Task::ready(true);
         }
         let before = self.memory(cx);
-        // 还没有项目时打开的文件留着
+        // Files opened while there was no project stay open
         let tabs = if old.is_some() { self.tabs.clone() } else { vec![] };
         let closed = if tabs.is_empty() { Task::ready(true) } else { self.close(tabs, window, cx) };
         cx.spawn_in(window, async move |this, cx| {
@@ -474,7 +478,7 @@ impl Workspace {
                 return false;
             }
             let files = this.update_in(cx, |this, window, cx| {
-                // 关标签时会记成一个都没打开
+                // Closing the tabs would be remembered as nothing being open
                 this.store(before, window, cx);
                 this.enter(path, window, cx)
             });
@@ -485,7 +489,7 @@ impl Workspace {
                 return false;
             };
             opened.await;
-            // 不等用户回答，后面的文件先打开
+            // Don't wait for the user's answer; open the files that follow first
             let _ = this.update_in(cx, |this, window, cx| {
                 this.files_restored(window, cx);
                 this.welcome_folder(window, cx);
@@ -494,7 +498,7 @@ impl Workspace {
         })
     }
 
-    /// 换成这个项目，返回它上次打开着的文件。
+    /// Switches to this project and returns the files it had open last time.
     fn enter(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Vec<PathBuf> {
         let project = cx.global::<Session>().project(&path).cloned().unwrap_or_else(|| Project::new(path.clone()));
         self.kind = project.kind;
@@ -540,12 +544,13 @@ impl Workspace {
         files
     }
 
-    /// 打开一些文件或文件夹。已经打开的文件只切过去；第一个文件夹是项目，其余的是参考。
+    /// Opens some files or folders. Files already open are just switched to; the first folder is the project and the
+    /// rest are references.
     pub fn open_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         self.open(paths, false, window, cx).detach();
     }
 
-    /// `beside`：在旁边打开，当前标签不变。
+    /// `beside`: open beside the current tab, which stays current.
     fn open(&mut self, paths: Vec<PathBuf>, beside: bool, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
             let mut project = false;
@@ -599,7 +604,7 @@ impl Workspace {
             }
             return self.raise(&tab, cx);
         }
-        // 参考文件只读，别的窗口里打开着也没关系
+        // Reference files are read-only, so it doesn't matter if another window has them open
         if !self.is_reference(&path, cx) && focus_in_other_window(&path, window, cx) {
             return;
         }
@@ -629,7 +634,7 @@ impl Workspace {
         }
     }
 
-    /// 这个文件所在的标签。
+    /// The tab holding this file.
     pub fn find(&self, path: &Path, cx: &App) -> Option<Entity<Tab>> {
         let same = |other: &Path| {
             other == path || matches!((other.canonicalize(), path.canonicalize()), (Ok(a), Ok(b)) if a == b)
@@ -637,12 +642,12 @@ impl Workspace {
         self.tabs.iter().find(|tab| tab.read(cx).path.as_deref().is_some_and(same)).cloned()
     }
 
-    /// 打开文件并跳到一行（从 0 开始）。
+    /// Opens a file and jumps to a line (starting from 0).
     pub fn go_to(&mut self, path: PathBuf, line: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.go_to_part(path, line, 0..0, window, cx);
     }
 
-    /// 打开文件，选中一行（从 0 开始）里的一段字节。
+    /// Opens a file and selects a range of bytes within a line (starting from 0).
     fn go_to_part(
         &mut self,
         path: PathBuf,
@@ -667,7 +672,7 @@ impl Workspace {
                     let editor = tab.read(cx).editor.clone();
                     editor.update(cx, |e, cx| {
                         let (start, len) = (e.cursor(), e.text().len());
-                        // 搜索以后可能又改过
+                        // It may have been edited since the search
                         let part = (start + part.start).min(len)..(start + part.end).min(len);
                         if !part.is_empty()
                             && e.text().is_char_boundary(part.start)
@@ -682,18 +687,18 @@ impl Workspace {
         .detach();
     }
 
-    /// 打开命令面板；已经开着对话框就不管。
+    /// Opens the command palette; does nothing if a dialog is already open.
     pub fn show_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<CommandState>> {
         (!window.has_active_dialog(cx)).then(|| crate::palette::open(window, cx).1)
     }
 
-    /// 切到一个标签。
+    /// Switches to a tab.
     pub fn show(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
         self.dock.update(cx, |dock, cx| dock.focus(tab.entity_id(), window, cx));
         self.activate(tab.clone(), window, cx);
     }
 
-    /// 建一个标签，放在 `after` 后面；没有给就放在当前标签后面。
+    /// Creates a tab and puts it after `after`, or after the current tab if that is not given.
     fn add_tab(
         &mut self,
         source: Source,
@@ -706,7 +711,7 @@ impl Workspace {
         self.classify(&tab, cx);
         self._subscriptions.push(cx.subscribe_in(&tab, window, |this, tab, event, window, cx| match event {
             TabEvent::Focused => this.activate(tab.clone(), window, cx),
-            // 别的组里露出一个标签（例如拆分以后），不影响当前标签
+            // A tab was revealed in another group (after a split, for example); the current tab is not affected
             TabEvent::Shown => {
                 let group = |tab: &Entity<Tab>| this.node_of(tab, cx);
                 if this.active.as_ref().and_then(group).is_none_or(|node| group(tab) == Some(node)) {
@@ -723,7 +728,7 @@ impl Workspace {
             }
             TabEvent::Typed => {
                 host::urgency::typed();
-                // 停下来会重新看
+                // It is checked again once typing pauses
                 this.held = None;
                 if this.active.as_ref() == Some(tab) {
                     this.build_after_pause(window, cx);
@@ -745,7 +750,8 @@ impl Workspace {
             TabEvent::AutoSave => this.auto_save(tab, window, cx),
             TabEvent::AllowEdit => this.allow_edit(tab, window, cx),
         }));
-        // 状态栏的行列；光标闪烁也会触发，但那时窗口本来就要重画
+        // For the line and column in the status bar; the blinking cursor triggers this too, but the window has to be
+        // redrawn then anyway
         let editor = tab.read(cx).editor.clone();
         self._subscriptions.push(cx.observe_in(&editor, window, {
             let tab = tab.downgrade();
@@ -755,11 +761,12 @@ impl Workspace {
                     if this.held.is_some() {
                         this.show_held(cx);
                     }
-                    // 在正文里另选了一处，预览那边标过来的就过时了
+                    // Something else was selected in the text, so what the preview marked here is out of date
                     let selected = tab.read(cx).selected_lines(cx).map(|lines| (tab.entity_id(), lines));
                     if this.chosen != selected {
                         if selected.is_some() && !tab.read(cx).marks().is_empty() {
-                            tab.update(cx, |tab, cx| tab.mark(vec![], window, cx)); // 只清掉，不滚动
+                            // Only clear the marks, don't scroll
+                            tab.update(cx, |tab, cx| tab.mark(vec![], window, cx));
                         }
                         this.chosen = selected;
                     }
@@ -780,13 +787,13 @@ impl Workspace {
         tab
     }
 
-    // ---- 在旁边打开 ----
+    // ---- Opening beside ----
 
     fn node_of(&self, tab: &Entity<Tab>, cx: &App) -> Option<NodeId> {
         self.dock.read(cx).group_of(tab.entity_id(), cx).map(|group| group.node)
     }
 
-    /// 旁边那个标签；它已经关掉，或者和正在编辑的合到一组时没有。
+    /// The tab on the side; `None` if it has been closed or merged into the same group as the one being edited.
     fn side(&self, cx: &App) -> Option<Entity<Tab>> {
         let side = self.side.as_ref().filter(|side| self.tabs.contains(side))?;
         let apart = self.active.as_ref().is_none_or(|a| a == side || self.node_of(a, cx) != self.node_of(side, cx));
@@ -801,11 +808,11 @@ impl Workspace {
         }
     }
 
-    /// 已经打开的标签改到旁边显示；本来就在另一组的，留在原处。
+    /// Moves a tab that is already open to the side; if it is already in another group, it stays where it is.
     fn show_beside(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(writing) = self.active.clone() else { return self.show(tab, window, cx) };
         if *tab == writing {
-            // 这一组只有它自己时，已经没有别的可以并排看
+            // If it is alone in its group, there is nothing left to view side by side
             if self.dock.read(cx).group_of(tab.entity_id(), cx).is_some_and(|group| group.panels.len() > 1) {
                 self.split(Beside::Right, window, cx);
             }
@@ -817,7 +824,8 @@ impl Workspace {
         }
     }
 
-    /// 把标签放到旁边，换掉那里原来的（改过的留着），再回到正在写的标签。
+    /// Puts a tab on the side, replacing the one that was there (kept if it has been modified), then returns to the tab
+    /// being written in.
     fn place_beside(
         &mut self,
         tab: &Entity<Tab>,
@@ -828,7 +836,7 @@ impl Workspace {
     ) {
         let old = old.filter(|old| old != tab);
         let id = tab.entity_id();
-        // 右边已经有预览，再分一栏就太窄了
+        // There is already a preview on the right; another column would be too narrow
         let below = self.dock.read(cx).group_in(Zone::Preview, cx).is_some();
         let beside = if below { Beside::Below } else { Beside::Right };
         match &old {
@@ -838,7 +846,7 @@ impl Workspace {
         }
         self.side = Some(tab.clone());
         let old = old.filter(|old| !old.read(cx).dirty() && !old.read(cx).allowed);
-        // 正在看的就是旁边那个：焦点跟到新的标签
+        // The tab being viewed is the one on the side: focus follows to the new tab
         let stay = old.as_ref() != Some(writing) && self.node_of(tab, cx) != self.node_of(writing, cx);
         self.show(if stay { writing } else { tab }, window, cx);
         if let Some(old) = old {
@@ -846,7 +854,7 @@ impl Workspace {
         }
     }
 
-    // ---- 项目和参考 ----
+    // ---- Projects and references ----
 
     fn on_files(&mut self, from: &Entity<Files>, event: &FilesEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
@@ -865,7 +873,7 @@ impl Workspace {
             FilesEvent::CopyPath(path) => cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string())),
             FilesEvent::Listed => self.update_watch(cx),
             FilesEvent::Open(path) => {
-                // 旁边已经开着参考时，接着在那里看
+                // If a reference is already open on the side, keep viewing them there
                 let beside = self.is_reference(path, cx) && self.side(cx).is_some();
                 self.open(vec![path.clone()], beside, window, cx).detach();
             }
@@ -892,7 +900,7 @@ impl Workspace {
         self.dock.update(cx, |dock, cx| dock.select(files, cx));
     }
 
-    /// 把文件夹加进参考；混在里面的文件直接打开。
+    /// Adds folders to the references; files mixed in with them are simply opened.
     pub fn add_references(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.root(cx).map(Path::to_owned) else {
             return self.notify_user(NotificationType::Info, t(Msg::NoticeNoProject).to_owned(), window, cx);
@@ -941,7 +949,7 @@ impl Workspace {
         .detach();
     }
 
-    /// 有项目时，项目以外的文件都是参考。
+    /// When there is a project, every file outside it is a reference.
     fn is_reference(&self, path: &Path, cx: &App) -> bool {
         let settings = cx.global::<Session>().settings_file();
         settings != Some(path) && self.root(cx).is_some_and(|root| !project::contains(root, path))
@@ -953,7 +961,7 @@ impl Workspace {
     }
 
     fn allow_edit(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
-        // 别的窗口里已经能改，就到那里去改，免得两边互相覆盖
+        // If it can already be edited in another window, edit it there, so the two don't overwrite each other
         if tab.read(cx).path.clone().is_some_and(|path| focus_in_other_window(&path, window, cx)) {
             return;
         }
@@ -971,7 +979,7 @@ impl Workspace {
         self.refresh_git(cx);
     }
 
-    /// 重新看看是什么项目。
+    /// Checks again what kind of project this is.
     fn detect(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root(cx).map(Path::to_owned) else { return };
         let work = cx.background_spawn({
@@ -981,7 +989,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let (kind, mains) = work.await;
             let _ = this.update(cx, |this, cx| {
-                // 等的时候可能已经换了项目
+                // The project may have been switched while waiting
                 if this.root(cx) == Some(&root) && (this.detected != kind || this.mains != mains) {
                     (this.detected, this.mains) = (kind, mains);
                     cx.notify();
@@ -991,14 +999,14 @@ impl Workspace {
         .detach();
     }
 
-    /// 指定项目类型；`None` 是自动检测。
+    /// Sets the project type; `None` means detect it automatically.
     pub fn set_kind(&mut self, kind: Option<Kind>, window: &mut Window, cx: &mut Context<Self>) {
         self.kind = kind;
         self.remember(window, cx);
         cx.notify();
     }
 
-    /// 指定 LaTeX 主文件；`None` 是看正在写哪个。
+    /// Sets the main LaTeX file; `None` means it depends on which file is being written.
     pub fn set_entry(&mut self, entry: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         self.entry = entry;
         self.update_library(cx);
@@ -1006,7 +1014,7 @@ impl Workspace {
         cx.notify();
     }
 
-    // ---- 编译 ----
+    // ---- Building ----
 
     fn active_is_reference(&self, cx: &App) -> bool {
         self.active.as_ref().is_some_and(|tab| tab.read(cx).reference)
@@ -1037,7 +1045,7 @@ impl Workspace {
             if dock.is_shown(id, cx) {
                 dock.set_open(Edge::Bottom, false, cx);
             } else {
-                // 那里可能正显示着终端
+                // A terminal may be showing there
                 dock.set_open(Edge::Bottom, true, cx);
                 dock.select(id, cx);
             }
@@ -1046,17 +1054,18 @@ impl Workspace {
 
     // ---- PDF ----
 
-    /// 打开着的 PDF。
+    /// The open PDFs.
     pub fn pdfs(&self) -> &[Entity<PdfView>] {
         &self.pdfs
     }
 
-    /// 问题面板。
+    /// The problems panel.
     pub fn problems(&self) -> &Entity<Problems> {
         &self.problems
     }
 
-    /// 显示 PDF；已经打开的重新读。放在正在写的文件旁边，不抢焦点。
+    /// Shows a PDF, reloading it if it is already open. It goes beside the file being written and does not take the
+    /// focus.
     fn show_pdf(
         &mut self,
         path: PathBuf,
@@ -1076,7 +1085,7 @@ impl Workspace {
         self.place_aside(&pdf, window, cx);
     }
 
-    /// 光标在正文的哪里。关掉了同步就不管。
+    /// Where the cursor is in the text. `None` when sync is turned off.
     fn writing_at(&self, cx: &App) -> Option<Writing> {
         let tab = self.active.as_ref().filter(|_| cx.global::<Session>().settings().sync)?.read(cx);
         let editor = tab.editor.read(cx);
@@ -1098,7 +1107,7 @@ impl Workspace {
         }
     }
 
-    /// 在打开着的源码里标出这些行（从 1 开始）。
+    /// Marks these lines (starting from 1) in the open source files.
     fn mark_sources(&mut self, files: &[(PathBuf, Vec<usize>)], window: &mut Window, cx: &mut Context<Self>) {
         let mut marks: HashMap<EntityId, Vec<usize>> = HashMap::new();
         for (path, lines) in files {
@@ -1113,7 +1122,8 @@ impl Workspace {
         }
     }
 
-    /// 选中正文时，在 PDF 上标出对应的行。每次光标闪烁也会来，所以没有变化就马上返回。
+    /// Marks the matching lines in the PDF when text is selected. This is also called on every cursor blink, so it
+    /// returns right away if nothing changed.
     fn sync_selection(&mut self, tab: &Entity<Tab>, cx: &mut Context<Self>) {
         if self.pdfs.is_empty() || !cx.global::<Session>().settings().sync {
             return;
@@ -1133,18 +1143,18 @@ impl Workspace {
         self.synced = selected;
     }
 
-    /// 在 PDF 里找到光标所在的行。
+    /// Finds the cursor's line in the PDF.
     fn show_in_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active.clone() else { return };
         let line = tab.read(cx).editor.read(cx).cursor_position().line as usize + 1;
         let path = tab.read(cx).path.clone();
-        // 网页预览和 PDF 可能同时开着
+        // The web preview and the PDF may be open at the same time
         let in_web = self.show_in_live(&tab, line, cx);
         for pdf in self.pdfs.clone() {
             let spot = pdf.read(cx).sync().and_then(|sync| sync.nearest(path.as_deref()?, line));
             if let Some(spot) = spot {
                 let id = pdf.entity_id();
-                // PDF 和正文在同一组时，切过去才看得到
+                // When the PDF is in the same group as the text, it is only visible after switching to it
                 self.dock.update(cx, |dock, cx| dock.select(id, cx));
                 return pdf.update(cx, |pdf, cx| pdf.mark(vec![spot], true, cx));
             }
@@ -1174,14 +1184,14 @@ impl Workspace {
         self.selected_source = None;
     }
 
-    /// 什么时候自动编译：保存时，写的时候。
+    /// When to build automatically: on save, and while typing.
     fn build_when(&mut self, saving: bool, typing: bool, window: &mut Window, cx: &mut Context<Self>) {
-        // 不自动编译时，别的设置留着
+        // When automatic builds are off, leave the other settings alone
         let keys = if saving { &[Key::AutoBuild, Key::LatexLive, Key::LatexStandby][..] } else { &[Key::AutoBuild] };
         let change = |s: &mut Settings| {
             s.auto_build = saving;
             if saving {
-                // 边写边编译要靠等着的引擎；关掉它不影响加速
+                // Building while typing depends on the standby engine; turning it off does not affect the speedup
                 (s.latex_live, s.latex_standby) = (typing, s.latex_standby || typing);
             }
         };
@@ -1192,7 +1202,7 @@ impl Workspace {
         self.change_settings(&[Key::AutoClose], |s| s.auto_close = !s.auto_close, window, cx);
     }
 
-    /// 标签被拖到另一组以后，让它成为当前标签，可以接着编辑。
+    /// After a tab is dragged to another group, makes it the current tab so that editing can continue.
     fn follow_moved_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let groups = self.tabs.iter().filter_map(|tab| Some((tab.entity_id(), self.node_of(tab, cx)?))).collect();
         let old = std::mem::replace(&mut self.groups, groups);
@@ -1210,7 +1220,7 @@ impl Workspace {
             self.active = Some(tab);
             self.update_outline(Duration::ZERO, cx);
             self.update_markdown(window, cx);
-            // 分区正在换标签，等它换完
+            // The dock is in the middle of switching tabs; wait until it is done
             cx.defer_in(window, |this, window, cx| {
                 this.follow_live(window, cx);
                 this.mark_live(cx);
@@ -1233,7 +1243,7 @@ impl Workspace {
         }));
     }
 
-    /// 记住打开着的项目和文件，下次启动时恢复。
+    /// Remembers the open project and files, to restore them at the next start.
     fn remember(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let memory = self.memory(cx);
         self.store(memory, window, cx);
@@ -1277,18 +1287,19 @@ impl Workspace {
         }
     }
 
-    // ---- 保存 ----
+    // ---- Saving ----
 
-    /// 保存一个标签；`save_as` 或者还没有名字时先问存在哪里。返回有没有存好。
+    /// Saves a tab; with `save_as`, or if it has no name yet, asks where to save first. Returns whether it was saved.
     pub fn save(&mut self, tab: Entity<Tab>, save_as: bool, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         cx.spawn_in(window, async move |this, cx| {
-            // 出错只可能是窗口已经关了
+            // The only possible error is that the window has been closed
             let how = if save_as { Saving::As } else { Saving::Asked };
             Self::save_steps(&this, &tab, how, cx).await.unwrap_or(false)
         })
     }
 
-    /// 自动保存：只存有名字、改过、磁盘上也没有被别人改过的。
+    /// Auto-saves: only files that have a name, have been modified, and have not been changed on disk by something
+    /// else.
     fn auto_save(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
         let ready = {
             let tab = tab.read(cx);
@@ -1320,7 +1331,7 @@ impl Workspace {
         let (old, stamp, name) = tab.read_with(cx, |tab, _| (tab.path.clone(), tab.stamp, tab.name()));
         let path = match old.clone().filter(|_| how != Saving::As) {
             Some(path) => {
-                // 磁盘上的文件和我们上次见到的不同，就先问
+                // If the file on disk differs from what we last saw, ask first
                 let checked = cx.background_spawn({
                     let path = path.clone();
                     async move {
@@ -1330,10 +1341,11 @@ impl Workspace {
                         }
                     }
                 });
-                // 查不了就不拦：真有问题的话，下面写文件也会失败并报告
+                // If the check fails, don't block: if something is really wrong, writing the file below will fail and
+                // report it too
                 if checked.await.unwrap_or(false) {
                     if how == Saving::Auto {
-                        // 提示用户，等用户自己决定
+                        // Tell the user and let them decide
                         this.update_in(cx, |this, window, cx| this.check_disk(true, window, cx))?;
                         return Ok(false);
                     }
@@ -1374,13 +1386,13 @@ impl Workspace {
                     tab.update(cx, |tab, cx| {
                         tab.save_failed = false;
                         tab.saved(path.clone(), text, stamp, cx);
-                        // 存的时候又改了
+                        // It was modified again while saving
                         if tab.dirty() {
                             tab.save_later(cx);
                         }
                     });
                     if old.as_ref() != Some(&path) {
-                        // 用户自己选的位置，在项目以外也接着改
+                        // The user chose this location, so it stays editable even outside the project
                         tab.update(cx, |tab, _| tab.allowed = true);
                         this.classify(tab, cx);
                         this.refresh_files(cx);
@@ -1399,7 +1411,7 @@ impl Workspace {
                         !settings && cx.global::<Session>().settings().auto_build && !this.saving_all && !this.closing;
                     let shown = this.live_covers(&path) && !this.wants_pdf(&path, cx);
                     if auto && this.builds_on_save(&path) && !shown && !tab.read(cx).reference {
-                        // 自动保存只管存，LaTeX 和 Quarto 的 PDF 由边写边编译来更新
+                        // Auto-save only saves; PDFs from LaTeX and Quarto are updated by the live build while typing
                         if how == Saving::Auto && (is_tex_source(&path) || this.updates_quarto(&path, cx)) {
                             this.build_after_pause(window, cx);
                         } else {
@@ -1420,7 +1432,7 @@ impl Workspace {
         })
     }
 
-    /// 问存在哪里。覆盖已有文件时由系统的窗口确认。
+    /// Asks where to save. The system dialog confirms overwriting an existing file.
     async fn ask_path(
         this: &WeakEntity<Self>,
         tab: &Entity<Tab>,
@@ -1441,7 +1453,7 @@ impl Workspace {
             }
             _ => return Ok(None),
         };
-        // 两个标签写同一个文件，后存的会盖掉先存的
+        // If two tabs write the same file, the later save overwrites the earlier one
         let taken = this.update_in(cx, |this, window, cx| {
             let other = this.find(&path, cx).is_some_and(|other| other != *tab) || in_other_window(&path, window, cx);
             if other {
@@ -1458,9 +1470,10 @@ impl Workspace {
         self.notify_user(NotificationType::Error, text, window, cx);
     }
 
-    /// 看看打开着的文件有没有被别的程序改过。`tell` 是重新读取以后要不要告诉用户。
+    /// Checks whether open files have been changed by other programs. `tell` is whether to tell the user after
+    /// reloading.
     fn check_disk(&mut self, tell: bool, window: &mut Window, cx: &mut Context<Self>) {
-        // 可能刚建好 `.venv`，或者改了 `.overglyph.toml`
+        // A `.venv` may have just been created, or `.overglyph.toml` changed
         self.find_programs(window, cx);
         let watched: Vec<_> = self
             .tabs
@@ -1473,7 +1486,7 @@ impl Workspace {
             for (tab, path, stamp) in watched {
                 match file::changed(&path, &stamp) {
                     Ok(Change::Deleted) => found.push((tab, stamp, None)),
-                    // 正在被写、读到一半的内容可能不是文本，下次再看
+                    // A file read halfway through being written may not be text; look again next time
                     Ok(Change::Modified) => {
                         if let Ok(loaded) = file::load(&path) {
                             found.push((tab, stamp, Some(loaded)));
@@ -1492,13 +1505,13 @@ impl Workspace {
                         let t = tab.read(cx);
                         (t.stamp, t.dirty(), t.saving, t.conflict, t.name())
                     };
-                    // 查的时候刚好保存了，结果就过时了
+                    // It was saved during the check, so the result is out of date
                     if current != Some(stamp) || saving || !this.tabs.contains(&tab) {
                         continue;
                     }
                     let locked = tab.read(cx).locked();
                     let msg = match loaded {
-                        // 只是参考，不用我们替它存回去
+                        // It is only a reference; we don't need to save it back
                         None if locked => {
                             tab.update(cx, |tab, _| tab.stamp = None);
                             Msg::NoticeReferenceDeleted
@@ -1530,9 +1543,9 @@ impl Workspace {
         .detach();
     }
 
-    // ---- 关闭 ----
+    // ---- Closing ----
 
-    /// 关掉一些标签，有没保存的先问。返回是不是都关了。
+    /// Closes some tabs, asking first if any are unsaved. Returns whether all were closed.
     pub fn close(&mut self, tabs: Vec<Entity<Tab>>, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         if self.closing {
             return Task::ready(false);
@@ -1599,7 +1612,7 @@ impl Workspace {
             self.dock.update(cx, |dock, cx| dock.remove(tab.entity_id(), cx));
         }
         if self.active.is_none() {
-            // 接着看同一组里露出来的那个；那一组没有了，就看别的组
+            // Show the tab revealed in the same group next; if that group is gone, look at other groups
             let groups = self.dock.read(cx).groups(cx);
             let shown = groups.iter().filter(|group| group.zone == Zone::Edit);
             let shown = shown.min_by_key(|group| (Some(group.node) != node, group.out)).and_then(|group| group.shown);
@@ -1616,10 +1629,11 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 用户要关窗口：没有没保存的就让它关，否则先问，问完自己关。
+    /// The user wants to close the window: let it close if nothing is unsaved, otherwise ask first and close it
+    /// ourselves afterwards.
     fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.tabs.iter().any(|tab| tab.read(cx).dirty()) {
-            // 拆出来的窗口可能刚移动过
+            // A detached window may have just been moved
             self.remember(window, cx);
             return true;
         }
@@ -1627,9 +1641,9 @@ impl Workspace {
         false
     }
 
-    /// 处理完没保存的内容后关掉窗口。返回有没有关。
+    /// Closes the window after dealing with unsaved content. Returns whether it was closed.
     pub fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
-        // 只处理没保存的：其他标签留着，下次启动时还要打开
+        // Only deal with the unsaved ones: the other tabs stay, to be reopened at the next start
         let dirty = self.tabs.iter().filter(|tab| tab.read(cx).dirty()).cloned().collect();
         let before = self.memory(cx);
         let closed = self.close(dirty, window, cx);
@@ -1645,7 +1659,7 @@ impl Workspace {
         })
     }
 
-    // ---- 命令 ----
+    // ---- Commands ----
 
     fn ask_open(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
         let directories = ask != Ask::Files;
@@ -1690,8 +1704,9 @@ impl Workspace {
         self.show(&tab, window, cx);
     }
 
-    /// 写完 `\begin{…}` 的右括号，补上 `\end`，光标停在中间。右括号可能是编辑器先补好、这时只是跳过去的，
-    /// 所以看按键，不看内容有没有变。
+    /// After the closing brace of `\begin{…}` is typed, adds `\end` and leaves the cursor in between. The editor may
+    /// have already added the brace, so that typing it only moves past it; that is why we look at the key press and not
+    /// at whether the text changed.
     fn close_environment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.closing_brace || !cx.global::<Session>().settings().auto_close {
             return;
@@ -1741,10 +1756,10 @@ impl Workspace {
         self.change_settings(&[Key::Language], |s| s.language = language, window, cx);
     }
 
-    /// 重建菜单，让所有窗口跟上。
+    /// Rebuilds the menus and brings all windows up to date.
     fn refresh_menus(&self, cx: &mut Context<Self>) {
         set_menus(cx);
-        // 更新途中不能再更新自己，等这一步做完
+        // We can't update ourselves again during an update, so wait until this step is done
         cx.defer(|cx| {
             for (_, workspace) in cx.global::<Session>().windows.clone() {
                 let _ = workspace.update(cx, |w, cx| w.reload_menu(cx));
@@ -1777,7 +1792,8 @@ impl Workspace {
         bar.when(self.root(cx).is_some(), |bar| bar.right(self.kind_button(cx)))
     }
 
-    /// 编译到哪一步，有几个问题。正在编译时点一下停止，之后点一下看问题。
+    /// How far the build has got and how many problems there are. Clicking stops a running build; afterwards, clicking
+    /// shows the problems.
     fn build_status(&self, bar: StatusBar, cx: &mut Context<Self>) -> StatusBar {
         let bar = match &self.blocked {
             Some(blocked) if self.build != BuildState::Running => {
@@ -1822,7 +1838,7 @@ impl Workspace {
         bar.left(held.text_color(cx.theme().warning).on_click(go))
     }
 
-    /// 用了多久、为什么完整地编译、有几个问题。
+    /// How long it took, why it was a full build, and how many problems there are.
     fn build_label(&self, plain: &str, cx: &App) -> String {
         let label = self.spent.as_ref().map_or_else(|| plain.to_owned(), Spent::label);
         let problems = self.problems.read(cx);
@@ -1830,18 +1846,18 @@ impl Workspace {
         counts.iter().filter(|(n, _)| *n > 0).fold(label, |l, (n, sign)| format!("{l}  {sign} {n}"))
     }
 
-    /// 没有边写边编译时，状态栏里怎么说。给测试用。
+    /// What the status bar says when there is no live build while typing. For tests.
     pub fn live_note(&self) -> Option<String> {
         self.blocked.as_ref().map(build::Blocked::label)
     }
 
-    /// 状态栏里关于编译的话：结果，和没写完的提示。给测试用。
+    /// What the status bar says about the build: the result, and the note about unfinished text. For tests.
     pub fn build_notes(&self, cx: &App) -> (String, Option<String>) {
         let held = self.held.as_ref().filter(|held| !self.is_writing_at(held, cx));
         (self.build_label("", cx), held.map(held_label))
     }
 
-    /// 光标还在没写完的那一段里，就不提示。
+    /// Whether the cursor is still in the unfinished passage, in which case no note is shown.
     fn is_writing_at(&self, held: &overglyph_tex::quicktex::Held, cx: &App) -> bool {
         let Some(tab) = self.active.as_ref().map(|tab| tab.read(cx)) else { return false };
         if tab.path.as_ref() != Some(&held.file) {
@@ -1850,16 +1866,16 @@ impl Workspace {
         let editor = tab.editor.read(cx);
         let (text, cursor) = (editor.text(), editor.cursor_position().line as usize);
         let (first, last) = (cursor.min(held.line - 1), cursor.max(held.line - 1));
-        // 太远了不用一行行看
+        // If it is too far away, there is no need to check line by line
         last - first < 200 && (first..=last).all(|line| !text.slice_line(line).to_string().trim().is_empty())
     }
 
-    /// 右下角的项目类型，点开可以改。
+    /// The project type in the bottom right corner; click it to change it.
     fn kind_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (chosen, detected, this) = (self.kind, self.detected, cx.weak_entity());
         let (latex, engine) = (self.kind() == Kind::Latex, self.engine);
         let label = fill(t(Msg::ProjectLabel), &[("kind", &kind_name(self.kind()))]);
-        // 指定的已经删了，就和没指定一样
+        // If the chosen file has been deleted, treat it as not chosen
         let entry = self.entry.clone().filter(|entry| latex && entry.is_file());
         let main = entry.clone().or(self.main.clone()).filter(|_| latex);
         let label = main.map_or(label.clone(), |main| format!("{label} · {}", display_name(&main)));
@@ -1896,7 +1912,7 @@ impl Workspace {
                     let name = path.strip_prefix(&root).unwrap_or(path).display().to_string();
                     menu.item(main(fill(t(Msg::ProjectMain), &[("name", &name)]), Some(path.clone())))
                 });
-                // 再点一次已经选中的，就回到默认
+                // Clicking the one already selected goes back to the default
                 Engine::ALL.into_iter().fold(menu.separator(), |menu, other| {
                     let this = this.clone();
                     let choice = (engine != Some(other)).then_some(other);
@@ -1915,7 +1931,7 @@ impl Workspace {
     fn document_status(bar: StatusBar, tab: &Tab, cx: &App) -> StatusBar {
         let editor = tab.editor.read(cx);
         let at = editor.cursor_position();
-        // 按字数算列：一个汉字是一列
+        // Columns are counted in characters: one Chinese character is one column
         let start = editor.text().position_to_offset(&Position::new(at.line, 0));
         let column = editor.text().slice(start..editor.cursor()).chars().count() + 1;
         let position = fill(t(Msg::StatusPosition), &[("line", &(at.line + 1)), ("column", &column)]);
@@ -1927,7 +1943,7 @@ impl Workspace {
     }
 }
 
-/// 哪里没有写完。
+/// Where the text is unfinished.
 fn held_label(held: &overglyph_tex::quicktex::Held) -> String {
     match &held.open {
         Some(what) => fill(t(Msg::StatusOpen), &[("line", &held.line), ("what", what)]),
@@ -1936,14 +1952,14 @@ fn held_label(held: &overglyph_tex::quicktex::Held) -> String {
 }
 
 impl Spent {
-    /// 状态栏里写什么。
+    /// What to write in the status bar.
     fn label(&self) -> String {
         use overglyph_tex::quicktex::Why;
         let time = self.time.as_secs_f64();
         let what = match () {
             _ if self.old => Msg::StatusBuildFailed,
             _ if !self.saved => Msg::StatusUpdated,
-            // 边写边编译已经排好了，直接拿来用的
+            // The live build had already typeset it, so its result was used directly
             _ if time < 0.1 => return t(Msg::StatusUpToDate).to_owned(),
             _ => Msg::StatusBuilt,
         };
@@ -1976,12 +1992,12 @@ fn is_pdf(path: &Path) -> bool {
     has_extension(path, &["pdf"])
 }
 
-/// 改了它，LaTeX 就该重新编译。
+/// Whether changing this file means LaTeX should build again.
 fn is_tex_source(path: &Path) -> bool {
     has_extension(path, &["tex", "ltx", "bib", "sty", "cls", "tikz", "def", "bst"])
 }
 
-/// 要用户选什么。
+/// What the user is asked to choose.
 #[derive(Clone, Copy, PartialEq)]
 enum Ask {
     Files,
@@ -1997,12 +2013,12 @@ fn kind_name(kind: Kind) -> &'static str {
     })
 }
 
-/// 文件在另一个窗口里打开着的话，是哪个窗口、哪个标签。
+/// If the file is open in another window, which window and which tab.
 fn other_window(path: &Path, window: &Window, cx: &App) -> Option<(AnyWindowHandle, Entity<Workspace>, Entity<Tab>)> {
     cx.global::<Session>().windows.iter().filter(|(handle, _)| *handle != window.window_handle()).find_map(
         |(handle, workspace)| {
             let workspace = workspace.upgrade()?;
-            // 只读的不算
+            // Read-only ones don't count
             let tab = workspace.read(cx).find(path, cx).filter(|tab| !tab.read(cx).locked())?;
             Some((*handle, workspace, tab))
         },
@@ -2025,7 +2041,7 @@ fn focus_in_other_window(path: &Path, window: &Window, cx: &mut App) -> bool {
 }
 
 impl Drop for Workspace {
-    /// 窗口关了，不能让编译在后台一直跑。
+    /// The window is closed; don't let the build keep running in the background.
     fn drop(&mut self) {
         self.cancel.cancel();
     }

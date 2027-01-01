@@ -1,4 +1,4 @@
-//! 用本机的 Quarto 和 LuaLaTeX 试替身。没有装的就跳过。
+//! Tries the stand-in with the installed Quarto and LuaLaTeX. Skipped if they aren't installed.
 
 use std::fs;
 use std::path::Path;
@@ -26,7 +26,7 @@ fn render(path: &Path, typesetter: Option<&mut Typesetter>) -> Output {
     output
 }
 
-/// PDF 里的文字；没有 `pdftotext` 时是空的。
+/// The text in the PDF; empty without `pdftotext`.
 fn text(pdf: &Path) -> String {
     let said = std::process::Command::new("pdftotext").args(["-layout"]).arg(pdf).arg("-").output();
     said.map(|said| String::from_utf8_lossy(&said.stdout).into_owned()).unwrap_or_default()
@@ -59,12 +59,12 @@ fn quarto_uses_the_waiting_engine() {
     assert_eq!((output.ok, typesetter.why), (true, None), "{:?}", output.problems);
     let pdf = output.result.unwrap();
     let ours = text(&pdf);
-    // 和 Quarto 自己做的一样
+    // Same as what Quarto makes itself
     assert_eq!(ours, text(&render(&file, None).result.unwrap()));
     let left: Vec<_> = fs::read_dir(file.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(left.len(), 3, "只多了 PDF 和 .quarto：{left:?}");
 
-    // 有错误时由真的引擎来，和平常一样说明
+    // On errors the real engine takes over and reports them as usual
     write("Bad.\n\n```{=latex}\n\\undefinedcommand\n```");
     let (output, plain) = (render(&file, Some(&mut typesetter)), render(&file, None));
     assert_eq!((output.ok, plain.ok), (false, false));
@@ -81,12 +81,13 @@ fn runs(program: &str, args: &[&str]) -> bool {
     found
 }
 
-/// 有代码的文档：改文字不再运行代码，结果和运行过的一样；改了代码就重新运行。
+/// Documents with code: editing the text doesn't run the code again, and the result is the same as if it had run;
+/// editing the code runs it again.
 fn code_runs_once(lang: &str, [figure, hidden, table, output, shown]: [&str; 5]) {
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("cache");
     let mut typesetter = Typesetter::new(Path::new(env!("CARGO_BIN_EXE_quarto-tex-stand-in")), &cache).unwrap();
-    // q2 自己不支持有空格的名字
+    // q2 itself doesn't support names with spaces
     let file = dir.path().join("doc/cells.qmd");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     let write = |words: &str, output: &str| {
@@ -112,7 +113,7 @@ fn code_runs_once(lang: &str, [figure, hidden, table, output, shown]: [&str; 5])
         output
     };
     write("First words", output);
-    // 缺的宏包先让 Quarto 装好，装的那一次不会有记录
+    // Let Quarto install missing packages first; the run that installs them leaves no record
     run(None);
     assert!(!run(Some(&mut typesetter)).reused);
     let begun = Instant::now();
@@ -129,7 +130,7 @@ fn code_runs_once(lang: &str, [figure, hidden, table, output, shown]: [&str; 5])
     assert!(ours.contains("42") || ours.is_empty(), "{ours}");
     assert_eq!(ours, text(&run(None).result.unwrap()), "和真正运行的一样");
 
-    // 没存盘的也用这些输出
+    // Unsaved text uses these outputs too
     let unsaved = fs::read_to_string(&file).unwrap().replace("Other *words*", "Unsaved *words*");
     let pdf = file.with_extension("pdf");
     let begun = Instant::now();
@@ -142,14 +143,14 @@ fn code_runs_once(lang: &str, [figure, hidden, table, output, shown]: [&str; 5])
         typesetter.live(&file, "pdf", &unsaved.replace("40 + 2", "40 + 3"), &pdf, &Vars::new(), &Cancel::default());
     assert!(matches!(live, overglyph_quarto::Live::Later(overglyph_quarto::Later::Save)), "代码改了");
 
-    // 改了代码
+    // The code was changed
     let changed = output.replace("bold", "other");
     write("Other words", &changed);
     assert!(!run(Some(&mut typesetter)).reused);
     typesetter.learn(&Cancel::default());
     write("Third words", &changed);
     assert!(run(Some(&mut typesetter)).reused);
-    // 用户点的总是真的运行
+    // When the user clicks, the code is always really run
     typesetter.full = true;
     assert!(!run(Some(&mut typesetter)).reused);
 }
@@ -189,7 +190,7 @@ fn python_code_runs_once() {
     }
 }
 
-/// Quarto 自己装的 TinyTeX 在那里，也用本机的 TeX。
+/// The installed TeX is used even when Quarto's own TinyTeX is there.
 #[cfg(target_os = "linux")]
 #[test]
 fn quarto_uses_tex_live() {
@@ -215,12 +216,12 @@ fn quarto_uses_tex_live() {
     let output = render("");
     assert!(output.ok, "{:?} {:?}", output.tool, output.problems);
     assert!(!dir.path().join("used").exists());
-    // 用户自己写了的，照他写的
+    // If the user has set it themselves, respect that
     assert!(!render("latex-tinytex: true\n").ok);
     assert!(dir.path().join("used").exists());
 }
 
-/// 没存盘的也排出来：磁盘上的文档不动，写到一半时 PDF 也不动。
+/// Unsaved text is typeset too: the document on disk is left alone, and so is the PDF while something is half-written.
 #[test]
 fn unsaved_text_is_typeset() {
     use overglyph_quarto::{Later, Live};
@@ -232,7 +233,7 @@ fn unsaved_text_is_typeset() {
         Typesetter::new(Path::new(env!("CARGO_BIN_EXE_quarto-tex-stand-in")), &dir.path().join("cache")).unwrap();
     fs::create_dir_all(dir.path().join("doc/sub")).unwrap();
     let doc = dir.path().join("doc");
-    // 经过链接打开的，Quarto 看到的是另一个路径
+    // If opened through a link, Quarto sees a different path
     #[cfg(unix)]
     let doc = {
         std::os::unix::fs::symlink(&doc, dir.path().join("link")).unwrap();
@@ -281,23 +282,23 @@ fn unsaved_text_is_typeset() {
     assert!(!folder.join("a.tex").exists());
     assert!(matches!(live(&mut typesetter, &new), Live::Same));
 
-    // 写到一半
+    // Half-written
     let before = fs::read(&pdf).unwrap();
     let half = doc("New *title*", "Written $x^2 now.");
     let Live::Held(Some(held)) = live(&mut typesetter, &half) else { panic!("{}", notes()) };
     assert_eq!((held.line, held.file), (line, file.clone()));
     assert_eq!(fs::read(&pdf).unwrap(), before);
-    // 自动保存把它也存盘了，写完就好
+    // Auto-save has saved it as well; finishing it is enough
     fs::write(&file, &half).unwrap();
     let Live::Held(Some(held)) = live(&mut typesetter, &half) else { panic!("{}", notes()) };
     assert_eq!(held.line, line);
     fs::write(&file, &new).unwrap();
-    // 换不进去的设置
+    // A setting that can't be swapped in
     let settings = new.replace("format: pdf", "format: pdf\ntoc: true");
     assert!(matches!(live(&mut typesetter, &settings), Live::Later(Later::Save)));
     assert!(matches!(live(&mut typesetter, &doc("New", "Again.")), Live::Made { .. }));
 
-    // 存盘以后和没存盘时一样，还能接着写
+    // After saving it is the same as when unsaved, and typing can go on
     fs::write(&file, doc("New", "Again.")).unwrap();
     save(&mut typesetter);
     assert!(matches!(live(&mut typesetter, &doc("New", "More.")), Live::Made { .. }), "{}", notes());
