@@ -43,6 +43,8 @@ actions!(
         Build,
         /// 停止编译。
         CancelBuild,
+        /// 打开命令面板。
+        ShowCommands,
         /// 复制最近编译的记录。
         CopyBuildReport,
         /// 边写边编译，保存时也编译。
@@ -161,6 +163,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("shift-f"), FindInFiles, None),
         KeyBinding::new(main!("shift-g"), ShowGit, None),
         KeyBinding::new(main!("shift-e"), ShowFiles, None),
+        KeyBinding::new("f1", ShowCommands, None),
+        // 菜单里显示最后一个
+        KeyBinding::new(main!("shift-p"), ShowCommands, None),
         KeyBinding::new(main!("f"), FindPdf, Some("Pdf")),
         KeyBinding::new(main!("c"), CopyPdf, Some("Pdf && !Input")),
         KeyBinding::new(main!("alt-j"), ShowInPdf, None),
@@ -276,6 +281,8 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandShowTerminal, &ShowTerminal),
             ]),
             Menu::new(t(Msg::MenuView)).items([
+                item(Msg::CommandShowCommands, &ShowCommands),
+                sep(),
                 item(Msg::CommandToggleSidebar, &ToggleSidebar),
                 item(Msg::PanelProblems, &ToggleProblems),
                 item(Msg::CommandShowFiles, &ShowFiles),
@@ -304,9 +311,17 @@ pub fn set_menus(cx: &mut App) {
 
 /// 名字，后面是这个命令的快捷键。
 pub fn with_keys(name: &str, action: &dyn Action, cx: &App) -> SharedString {
+    match keys_of(action, cx) {
+        Some(keys) => format!("{name}  {keys}").into(),
+        None => name.to_owned().into(),
+    }
+}
+
+/// 这个命令的快捷键。
+pub fn keys_of(action: &dyn Action, cx: &App) -> Option<SharedString> {
     let keymap = cx.key_bindings();
     let keymap = keymap.borrow();
-    let Some(binding) = keymap.bindings_for_action(action).last() else { return name.to_owned().into() };
+    let binding = keymap.bindings_for_action(action).last()?;
     let keys: Vec<_> = binding.keystrokes().iter().map(|key| Kbd::format(key.inner())).collect();
-    format!("{name}  {}", keys.join(" ")).into()
+    Some(keys.join(" ").into())
 }

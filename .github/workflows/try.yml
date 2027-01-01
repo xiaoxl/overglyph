@@ -1,4 +1,4 @@
-# 在真的 Windows 上用键盘鼠标操作已经构建好的程序，截图放在日志里
+# 在真的 Windows 上试一样东西，改了这个文件就会跑
 name: Try
 
 on:
@@ -19,20 +19,6 @@ jobs:
       TOOLS: "true"
     steps:
       - uses: actions/checkout@v4
-      # 要试的
-      - uses: actions/download-artifact@v4
-        with:
-          name: Overglyph-windows-x64
-          path: app
-          run-id: 51535753102
-          github-token: ${{ github.token }}
-      # 对照
-      - uses: actions/download-artifact@v4
-        with:
-          name: Overglyph-windows-x64
-          path: old
-          run-id: "51465297757"
-          github-token: ${{ github.token }}
       - name: 安装 TeX
         if: env.TOOLS == 'true'
         shell: pwsh
@@ -49,7 +35,10 @@ jobs:
           New-Item -ItemType Directory C:/tex | Out-Null
           7z x $pick.name -oC:/tex -y | Select-Object -Last 3
           Get-ChildItem C:/tex
-          $bin = (Get-ChildItem C:/tex -Recurse -Filter lualatex.exe | Select-Object -First 1).DirectoryName
+          # 装成 TeX Live 的样子
+          New-Item -ItemType Directory C:/texlive | Out-Null
+          Move-Item C:/tex/TinyTeX C:/texlive/2026
+          $bin = (Get-ChildItem C:/texlive -Recurse -Filter lualatex.exe | Select-Object -First 1).DirectoryName
           $bin >> $env:GITHUB_PATH
           if (-not $bin) { throw "没有 lualatex" }
           & "$bin/latexmk.exe" --version
@@ -57,22 +46,47 @@ jobs:
           & "$bin/tlmgr.bat" update --self 2>&1 | Select-Object -Last 3
           # 镜像偶尔没有响应，换一个再试
           foreach ($n in 1..5) {
-            & "$bin/tlmgr.bat" install amscls natbib cite biblatex biber logreq biblatex-trad xstring csquotes cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 8
+            & "$bin/tlmgr.bat" install amscls natbib cite biblatex biber logreq biblatex-trad xstring csquotes cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex tcolorbox fontawesome5 tikzfill pdfcol environ trimspaces koma-script bookmark float upquote microtype parskip xurl footnotehyper selnolig luatexbase multirow fancyvrb framed geometry unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 8
             if ((& "$bin/kpsewhich.exe" cite.sty cleveref.sty) -and (Test-Path "$bin/makeindex.exe")) { break }
             if ($n -eq 5) { throw "宏包没有装上" }
             Start-Sleep 10
           }
-      - name: uv 的 Python
+      - name: q2 和 Python
         shell: pwsh
         run: |
-          pip install -q uv; uv python install 3.13 2>&1 | Out-Null; "uv 完成"
-      - name: 打开杀毒
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          Get-MpPreference | Select-Object -ExpandProperty ExclusionPath | ForEach-Object { Remove-MpPreference -ExclusionPath $_ }
-          Set-MpPreference -DisableRealtimeMonitoring $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false
-          Start-Sleep 5; Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, BehaviorMonitorEnabled
+          pip install -q quarto2==2.0.56 jupyter matplotlib 2>&1 | Select-Object -Last 3
+          q2 --version; python --version
+          curl.exe -fsSL -o pandoc.zip https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-windows-x86_64.zip
+          7z x pandoc.zip -oC:/pandoc -y | Select-Object -Last 1
+          $exe = (Get-ChildItem C:/pandoc -Recurse -Filter pandoc.exe | Select-Object -First 1)
+          if (-not $exe) { throw "没有 pandoc" }
+          $exe.DirectoryName >> $env:GITHUB_PATH
       - name: 操作
         shell: pwsh
-        run: .github/try/windows.ps1
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: |
+          "==== plain"
+          $bin = (Get-Command lualatex).Source | Split-Path; "TeX $bin"
+          # Quarto 自己的 TinyTeX，用了就会失败
+          $tiny = "$env:APPDATA/TinyTeX/bin/windows"; New-Item -ItemType Directory -Force $tiny | Out-Null
+          foreach ($n in "lualatex", "xelatex", "pdflatex", "kpsewhich") { Copy-Item C:/Windows/System32/where.exe "$tiny/$n.exe" }
+          Set-Content "$tiny/tlmgr.bat" "@exit /b 7"
+          New-Item -ItemType Directory -Force C:/doc | Out-Null
+          Set-Content C:/doc/a.qmd "---`ntitle: T`nformat: pdf`n---`n`nHello."
+          cargo test -q -p overglyph-quarto --no-run
+          "==== q2 不加设置（应该失败）"
+          q2 render C:/doc/a.qmd --to pdf 2>&1 | Select-Object -Last 4; "退出 $LASTEXITCODE"
+          "==== q2 测试"
+          cargo test --no-fail-fast -p overglyph-quarto -- --nocapture --test-threads 1
+          $one = $LASTEXITCODE
+          "==== Quarto 1"
+          $v = "1.11.10"
+          curl.exe -fsSL -o quarto.zip https://github.com/quarto-dev/quarto-cli/releases/download/v$v/quarto-$v-win.zip
+          7z x quarto.zip -oC:/quarto -y | Select-Object -Last 1
+          $q = (Get-ChildItem C:/quarto -Recurse -Filter quarto.exe | Select-Object -First 1).DirectoryName
+          $env:PATH = "$q;" + (($env:PATH -split ";" | Where-Object { -not ($_ -and (Test-Path "$_/q2.exe")) }) -join ";")
+          "q2 还在: $([bool](Get-Command q2 -ErrorAction SilentlyContinue)); quarto $(quarto --version)"
+          quarto render C:/doc/a.qmd --to pdf 2>&1 | Select-Object -Last 4; "不加设置（应该失败）：退出 $LASTEXITCODE"
+          cargo test -p overglyph-quarto --test engine waiting -- --nocapture
+          "退出 $one $LASTEXITCODE"; exit ($one + $LASTEXITCODE)

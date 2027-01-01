@@ -4,6 +4,7 @@ use std::time::{Instant, SystemTime};
 
 use overglyph_core::language::Language;
 use overglyph_quarto as quarto;
+use overglyph_quarto::engine::Typesetter;
 use overglyph_tex::log::Problem;
 use overglyph_tex::quicktex::notes::note;
 use overglyph_tex::quicktex::{self, Mode, Unsaved, Why};
@@ -36,6 +37,8 @@ struct Built {
     old: bool,
     /// 为什么完整地编译。
     why: Option<Why>,
+    /// Quarto 文档里的代码没有运行，用的是上次的输出。
+    reused: bool,
 }
 
 /// 没能开始，或者被取消。
@@ -60,21 +63,39 @@ impl From<quicktex::Output> for Built {
         let time = |path: &Option<PathBuf>| std::fs::metadata(path.as_ref()?).ok()?.modified().ok();
         let early = |(pdf, log): (SystemTime, SystemTime)| pdf + Duration::from_secs(1) < log;
         let old = !ok && time(&pdf).zip(time(&log)).is_none_or(early);
-        Built { ok, result: pdf, log, problems, sync: None, no_jupyter: false, old, why }
+        Built { ok, result: pdf, log, problems, sync: None, no_jupyter: false, old, why, reused: false }
     }
 }
 
-fn render(input: &Path, to: Option<&str>, vars: &quarto::Vars, cancel: &Cancel) -> Result<Built, Stopped> {
-    let output = quarto::run(input, to, true, vars, cancel).map_err(|e| match e {
-        quarto::Failure::NoQuarto => Stopped::Because(t(Msg::NoticeNoQuarto).to_owned()),
-        quarto::Failure::Cancelled => Stopped::Cancelled,
-        quarto::Failure::Overwrites(tex) => {
-            Stopped::Because(fill(t(Msg::NoticeTexInTheWay), &[("name", &display_name(&tex))]))
-        }
-        quarto::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
-    })?;
-    let quarto::Output { ok, result, problems, sync, no_jupyter, .. } = output;
-    Ok(Built { ok, result, log: None, problems, sync, no_jupyter, old: !ok, why: None })
+fn render(
+    input: &Path,
+    to: Option<&str>,
+    vars: &quarto::Vars,
+    mut typesetter: Option<&mut Typesetter>,
+    cancel: &Cancel,
+) -> Result<Built, Stopped> {
+    let output =
+        quarto::run(input, to, quarto::Setup { execute: true, vars, typesetter: typesetter.as_deref_mut() }, cancel)
+            .map_err(|e| match e {
+                quarto::Failure::NoQuarto => Stopped::Because(t(Msg::NoticeNoQuarto).to_owned()),
+                quarto::Failure::Cancelled => Stopped::Cancelled,
+                quarto::Failure::Overwrites(tex) => {
+                    Stopped::Because(fill(t(Msg::NoticeTexInTheWay), &[("name", &display_name(&tex))]))
+                }
+                quarto::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
+            })?;
+    let quarto::Output { ok, result, problems, sync, no_jupyter, reused, .. } = output;
+    Ok(Built {
+        ok,
+        result,
+        log: None,
+        problems,
+        sync,
+        no_jupyter,
+        old: !ok,
+        why: typesetter.and_then(|typesetter| typesetter.why),
+        reused,
+    })
 }
 
 /// 为什么没有边写边编译。
@@ -201,6 +222,7 @@ impl Workspace {
             && let Job::Quarto { path, .. } = &job
             && !quick(path)
             && self.active.as_ref().is_some_and(has_code)
+            && !self.code_is_known(&job, cx)
         {
             return;
         }
@@ -279,17 +301,22 @@ impl Workspace {
                 return Self::build_latex(&this, latex, asked, cancel, cx).await;
             }
             let page = matches!(job, Job::Quarto { .. }).then(|| main.clone());
+            let kept = this.update(cx, |this, cx| Self::speeds_latex(cx).then(|| this.typesetter.take()));
+            let kept = kept.ok().flatten();
             let result = cx.background_spawn({
                 let cancel = cancel.clone();
                 async move {
-                    match job {
-                        Job::Quarto { to, .. } => render(&main, to.as_deref(), &vars, &cancel),
-                        Job::Latex | Job::Page(_) => Err(Stopped::Cancelled),
+                    let Job::Quarto { to, .. } = job else { return (Err(Stopped::Cancelled), None) };
+                    let new = || Typesetter::of_this_program(&host::dirs::app_dirs()?.cache);
+                    let mut typesetter = kept.and_then(|kept| kept.or_else(new));
+                    if let Some(typesetter) = &mut typesetter {
+                        typesetter.full = asked;
                     }
+                    (render(&main, to.as_deref(), &vars, typesetter.as_mut(), &cancel), typesetter)
                 }
             });
             let started = Instant::now();
-            let result = result.await;
+            let (result, typesetter) = result.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // 已经有新的一次在等着，状态由它来改
                 if !cancel.cancelled() {
@@ -299,12 +326,31 @@ impl Workspace {
                             Some(made) => this.rendered_pdfs.insert(path.clone(), made),
                             None => this.rendered_pdfs.remove(&path),
                         };
-                        this.render_time = Some((path, started.elapsed()));
+                        // 没有运行代码的，不知道代码要跑多久
+                        if !result.as_ref().is_ok_and(|r| r.reused) {
+                            this.render_time = Some((path, started.elapsed()));
+                        }
                     }
                     this.built(result, asked, started.elapsed(), window, cx);
                 }
             });
+            // 结果已经显示了，再把代码的输出记下来
+            let Some(mut typesetter) = typesetter else { return };
+            let learn = cx.background_spawn(async move {
+                typesetter.learn(&cancel);
+                typesetter
+            });
+            let typesetter = learn.await;
+            // 渲染时可能关掉了加速
+            let _ = this.update(cx, |this, cx| this.typesetter = Self::speeds_latex(cx).then_some(typesetter));
         });
+    }
+
+    /// 代码以前运行过，也没有改，渲染时不用再运行。
+    fn code_is_known(&self, job: &Job, cx: &App) -> bool {
+        let Job::Quarto { path, to: Some(to) } = job else { return false };
+        let text = self.active.as_ref().map(|tab| tab.read(cx).text(cx).to_string()).unwrap_or_default();
+        Self::speeds_latex(cx) && quarto::remembers(path, &text, to, &self.quarto_vars(path))
     }
 
     /// 前面的停下以后做这件事；做完了，看这期间有没有别的要做。
@@ -521,7 +567,7 @@ impl Workspace {
                         let time = started.elapsed();
                         let slow = this.learn_time(&main, time);
                         this.rest_after(&main, ready);
-                        this.spent = Some(Spent { time, saved: false, old: false, why: None, slow });
+                        this.spent = Some(Spent { time, saved: false, old: false, why: None, slow, reused: false });
                         this.problems.update(cx, |list, cx| list.set(output.problems, output.log, cx));
                         this.mark_faults(&this.tabs, cx);
                         if let Some(pdf) = output.pdf {
@@ -687,7 +733,7 @@ impl Workspace {
         self.build = if output.ok { BuildState::Done } else { BuildState::Failed };
         let main = self.main.clone().filter(|_| latex && output.why.is_none());
         let slow = main.and_then(|main| self.learn_time(&main, time));
-        self.spent = Some(Spent { time, saved: true, old: output.old, why: output.why, slow });
+        self.spent = Some(Spent { time, saved: true, old: output.old, why: output.why, slow, reused: output.reused });
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
         self.mark_faults(&self.tabs, cx);

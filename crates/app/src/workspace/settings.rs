@@ -85,9 +85,15 @@ impl Workspace {
                 }
             });
         }
+        if new.theme != old.theme {
+            for tab in &self.tabs {
+                tab.update(cx, |tab, cx| tab.recolor(cx));
+            }
+        }
         if !Self::speeds_latex(cx) {
             // 里面等着的引擎也就结束了
             self.latex = None;
+            self.typesetter = None;
         }
         if new.sync != old.sync {
             self.sync_changed(new.sync, window, cx);

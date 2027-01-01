@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use gpui_kit::component::Rope;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::command::CommandState;
 use gpui_kit::component::input::{Position, RopeExt as _};
 use gpui_kit::component::menu::{AppMenuBar, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::{Notification, NotificationType};
@@ -96,6 +97,8 @@ struct Spent {
     why: Option<overglyph_tex::quicktex::Why>,
     /// 机器忙，比平时慢得多。
     slow: Option<wait::Slow>,
+    /// 没有运行 Quarto 文档里的代码。
+    reused: bool,
 }
 
 /// 怎么保存。
@@ -195,6 +198,8 @@ pub struct Workspace {
     pause: Task<()>,
     /// 上次编译的 LaTeX 文档，里面有等着下一次的引擎。
     latex: Option<overglyph_tex::quicktex::Session>,
+    /// 排 Quarto 生成的 LaTeX；渲染时拿走，完了放回来。
+    typesetter: Option<overglyph_quarto::engine::Typesetter>,
     /// 刚按下右花括号，等它写进去。
     closing_brace: bool,
     /// 说过没有信任所以不自动编译了。
@@ -350,6 +355,7 @@ impl Workspace {
             usual: HashMap::new(),
             pause: Task::ready(()),
             latex: None,
+            typesetter: None,
             closing_brace: false,
             trust_explained: false,
             opened_problems: false,
@@ -673,6 +679,11 @@ impl Workspace {
         .detach();
     }
 
+    /// 打开命令面板；已经开着对话框就不管。
+    pub fn show_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<CommandState>> {
+        (!window.has_active_dialog(cx)).then(|| crate::palette::open(window, cx).1)
+    }
+
     /// 切到一个标签。
     pub fn show(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
         self.dock.update(cx, |dock, cx| dock.focus(tab.entity_id(), window, cx));
@@ -760,6 +771,7 @@ impl Workspace {
         let after = after.or(self.active.as_ref()).map(|tab| tab.entity_id());
         self.tabs.push(tab.clone());
         self.mark_faults(std::slice::from_ref(&tab), cx);
+        self.mark_changes(cx);
         self.dock.update(cx, |dock, cx| dock.add(&tab, after, cx));
         self.show(&tab, window, cx);
         tab
@@ -1940,6 +1952,7 @@ impl Spent {
             }
             None => label,
         };
+        let label = if self.reused { fill(t(Msg::StatusCodeReused), &[("label", &label)]) } else { label };
         let why = match self.why {
             None | Some(Why::Asked | Why::Unfinished) => return label,
             Some(Why::First) => Msg::StatusWhyFirst,

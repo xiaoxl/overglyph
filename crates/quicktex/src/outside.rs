@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use host::process::{self, Cancel, Failure};
 use host::tools;
 
-use crate::{Job, OUT};
+use crate::Job;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tool {
@@ -48,17 +48,17 @@ impl Tool {
         match self {
             // 它自己找得到输出文件夹里的东西
             Tool::Biber => {
-                command.arg(format!("{OUT}/{stem}.bcf")).current_dir(&dir);
+                command.arg(format!("{}/{stem}.bcf", job.out)).current_dir(&dir);
             }
             // 旧的 bibtex 在别的文件夹里找不到各章的 .aux，而且不肯往那里写
             Tool::Bibtex => {
-                command.arg(format!("{stem}.aux")).current_dir(dir.join(OUT));
+                command.arg(format!("{stem}.aux")).current_dir(dir.join(&job.out));
                 for name in ["BIBINPUTS", "BSTINPUTS"] {
                     command.env(name, search(&dir, env::var_os(name)));
                 }
             }
             Tool::Makeindex => {
-                command.args(["-o", &format!("{stem}.ind"), &format!("{stem}.idx")]).current_dir(dir.join(OUT));
+                command.args(["-o", &format!("{stem}.ind"), &format!("{stem}.idx")]).current_dir(dir.join(&job.out));
                 command.env("INDEXSTYLE", search(&dir, env::var_os("INDEXSTYLE")));
             }
         }
@@ -110,12 +110,12 @@ pub(crate) struct Others {
 impl Others {
     /// 刚用 `latexmk` 编译完，看它记下了什么。没有记录就是 `None`。
     pub fn after_latexmk(job: &Job) -> Option<Self> {
-        let record = job.main.with_file_name(OUT).join(job.main.with_extension("fdb_latexmk").file_name()?);
+        let record = job.folder().join(job.main.with_extension("fdb_latexmk").file_name()?);
         let stem = job.main.file_stem()?.to_str()?;
-        Self::read(&String::from_utf8_lossy(&fs::read(record).ok()?), job.engine?.program(), stem)
+        Self::read(&String::from_utf8_lossy(&fs::read(record).ok()?), job.engine?.program(), &job.out, stem)
     }
 
-    fn read(record: &str, engine: &str, stem: &str) -> Option<Self> {
+    fn read(record: &str, engine: &str, out: &str, stem: &str) -> Option<Self> {
         let quoted = |line: &str| Some(line.split_once('"')?.1.split_once('"')?.0.to_owned());
         let (mut found, mut outside, mut any, mut tool) = (Self::default(), false, false, None);
         for line in record.lines() {
@@ -126,12 +126,12 @@ impl Others {
                 outside = rule != engine;
                 tool = Tool::ALL.into_iter().find(|tool| {
                     let end = if *tool == Tool::Makeindex { ".idx" } else { "" };
-                    rule == format!("{} {OUT}/{stem}{end}", tool.program())
+                    rule == format!("{} {out}/{stem}{end}", tool.program())
                 });
                 found.tools.extend(tool);
             } else if outside && line.starts_with("  \"") {
                 let name = quoted(line)?;
-                let inside = name.trim_start_matches("./").starts_with(&format!("{OUT}/"));
+                let inside = name.trim_start_matches("./").starts_with(&format!("{out}/"));
                 if !inside && !line.trim_end().ends_with(')') {
                     let mut rest = line.trim_start()[name.len() + 2..].split_whitespace();
                     let (time, size) = (rest.next()?.parse().ok()?, rest.next()?.parse().ok()?);
@@ -143,7 +143,7 @@ impl Others {
     }
 
     fn record(job: &Job) -> Option<PathBuf> {
-        Some(job.main.with_file_name(OUT).join(format!("overglyph-{}.last", job.main.file_stem()?.to_str()?)))
+        Some(job.folder().join(format!("overglyph-{}.last", job.main.file_stem()?.to_str()?)))
     }
 
     /// 输出文件夹里的结果是完整的，记下来，下次打开还能接着用。写法跟 `latexmk` 的一样。
@@ -158,7 +158,7 @@ impl Others {
                 Some(tool) if !self.has(tool) => continue,
                 Some(tool) => {
                     let end = if tool == Tool::Makeindex { ".idx" } else { "" };
-                    text += &format!("[\"{} {OUT}/{}{end}\"]\n", tool.program(), stem.to_string_lossy());
+                    text += &format!("[\"{} {}/{}{end}\"]\n", tool.program(), job.out, stem.to_string_lossy());
                 }
                 None => text += "[\"?\"]\n",
             }
@@ -182,7 +182,7 @@ impl Others {
         let text = fs::read_to_string(Self::record(job)?).ok()?;
         let engine = job.engine?.program();
         let whole = text.starts_with(&format!("[\"{engine}\"]\n")) && text.contains("\n[\"?\"]\n");
-        Self::read(&text, engine, job.main.file_stem()?.to_str()?).filter(|_| whole)
+        Self::read(&text, engine, &job.out, job.main.file_stem()?.to_str()?).filter(|_| whole)
     }
 
     /// 用过的程序。
@@ -241,8 +241,8 @@ mod tests {
             \"a.tex\" 1 2 abc \"\"\n[\"xdvipdfmx\"] 1 \"a.xdv\"\n  \"b.png\" 3 4 abc \"\"\n";
         let source = |name: &str, time, size, tool| Source { name: name.to_owned(), time, size, tool };
         let sources = vec![source("./refs.bib", 1., 2, Some(Tool::Bibtex)), source("b.png", 3., 4, None)];
-        assert_eq!(Others::read(record, "lualatex", "a"), Some(Others { tools: vec![Tool::Bibtex], sources }));
-        assert_eq!(Others::read("", "lualatex", "a"), None);
+        assert_eq!(Others::read(record, "lualatex", "out", "a"), Some(Others { tools: vec![Tool::Bibtex], sources }));
+        assert_eq!(Others::read("", "lualatex", "out", "a"), None);
     }
 
     #[test]

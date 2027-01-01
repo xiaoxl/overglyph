@@ -18,7 +18,7 @@ fn main() {
         _ => Engine::LuaLatex,
     };
     let main = std::path::absolute(PathBuf::from(main)).unwrap();
-    let mut session = Session::new(Job { main: main.clone(), engine: Some(engine) });
+    let mut session = Session::new(Job::new(main.clone(), Some(engine)));
     let modified = || {
         let time = |entry: std::io::Result<std::fs::DirEntry>| {
             let path = entry.ok()?.path();

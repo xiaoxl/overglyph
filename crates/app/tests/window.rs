@@ -1686,6 +1686,68 @@ async fn shares_a_paper_through_a_remote(cx: &mut TestAppContext) {
     assert_eq!(read(&other.join("x.md")), "一起写的");
 }
 
+/// 跟上次提交不一样的行标在行号旁边，写的时候跟着变，提交以后没有了。
+#[gpui_kit::test]
+async fn marks_the_lines_that_changed(cx: &mut TestAppContext) {
+    use overglyph_git::diff::Lines;
+    let app = App0::new(cx);
+    let dir = app.projects().a;
+    let file = dir.join("main.tex");
+    std::fs::write(&file, "one\ntwo\nthree\n").unwrap();
+    app.open(cx, &[&dir, &file]);
+    settle(cx);
+    let changes = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(300));
+        settle(cx);
+        settle(cx);
+        app.active(cx).read_with(cx, |tab, _| tab.changes().to_vec())
+    };
+    assert_eq!(changes(cx), [], "没有用 Git");
+    app.git_do(cx, GitEvent::Init);
+    sign(&dir, "甲");
+    assert_eq!(changes(cx), [], "新文件不标");
+    app.git_commit(cx, "第一次");
+    assert_eq!(app.git_error(cx), None);
+    assert_eq!(changes(cx), []);
+    // 还没存盘就标出来
+    app.type_text(cx, "new\nchanged ");
+    assert_eq!(changes(cx), [Lines::Changed(0..2)]);
+    let editor = app.active(cx).read_with(cx, |tab, _| tab.editor.clone());
+    app.update(cx, |_, window, cx| editor.update(cx, |e, cx| e.replace_all("one\nthree\nfour\n", window, cx)));
+    assert_eq!(changes(cx), [Lines::Removed(1), Lines::Added(2..3)]);
+    app.act(cx, Save);
+    assert_eq!(changes(cx).len(), 2, "存盘不算提交");
+    app.git_commit(cx, "第二次");
+    assert_eq!(app.git_error(cx), None);
+    assert_eq!(changes(cx), [], "提交以后");
+}
+
+/// 命令面板：打几个字，回车，焦点回到正文。
+#[gpui_kit::test]
+async fn finds_commands(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let file = app.file("a.tex", "one");
+    app.open(cx, &[&file]);
+    app.type_text(cx, "two ");
+    let choose = |cx: &mut TestAppContext, query: &str| {
+        let state = app.update(cx, |w, window, cx| w.show_commands(window, cx)).expect("没有别的对话框");
+        cx.run_until_parked();
+        assert!(app.update(cx, |w, window, cx| w.show_commands(window, cx)).is_none(), "不叠着开");
+        app.update(cx, |_, window, cx| state.update(cx, |state, cx| state.set_query(query, window, cx)));
+        cx.run_until_parked();
+        assert!(state.read_with(cx, |state, _| state.matched_count()) > 0, "{query}");
+        cx.simulate_keystrokes(app.window, "enter");
+        cx.run_until_parked();
+        settle(cx);
+    };
+    choose(cx, "undo");
+    assert_eq!(app.text(cx), "one", "撤销的是正文");
+    let wrap = |cx: &mut TestAppContext| cx.update(|cx| cx.global::<Session>().settings().wrap);
+    let before = wrap(cx);
+    choose(cx, t(Msg::CommandToggleWrap));
+    assert_eq!(wrap(cx), !before);
+}
+
 #[gpui_kit::test]
 async fn runs_git_only_where_allowed(cx: &mut TestAppContext) {
     let app = App0::new(cx);
@@ -1893,7 +1955,18 @@ async fn shows_the_contents_of_a_pdf(cx: &mut TestAppContext) {
     let before = pdf.read_with(cx, |pdf, _| pdf.place());
     pdf.update(cx, |pdf, cx| pdf.go_to_entry(1, cx));
     cx.run_until_parked();
-    assert!(pdf.read_with(cx, |pdf, _| pdf.place()) > before + 100., "滚到第二页");
+    let place = |cx: &mut TestAppContext| pdf.read_with(cx, |pdf, _| pdf.place());
+    assert!(place(cx) > before + 100., "滚到第二页");
+    // 翻页：先到开头，再一页一页到底
+    let turn = |cx: &mut TestAppContext, forward| {
+        pdf.update(cx, |pdf, cx| pdf.turn(forward, cx));
+        cx.run_until_parked();
+        place(cx)
+    };
+    while turn(cx, false) > 0. {}
+    let places: Vec<_> = (0..5).map(|_| turn(cx, true)).collect();
+    assert!(places[0] > 100. && places[0] < places[1] && places[1] < places[2], "{places:?}");
+    assert_eq!(places[3], places[4], "到底了就不动");
 }
 
 fn has_q2() -> bool {

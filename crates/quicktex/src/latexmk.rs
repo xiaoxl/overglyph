@@ -8,7 +8,7 @@ use host::process::{self, Cancel};
 use host::tools;
 
 use crate::log::{self, Level, Problem};
-use crate::{Engine, Job, OUT, Output};
+use crate::{Engine, Job, Output};
 
 /// 没能编译。
 #[derive(Debug)]
@@ -43,8 +43,8 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
     // 项目自己规定了放在哪里，就照它的
     let own = settings(main).lines().any(|l| ["$out_dir", "$aux_dir"].iter().any(|v| l.trim_start().starts_with(v)));
     if !own {
-        make_folders(main, &dir.join(OUT)).map_err(Failure::Io)?;
-        command.arg(format!("-outdir={OUT}"));
+        make_folders(main, &dir.join(&job.out)).map_err(Failure::Io)?;
+        command.arg(format!("-outdir={}", job.out));
     }
     command
         .args(["-synctex=1", "-interaction=nonstopmode", "-file-line-error", "-pvc-", "-pv-"])
@@ -71,7 +71,7 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
     };
     // Windows 上的 LuaLaTeX 在日志里只写 `main.pdf`，不说在 `out` 里；旁边要是还有以前的 PDF，就会认错。
     // 所以自己定的位置最先看
-    let pdf = existing(dir.join(OUT).join(name).with_extension("pdf"))
+    let pdf = existing(dir.join(&job.out).join(name).with_extension("pdf"))
         .filter(|_| !own)
         .or_else(|| named("All targets (", &[')', ',']))
         .or_else(|| named("Log file says output to '", &['\'']))

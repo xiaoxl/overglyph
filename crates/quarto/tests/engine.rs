@@ -1,0 +1,208 @@
+//! 用本机的 Quarto 和 LuaLaTeX 试替身。没有装的就跳过。
+
+use std::fs;
+use std::path::Path;
+use std::time::Instant;
+
+use host::process::Cancel;
+use overglyph_quarto::engine::Typesetter;
+use overglyph_quarto::{Output, Setup, Vars, run};
+use overglyph_tex::quicktex::Why;
+
+fn has(program: &str) -> bool {
+    let found = std::process::Command::new(program).arg("--version").output().is_ok();
+    if !found {
+        eprintln!("没有 {program}，跳过");
+    }
+    found
+}
+
+fn render(path: &Path, typesetter: Option<&mut Typesetter>) -> Output {
+    let begun = Instant::now();
+    let kind = if typesetter.is_some() { "替身" } else { "照旧" };
+    let setup = Setup { execute: false, vars: &Vars::new(), typesetter };
+    let output = run(path, Some("pdf"), setup, &Cancel::default()).unwrap();
+    eprintln!("{kind} {:.2} 秒 {:?}", begun.elapsed().as_secs_f32(), output.tool);
+    output
+}
+
+/// PDF 里的文字；没有 `pdftotext` 时是空的。
+fn text(pdf: &Path) -> String {
+    let said = std::process::Command::new("pdftotext").args(["-layout"]).arg(pdf).arg("-").output();
+    said.map(|said| String::from_utf8_lossy(&said.stdout).into_owned()).unwrap_or_default()
+}
+
+#[test]
+fn quarto_uses_the_waiting_engine() {
+    if !(has("q2") || has("quarto")) || !has("lualatex") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let mut typesetter = Typesetter::new(Path::new(env!("CARGO_BIN_EXE_quarto-tex-stand-in")), &cache).unwrap();
+    let file = dir.path().join("doc/a b.qmd");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let write = |words: &str| {
+        let head = "---\ntitle: T\nformat:\n  pdf:\n    documentclass: article\n---\n\n";
+        fs::write(&file, format!("{head}See @sec-two.\n\n# One\n\n{words}\n\n# Two {{#sec-two}}\n\nEnd.\n")).unwrap();
+    };
+    write("First words.");
+    let output = render(&file, Some(&mut typesetter));
+    assert!(output.ok, "{:?}", output.problems);
+    assert!(output.sync.is_some(), "对应关系");
+    eprintln!("{}", overglyph_tex::quicktex::notes::all().join("\n"));
+    assert_eq!(typesetter.why, Some(Why::First));
+    typesetter.settle();
+
+    write("Other words.");
+    let output = render(&file, Some(&mut typesetter));
+    assert_eq!((output.ok, typesetter.why), (true, None), "{:?}", output.problems);
+    let pdf = output.result.unwrap();
+    let ours = text(&pdf);
+    // 和 Quarto 自己做的一样
+    assert_eq!(ours, text(&render(&file, None).result.unwrap()));
+    let left: Vec<_> = fs::read_dir(file.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left.len(), 3, "只多了 PDF 和 .quarto：{left:?}");
+
+    // 有错误时由真的引擎来，和平常一样说明
+    write("Bad.\n\n```{=latex}\n\\undefinedcommand\n```");
+    let (output, plain) = (render(&file, Some(&mut typesetter)), render(&file, None));
+    assert_eq!((output.ok, plain.ok), (false, false));
+    assert_eq!(output.problems, plain.problems);
+    write("Good again.");
+    assert!(render(&file, Some(&mut typesetter)).ok);
+}
+
+fn runs(program: &str, args: &[&str]) -> bool {
+    let found = std::process::Command::new(program).args(args).output().is_ok_and(|said| said.status.success());
+    if !found {
+        eprintln!("没有 {program} {args:?}，跳过");
+    }
+    found
+}
+
+/// 有代码的文档：改文字不再运行代码，结果和运行过的一样；改了代码就重新运行。
+fn code_runs_once(lang: &str, [figure, hidden, table, output, shown]: [&str; 5]) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let mut typesetter = Typesetter::new(Path::new(env!("CARGO_BIN_EXE_quarto-tex-stand-in")), &cache).unwrap();
+    // q2 自己不支持有空格的名字
+    let file = dir.path().join("doc/cells.qmd");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let write = |words: &str, output: &str| {
+        let cell = |options: &str, code: &str| format!("```{{{lang}}}\n{options}{code}\n```\n\n");
+        let text = [
+            "---\ntitle: T\nformat:\n  pdf:\n    documentclass: article\n---\n\n".to_owned(),
+            format!("{words}\n\nSee @fig-a. Inline `{{{lang}}} 40 + 2` value.\n\n"),
+            cell("#| label: fig-a\n#| fig-cap: \"A *figure*\"\n#| echo: false\n", figure),
+            cell("#| include: false\n", hidden),
+            cell("#| label: tbl-b\n#| tbl-cap: \"A table\"\n", table),
+            format!("::: {{.callout-note}}\n{}:::\n\n", cell("#| output: asis\n", output)),
+            cell("#| eval: false\n", shown),
+            format!("```{lang}\nonly_shown()\n```\n\nEnd, {words}.\n"),
+        ];
+        fs::write(&file, text.concat()).unwrap();
+    };
+    let run = |typesetter: Option<&mut Typesetter>| {
+        let begun = Instant::now();
+        let setup = Setup { execute: true, vars: &Vars::new(), typesetter };
+        let output = run(&file, Some("pdf"), setup, &Cancel::default()).unwrap();
+        eprintln!("{lang} {:.2} 秒，沿用 {}", begun.elapsed().as_secs_f32(), output.reused);
+        assert!(output.ok, "{:?}", output.problems);
+        output
+    };
+    write("First words", output);
+    // 缺的宏包先让 Quarto 装好，装的那一次不会有记录
+    run(None);
+    assert!(!run(Some(&mut typesetter)).reused);
+    let begun = Instant::now();
+    typesetter.learn(&Cancel::default());
+    eprintln!("记下来 {:.2} 秒", begun.elapsed().as_secs_f32());
+    typesetter.settle();
+
+    write("Other *words* and a list:\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nThen", output);
+    fs::remove_dir_all(dir.path().join("doc/cells_files")).ok();
+    let ours = run(Some(&mut typesetter));
+    assert!(ours.reused, "改文字不用运行代码");
+    assert!(ours.sync.is_some());
+    let ours = text(&ours.result.unwrap());
+    assert!(ours.contains("42") || ours.is_empty(), "{ours}");
+    assert_eq!(ours, text(&run(None).result.unwrap()), "和真正运行的一样");
+
+    // 改了代码
+    let changed = output.replace("bold", "other");
+    write("Other words", &changed);
+    assert!(!run(Some(&mut typesetter)).reused);
+    typesetter.learn(&Cancel::default());
+    write("Third words", &changed);
+    assert!(run(Some(&mut typesetter)).reused);
+    // 用户点的总是真的运行
+    typesetter.full = true;
+    assert!(!run(Some(&mut typesetter)).reused);
+}
+
+#[test]
+fn r_code_runs_once() {
+    if (has("q2") || has("quarto"))
+        && has("lualatex")
+        && runs("Rscript", &["-e", "stopifnot(requireNamespace('rmarkdown'))"])
+    {
+        code_runs_once(
+            "r",
+            [
+                "Sys.sleep(1); plot(1:3)",
+                "x <- 5; invisible(knitr::knit_meta_add(list(rmarkdown::latex_dependency('multirow'))))",
+                "knitr::kable(head(cars, 2))",
+                "cat('**bold** $x^2$', x)",
+                "never()",
+            ],
+        );
+    }
+}
+
+#[test]
+fn python_code_runs_once() {
+    if has("q2") && has("lualatex") && runs("python3", &["-c", "import ipykernel, matplotlib"]) {
+        code_runs_once(
+            "python",
+            [
+                "import matplotlib.pyplot as plt\nplt.plot([1, 2]); plt.show()",
+                "x = 5",
+                "from IPython.display import Markdown\nMarkdown('| a | b |\\n|---|---|\\n| 1 | *2* |')",
+                "print('**bold** $x^2$', x)",
+                "never()",
+            ],
+        );
+    }
+}
+
+/// Quarto 自己装的 TinyTeX 在那里，也用本机的 TeX。
+#[cfg(target_os = "linux")]
+#[test]
+fn quarto_uses_tex_live() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has("lualatex") || !(has("q2") || has("quarto")) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join(".TinyTeX/bin").join(format!("{}-linux", std::env::consts::ARCH));
+    fs::create_dir_all(&bin).unwrap();
+    for name in ["tlmgr", "lualatex", "xelatex", "pdflatex", "kpsewhich"] {
+        fs::write(bin.join(name), format!("#!/bin/sh\necho {name} >> {}/used\nexit 7\n", dir.path().display()))
+            .unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let file = dir.path().join("a.qmd");
+    let vars = Vars::from([("HOME".into(), dir.path().display().to_string())]);
+    let render = |settings: &str| {
+        fs::write(&file, format!("---\ntitle: T\n{settings}format: pdf\n---\n\nHello.\n")).unwrap();
+        let setup = Setup { execute: true, vars: &vars, typesetter: None };
+        run(&file, Some("pdf"), setup, &Cancel::default()).unwrap()
+    };
+    let output = render("");
+    assert!(output.ok, "{:?} {:?}", output.tool, output.problems);
+    assert!(!dir.path().join("used").exists());
+    // 用户自己写了的，照他写的
+    assert!(!render("latex-tinytex: true\n").ok);
+    assert!(dir.path().join("used").exists());
+}

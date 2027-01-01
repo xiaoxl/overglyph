@@ -28,7 +28,7 @@ use crate::outside::{self, Others, Tool};
 use crate::scan::Scan;
 use crate::stops::{Deep, head};
 use crate::texts::{Texts, plain};
-use crate::{Job, OUT, Output, log};
+use crate::{Job, Output, log};
 
 /// 等着的引擎用的文件夹，在输出文件夹里面。每个引擎在里面还有自己的一个。
 const FOLDER: &str = "standby";
@@ -123,6 +123,8 @@ pub(crate) struct Standby {
     early: Vec<(PathBuf, String)>,
     /// 停下来以前直接读的文件。
     inputs: HashSet<PathBuf>,
+    /// 其中不是 TeX 自己带的，读的时候是什么时间。
+    times: HashMap<PathBuf, Option<SystemTime>>,
     /// 放进它的文件夹里的副本。
     copied: Vec<PathBuf>,
     deep: Option<Deep>,
@@ -265,13 +267,21 @@ fn copy(dir: &Path, name: &Path, text: &str) -> io::Result<()> {
     places(name).filter(|place| !dir.join(place).is_dir()).try_for_each(|place| put(dir, &place, text.as_bytes()))
 }
 
+/// TeX 自己带的，几百个，几乎不会变；真的变了，排完以后 [`stale`] 会看出来。
+fn is_installed(path: &Path) -> bool {
+    path.components().any(|part| {
+        let part = part.as_os_str().to_string_lossy();
+        ["texmf-dist", "texmf-var", "texmf-config", "miktex"].iter().any(|name| part.eq_ignore_ascii_case(name))
+    })
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok()?.modified().ok()
 }
 
 /// 清掉程序突然结束时没有收拾好的。
 pub(crate) fn sweep(job: &Job) {
-    outside::sweep(&job.main.with_file_name(OUT).join(FOLDER), OLD);
+    outside::sweep(&job.folder().join(FOLDER), OLD);
 }
 
 fn next(folder: &str, name: &Path) -> String {
@@ -327,7 +337,7 @@ impl Standby {
             return Ok(None);
         }
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
-        let folder = format!("{OUT}/{FOLDER}/{}-{number}", std::process::id());
+        let folder = format!("{}/{FOLDER}/{}-{number}", job.out, std::process::id());
         let own = Folder(dir.join(&folder));
         fs::create_dir_all(&own.0).map_err(Failure::Io)?;
         for (name, bytes) in &given {
@@ -405,6 +415,9 @@ impl Standby {
         let early = copied.iter().filter(|name| places(name).any(|place| used.contains(&place)));
         let early = early.map(|name| (name.clone(), seen.texts.unsaved[name].clone())).collect();
         let inputs = direct(&record, dir, &folder);
+        // 准备的时候又改了的，不知道读到的是哪一份
+        let time = |path: &PathBuf| modified(path).filter(|time| *time <= started);
+        let times = inputs.iter().filter(|path| !is_installed(path)).map(|path| (path.clone(), time(path))).collect();
         let later = used.contains(Path::new(LATER));
         let state = State::read(stem, &given);
         Ok(Some(Self {
@@ -421,6 +434,7 @@ impl Standby {
             later,
             early,
             inputs,
+            times,
             copied,
             deep,
         }))
@@ -446,6 +460,10 @@ impl Standby {
         if self.early.iter().any(|(name, old)| read(name).as_ref() != Some(old))
             || now.texts.unsaved.keys().any(|name| self.inputs.contains(&dir.join(name)))
         {
+            return None;
+        }
+        if let Some((path, _)) = self.times.iter().find(|(path, time)| modified(path) != **time) {
+            note(format!("the waiting engine does not fit: it has read an old {}", path.display()));
             return None;
         }
         if let Some(deep) = &self.deep {
@@ -506,7 +524,7 @@ impl Standby {
         let Self { held, job, own, started, mut given, later, copied, deep, .. } = self;
         let own = &own.0;
         let dir = job.main.parent().unwrap_or(Path::new(""));
-        let out = dir.join(OUT);
+        let out = dir.join(&job.out);
         let stem = job.main.with_extension("");
         let stem = stem.file_name().unwrap_or_default().to_string_lossy();
         let numbers = plan.changes.code + if later { "\\OGl %\n" } else { "" };

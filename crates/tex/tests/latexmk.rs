@@ -11,7 +11,7 @@ use overglyph_tex::quicktex::{Engine, Job};
 use overglyph_tex::synctex::SyncTex;
 
 fn job(main: &Path, engine: Option<Engine>) -> Job {
-    Job { main: main.to_owned(), engine }
+    Job::new(main.to_owned(), engine)
 }
 
 fn has_tex() -> bool {

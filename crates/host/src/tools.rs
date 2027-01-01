@@ -128,7 +128,9 @@ fn arrange(tools: &Tools, old: Vec<PathBuf>) -> Option<OsString> {
     let (mut front, mut back): (Vec<PathBuf>, Vec<PathBuf>) = Default::default();
     for (tool, spot) in &tools.0 {
         let Some(folder) = spot.path.parent().filter(|_| !matches!(tool, Tool::Python | Tool::R)) else { continue };
-        let first = old.iter().find(|folder| holds(folder, tool.name()));
+        // 只装了引擎的那一套 TeX 也会挡在前面
+        let engine = |folder: &Path| *tool == Tool::Latexmk && holds(folder, "lualatex");
+        let first = old.iter().find(|folder| holds(folder, tool.name()) || engine(folder));
         let list = match first {
             Some(first) if first == folder => continue,
             Some(_) => &mut front,
@@ -142,6 +144,15 @@ fn arrange(tools: &Tools, old: Vec<PathBuf>) -> Option<OsString> {
         return None;
     }
     std::env::join_paths(front.into_iter().chain(old).chain(back)).ok()
+}
+
+/// 这个程序是 TinyTeX 里的，也可能是指向它的链接。
+pub fn is_tinytex(program: &Path) -> bool {
+    let named = |path: &Path| {
+        let names = path.components().filter_map(|part| part.as_os_str().to_str());
+        names.into_iter().any(|name| name.trim_start_matches('.').eq_ignore_ascii_case("TinyTeX"))
+    };
+    named(program) || program.canonicalize().is_ok_and(|path| named(&path))
 }
 
 /// 文件夹里有这个名字的程序。
@@ -178,6 +189,18 @@ mod tests {
         assert_eq!(arranged(vec![(Tool::Quarto, old), (Tool::Python, python)]), None);
         let both = arranged(vec![(Tool::Quarto, new), (Tool::Latexmk, tex)]);
         assert_eq!(both, Some(vec![folder("new"), folder("old"), folder("tex")]));
+        put("old", "lualatex");
+        let tex = arranged(vec![(Tool::Latexmk, folder("tex").join("latexmk"))]);
+        assert_eq!(tex, Some(vec![folder("tex"), folder("old")]));
+    }
+
+    #[test]
+    fn knows_tinytex() {
+        for (path, tiny) in
+            [("/home/a/.TinyTeX/bin/x/tlmgr", true), ("/a/TinyTeX/bin/t", true), ("/a/texlive/t", false)]
+        {
+            assert_eq!(is_tinytex(Path::new(path)), tiny, "{path}");
+        }
     }
 
     #[test]

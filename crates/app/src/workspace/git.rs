@@ -3,6 +3,7 @@
 use overglyph_git::{self as git, Change, Error, File, Repo, Status};
 
 use super::*;
+use crate::editor::Commit;
 use crate::git::{DiffEvent, DiffView, Form, GitEvent, GitPanel, State};
 
 /// 看一眼文件夹和 Git 的关系。`allowed` 是用户允许过的仓库。
@@ -82,6 +83,7 @@ impl Workspace {
                 if same {
                     this.git.update(cx, |git, cx| git.set_state(state, cx));
                     this.refresh_diff(cx);
+                    this.mark_changes(cx);
                     cx.notify();
                 }
                 if std::mem::take(&mut this.git_look_again) || !same {
@@ -90,6 +92,42 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// 让打开着的文件标出跟上次提交不一样的行。旧的内容只在提交变了以后重新读。
+    pub(super) fn mark_changes(&mut self, cx: &mut Context<Self>) {
+        let ready = self.git.read(cx).ready().map(|(repo, status)| (repo.clone(), status.clone()));
+        for tab in self.tabs.clone() {
+            let commit = ready.as_ref().and_then(|(repo, status)| {
+                let path = tab.read(cx).path.clone()?.strip_prefix(&repo.root).ok()?.to_owned();
+                let path = match status.files.iter().find(|file| file.path == path) {
+                    Some(file) if file.change == Change::Added => None,
+                    Some(file) => Some(file.old.clone().unwrap_or(path)),
+                    None => Some(path),
+                };
+                Some(Commit { id: status.head.clone()?, path })
+            });
+            if tab.read(cx).commit() == commit.as_ref() {
+                continue;
+            }
+            // 先记下是哪一次，免得读的时候又来一遍
+            tab.update(cx, |tab, cx| tab.set_committed(commit.clone(), None, cx));
+            let Some((repo, commit)) = ready.as_ref().map(|(repo, _)| repo.clone()).zip(commit) else { continue };
+            let Some(path) = commit.path.clone() else { continue };
+            // 不归 Git 管的（例如 `out` 里的）读不到，也就不标
+            let text = cx.background_spawn(async move { repo.committed(&path, &Cancel::default()).ok().flatten() });
+            cx.spawn(async move |_, cx| {
+                let text = text.await;
+                cx.update(|cx| {
+                    tab.update(cx, |tab, cx| {
+                        if tab.commit() == Some(&commit) {
+                            tab.set_committed(Some(commit), text, cx);
+                        }
+                    })
+                });
+            })
+            .detach();
+        }
     }
 
     /// 打开 Git 面板。

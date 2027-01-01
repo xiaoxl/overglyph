@@ -340,6 +340,7 @@ pub(super) fn commands(element: Div, workspace: WeakEntity<Workspace>, main: Any
         .on(|this, _: &ToggleComment, window, cx| this.toggle_comment(window, cx))
         .on(|this, _: &ToggleWrap, window, cx| this.toggle_wrap(window, cx))
         .on(|this, _: &ToggleDark, window, cx| this.toggle_dark(window, cx))
+        .on(|this, _: &ShowCommands, window, cx| drop(this.show_commands(window, cx)))
         .on(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx))
         .on(|this, _: &CheckTools, window, cx| drop(this.check_tools(window, cx)))
         .on(|this, _: &FontLarger, window, cx| this.zoom(Some(1.), window, cx))
