@@ -277,7 +277,9 @@ fn unsaved_text_is_typeset() {
     let found = text(&pdf);
     assert!(found.is_empty() || found.contains("Written just now") && found.contains("New title"), "{found}");
     let line = new.lines().position(|line| line.contains("just now")).unwrap() + 1;
-    assert!(!sync.unwrap().lines(&file, line..=line).is_empty());
+    let sync = sync.unwrap();
+    assert!(!sync.lines(&file, line..=line).is_empty());
+    assert!(!sync.lines(&folder.join("_part.qmd"), 1..=1).is_empty());
     assert_eq!(fs::read_to_string(&file).unwrap(), saved);
     assert!(!folder.join("a.tex").exists());
     assert!(matches!(live(&mut typesetter, &new), Live::Same));

@@ -18,6 +18,7 @@ pub mod plots;
 pub mod preview;
 pub mod problems;
 pub mod run;
+mod script;
 pub mod session;
 pub mod settings;
 pub mod sidebar;

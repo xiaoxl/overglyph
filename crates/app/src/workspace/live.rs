@@ -3,8 +3,10 @@
 
 use std::ops::RangeInclusive;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use overglyph_core::language::Language;
+use overglyph_quarto::parts::{Parts, Sample};
 use overglyph_quarto::preview::{self, Preview};
 use overglyph_quarto::{Failure, Tool};
 
@@ -20,10 +22,14 @@ pub(super) struct Live {
     to: Option<String>,
     /// Only set once it can be viewed.
     ready: Option<(Tool, String)>,
-    /// The source line it was last aligned to; `None` means the next scroll is caused by the page.
-    scrolled: Option<Option<usize>>,
+    /// The document with the files it includes, as it was when the page last changed.
+    parts: Arc<Parts>,
+    /// The page's numbers for the included files, and which part of `parts` each is.
+    known: Vec<(u32, usize)>,
+    /// The tab and source line it was last aligned to; `None` means the next scroll is caused by the page.
+    scrolled: Option<Option<(EntityId, usize)>>,
     /// The lines selected in the source, already marked in the page.
-    selected: Option<RangeInclusive<usize>>,
+    selected: Option<(EntityId, RangeInclusive<usize>)>,
     _preview: Rc<Preview>,
     _task: Task<()>,
 }
@@ -115,6 +121,8 @@ impl Workspace {
             project,
             to,
             ready: None,
+            parts: Arc::default(),
+            known: vec![],
             scrolled: None,
             selected: None,
             _preview: preview,
@@ -190,7 +198,9 @@ impl Workspace {
     /// The live preview updates this file by itself, so there is no need to render after saving.
     pub(super) fn live_covers(&self, path: &Path) -> bool {
         let Some(live) = &self.live else { return false };
-        live.file == path || live.project.as_ref().is_some_and(|project| path.starts_with(project))
+        live.file == path
+            || live.parts.files().any(|file| file == path)
+            || live.project.as_ref().is_some_and(|project| path.starts_with(project))
     }
 
     /// Saves the file in the live preview sooner. Quarto 1 runs the code on every update, so it is not rushed.
@@ -212,6 +222,10 @@ impl Workspace {
         let Some(path) = tab.path.clone().filter(|path| *path != live.file && has_extension(path, &["qmd"])) else {
             return;
         };
+        // It is already on the page
+        if live.parts.files().any(|file| file == path) {
+            return;
+        }
         let Ok(inside) = path.strip_prefix(project) else { return };
         if preview::web_format(&formats(&path, &tab.text(cx).to_string())) != live.to {
             return;
@@ -219,6 +233,7 @@ impl Workspace {
         let url = preview::page(url, inside);
         if let Some(live) = &mut self.live {
             live.file = path;
+            (live.parts, live.known) = (Arc::default(), vec![]);
             (live.scrolled, live.selected) = (None, None);
         }
         self.show_url(&url, window, cx);
@@ -231,48 +246,118 @@ impl Workspace {
         self.tabs.iter().find(|tab| tab.read(cx).path.as_ref() == Some(&live.file)).cloned()
     }
 
+    /// The page's numbers for what this tab is editing; empty if none of it is on the page.
+    fn parts_of(&self, tab: &Entity<Tab>, cx: &App) -> Vec<u32> {
+        let Some(live) = self.live.as_ref().filter(|live| live.ready.is_some()) else { return vec![] };
+        let Some(path) = tab.read(cx).path.as_deref() else { return vec![] };
+        if path == live.file {
+            return vec![0];
+        }
+        let here = live.known.iter().filter(|(_, part)| live.parts.file(*part) == Some(path));
+        here.map(|(number, _)| *number).collect()
+    }
+
+    /// The tab that scrolls along with the page: the current one if it is on the page, otherwise the document's.
+    fn followed(&self, cx: &App) -> Option<Entity<Tab>> {
+        let active = self.active.clone().filter(|tab| !self.parts_of(tab, cx).is_empty());
+        active.or_else(|| self.live_tab(cx))
+    }
+
     /// Makes the page follow after the editor scrolls or the selection changes. Called often; returns immediately when
     /// nothing changed.
     pub(super) fn sync_live(&mut self, tab: &Entity<Tab>, cx: &mut Context<Self>) {
-        if self.live.is_none() || !cx.global::<Session>().settings().sync || self.live_tab(cx).as_ref() != Some(tab) {
+        if self.live.is_none() || !cx.global::<Session>().settings().sync || self.followed(cx).as_ref() != Some(tab) {
             return;
         }
-        let (Some(live), Some(web)) = (&mut self.live, &self.web) else { return };
+        let (parts, id) = (self.parts_of(tab, cx), tab.entity_id());
+        let (Some(live), Some(web), Some(&part)) = (&mut self.live, &self.web, parts.first()) else { return };
         let tab = tab.read(cx);
-        let top = tab.editor.read(cx).visible_row_range().map(|rows| rows.start + 1);
+        let top = tab.editor.read(cx).visible_row_range().map(|rows| (id, rows.start + 1));
         if top.is_some() && live.scrolled != Some(top) {
             let own = live.scrolled.replace(top) == Some(None);
-            if let Some(top) = top.filter(|_| !own && !tab.scrolling()) {
-                web.read(cx).align(top, cx);
+            if let Some((_, top)) = top.filter(|_| !own && !tab.scrolling()) {
+                web.read(cx).align(part, top, cx);
             }
         }
-        let selected = tab.selected_lines(cx);
+        let selected = tab.selected_lines(cx).map(|lines| (id, lines));
         if live.selected != selected {
             live.selected = selected.clone();
-            web.read(cx).mark(selected, cx);
+            web.read(cx).mark(&parts, selected.map(|(_, lines)| lines), cx);
         }
     }
 
-    /// Marks this line in the page; returns false if this file is not the one being viewed.
+    /// Marks this line in the page; returns false if this file is not on it.
     pub(super) fn show_in_live(&mut self, tab: &Entity<Tab>, line: usize, cx: &mut Context<Self>) -> bool {
-        let shown = self.live_tab(cx).as_ref() == Some(tab);
-        if let Some(web) = self.web.as_ref().filter(|_| shown) {
-            web.read(cx).mark(Some(line..=line), cx);
+        let parts = self.parts_of(tab, cx);
+        if let Some(web) = self.web.as_ref().filter(|_| !parts.is_empty()) {
+            web.read(cx).mark(&parts, Some(line..=line), cx);
         }
-        shown
+        !parts.is_empty()
     }
 
     /// Removes the marks in the page.
     pub(super) fn forget_live_marks(&mut self, cx: &mut Context<Self>) {
         if let (Some(live), Some(web)) = (&mut self.live, &self.web) {
             live.selected = None;
-            web.read(cx).mark(None, cx);
+            web.read(cx).mark(&[], None, cx);
         }
+    }
+
+    /// The page shows content from included files; finds out which ones.
+    fn recognize_parts(&mut self, samples: Vec<Sample>, cx: &mut Context<Self>) {
+        let Some(file) = self.live_file().map(Path::to_owned) else { return };
+        let work = cx.background_spawn({
+            let file = file.clone();
+            async move {
+                // The page shows what is on disk
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                let parts = Parts::new(&file, &text);
+                let known = parts.recognize(&samples);
+                (parts, known)
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let (parts, known) = work.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(live) = this.live.as_mut().filter(|live| live.file == file) else { return };
+                let numbers: Vec<_> = known.iter().map(|(number, _)| *number).collect();
+                (live.parts, live.known) = (Arc::new(parts), known);
+                if let Some(web) = &this.web {
+                    web.read(cx).know(&numbers, cx);
+                }
+                // These files are saved sooner now, too
+                this.mark_live(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The file and line that the page's number and line mean.
+    fn source_in_live(&self, number: u32, line: usize) -> Option<(PathBuf, usize)> {
+        let live = self.live.as_ref()?;
+        if number == 0 {
+            return Some((live.file.clone(), line));
+        }
+        let (_, part) = live.known.iter().find(|(known, _)| *known == number)?;
+        Some((live.parts.file(*part)?.to_owned(), line))
+    }
+
+    /// The line of the document itself that brings in the file with this number.
+    fn line_in_live(&self, number: u32) -> Option<usize> {
+        let live = self.live.as_ref()?;
+        let (_, part) = live.known.iter().find(|(known, _)| *known == number)?;
+        live.parts.line_in_document(*part)
     }
 
     /// Something was navigated to, scrolled or selected in the page; maps it to the source.
     pub(super) fn on_live(&mut self, event: &WebEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.live_tab(cx) else { return };
+        if self.live_file().is_none() {
+            return;
+        }
+        if let WebEvent::Parts(samples) = event {
+            return self.recognize_parts(samples.clone(), cx);
+        }
+        let Some(tab) = self.followed(cx) else { return };
         let sync = cx.global::<Session>().settings().sync;
         // After the editor scrolls because of this, don't scroll the page back in turn
         let follow = |this: &mut Self| {
@@ -281,28 +366,42 @@ impl Workspace {
             }
         };
         match event {
-            WebEvent::Jump(line) => {
-                let Some(path) = tab.read(cx).path.clone() else { return };
+            WebEvent::Jump(part, line) => {
+                let Some((path, line)) = self.source_in_live(*part, *line) else { return };
                 follow(self);
                 if let Some(web) = &self.web {
                     web.read(cx).release_keys(cx);
                 }
                 self.go_to(path, Some(line - 1), window, cx);
             }
-            WebEvent::Scrolled(line) if sync => {
+            WebEvent::Scrolled(part, line) if sync => {
+                let line = match self.parts_of(&tab, cx) {
+                    own if own.contains(part) => Some(*line),
+                    // In the document, show where the included file goes
+                    own if own == [0] => self.line_in_live(*part),
+                    _ => None,
+                };
+                let Some(line) = line else { return };
                 follow(self);
                 self.in_window_of(&tab, window, cx, |window, cx| {
                     tab.update(cx, |tab, cx| tab.scroll_to_line(line - 1, window, cx));
                 });
             }
-            WebEvent::Selected(Some(lines)) if sync => {
-                follow(self);
-                let lines = (lines.start() - 1..*lines.end()).collect();
-                self.in_window_of(&tab, window, cx, |window, cx| {
-                    tab.update(cx, |tab, cx| tab.mark(lines, window, cx));
-                });
+            WebEvent::Selected(parts) if sync || parts.is_empty() => {
+                let mut files: Vec<(PathBuf, Vec<usize>)> = vec![];
+                for (part, lines) in parts {
+                    let Some((path, _)) = self.source_in_live(*part, 1) else { continue };
+                    if self.find(&path, cx).is_some() {
+                        files.push((path, lines.clone().collect()));
+                    } else if let (Some(line), Some(file)) = (self.line_in_live(*part), self.live_file()) {
+                        files.push((file.to_owned(), vec![line]));
+                    }
+                }
+                if !files.is_empty() {
+                    follow(self);
+                }
+                self.mark_sources(&files, window, cx);
             }
-            WebEvent::Selected(None) => tab.update(cx, |tab, cx| tab.mark(vec![], window, cx)),
             _ => {}
         }
     }

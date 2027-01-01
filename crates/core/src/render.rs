@@ -7,6 +7,12 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+/// The preview widget has no superscripts and subscripts. They are written as pictures with these addresses, which the
+/// app draws as text; unlike links, pictures may also be inside links.
+pub const SUPERSCRIPT: &str = "overglyph:superscript";
+/// See [`SUPERSCRIPT`].
+pub const SUBSCRIPT: &str = "overglyph:subscript";
+
 /// Words that depend on the UI language.
 #[derive(Clone, Debug, Default)]
 pub struct Words {
@@ -166,6 +172,24 @@ fn attributes(line: &str) -> Option<(usize, &str)> {
 /// The label in `{#label …}`.
 fn label_of(attributes: &str) -> Option<&str> {
     attributes.split_whitespace().find_map(|a| a.strip_prefix('#'))
+}
+
+/// The length of the `^superscript^` or `~subscript~` that `text` starts with. As in Quarto, spaces inside must be
+/// escaped. Those with links or code in them are left alone.
+fn raised(text: &str) -> Option<usize> {
+    let mark = text.as_bytes()[0];
+    let mut escaped = false;
+    for (i, c) in text.char_indices().skip(1) {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            _ if c == char::from(mark) => return (i > 1).then_some(i + 1),
+            '[' | ']' | '`' | '$' | '<' => return None,
+            _ if c.is_whitespace() => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 impl<'a> Writer<'a> {
@@ -417,8 +441,8 @@ impl<'a> Writer<'a> {
         next
     }
 
-    /// A line of ordinary text: replaces `@fig-…` references and removes attributes after images and spans. Code and
-    /// math are left alone.
+    /// A line of ordinary text: replaces `@fig-…` references, superscripts and subscripts, and removes attributes after
+    /// images and spans. Code, math and addresses are left alone.
     fn inline(&mut self, range: Range<usize>) {
         let text = &self.source[range.clone()];
         if !self.quarto {
@@ -458,6 +482,36 @@ impl<'a> Writer<'a> {
                         self.out.push(self.source, range.start + done..range.start + from);
                         self.out.insert(&shown, range.start + from);
                         done = to;
+                    }
+                }
+                // The address of a link or picture
+                b']' if bytes.get(i + 1) == Some(&b'(') => i = text[i..].find(')').map_or(i + 1, |len| i + len + 1),
+                b'<' if text[i + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/') => {
+                    let tag = text[i..].find('>').map(|len| &text[i..i + len + 1]);
+                    i += tag.filter(|tag| !tag.contains(' ') || tag.contains('=')).map_or(1, str::len);
+                }
+                mark @ (b'^' | b'~') => {
+                    let len = run(&text[i..], mark);
+                    let at = range.start + i;
+                    if len > 1 {
+                        // ~~Deleted~~
+                        i += len;
+                    } else if let Some(len) = raised(&text[i..]) {
+                        let kind = if mark == b'^' { SUPERSCRIPT } else { SUBSCRIPT };
+                        self.out.push(self.source, range.start + done..at);
+                        self.out.insert("![", at);
+                        self.out.push(self.source, at + 1..at + len - 1);
+                        self.out.insert(&format!("]({kind})"), at + len - 1);
+                        i += len;
+                        done = i;
+                    } else {
+                        if mark == b'~' {
+                            // The widget would take a pair of these for deleted text
+                            self.out.push(self.source, range.start + done..at);
+                            self.out.insert("\\", at);
+                            done = i;
+                        }
+                        i += 1;
                     }
                 }
                 _ => i += 1,
@@ -532,6 +586,32 @@ mod tests {
     }
 
     #[test]
+    fn superscripts_and_subscripts() {
+        let up = |text: &str| format!("![{text}]({SUPERSCRIPT})");
+        let down = |text: &str| format!("![{text}]({SUBSCRIPT})");
+        assert_eq!(text("x^2^ 和 H~2~O"), format!("x{} 和 H{}O", up("2"), down("2")));
+        assert_eq!(text("## a^*i*^"), format!("## a{}", up("*i*")));
+        assert_eq!(text("a~b\\ c~ [x^2^](u)"), format!("a{} [x{}](u)", down("b\\ c"), up("2")));
+        for same in [
+            "a^b c^d",
+            "~~x~~",
+            "a^[note]^",
+            "b[^1][^2]",
+            "`a^b^` $a^b^$",
+            "\\^a^",
+            "[x](a~b~c)",
+            "<http://a/~b~c>",
+            "^^",
+        ] {
+            assert_eq!(text(same), same);
+        }
+        assert_eq!(text("~x y~"), "\\~x y\\~");
+        assert_eq!(prepare("x^2^ H~2~O", false, &words()).text, "x^2^ H~2~O", "只有 Quarto 有");
+        let out = prepare("x^ab^ end", true, &words());
+        assert_eq!((out.to_source(out.text.find("ab").unwrap()), out.to_source(out.text.find("end").unwrap())), (2, 6));
+    }
+
+    #[test]
     fn positions_map_both_ways() {
         let source = "---\ntitle: T\n---\n见 @fig-a，中文\n\n$$x$$ {#eq-a}\n\n:::{.callout-tip}\n里面\n:::\n\n![c](a.png){#fig-a}\n结尾";
         let out = prepare(source, true, &words());
@@ -549,7 +629,7 @@ mod tests {
 
     #[test]
     fn anything_cut_short_is_fine() {
-        let source = "---\ntitle: 中\n---\n@fig-a [@eq-b] ![c](a){#fig-a}\n::: {.callout-note}\n$$\nx\n$$ {#eq-b}\n```{r}\n`a\n\\";
+        let source = "---\ntitle: 中\n---\n^中^ ~a~~ <b> [x](y) @fig-a [@eq-b] ![c](a){#fig-a}\n::: {.callout-note}\n$$\nx\n$$ {#eq-b}\n```{r}\n`a\n\\";
         for cut in (0..=source.len()).filter(|&i| source.is_char_boundary(i)) {
             prepare(&source[..cut], true, &words());
         }

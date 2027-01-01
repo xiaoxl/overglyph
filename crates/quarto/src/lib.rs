@@ -4,6 +4,7 @@ mod cells;
 mod draft;
 pub mod engine;
 pub mod jupyter;
+pub mod parts;
 pub mod pdf;
 pub mod preview;
 

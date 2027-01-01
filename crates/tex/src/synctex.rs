@@ -264,22 +264,29 @@ impl SyncTex {
         self.index.sort_unstable();
     }
 
-    /// `from` is generated from `to`: replaces its line numbers with those of `to` and removes the other files.
-    /// `origin` tells where each line comes from.
-    pub fn redirect(mut self, from: &Path, to: &Path, origin: impl Fn(u32) -> Origin) -> SyncTex {
+    /// `from` is generated from a text put together from the files `to`: replaces its line numbers with those in `to`
+    /// and removes the other files. `origin` tells where in that text each line comes from, and `place` which of the
+    /// files and which line a line of that text is.
+    pub fn redirect(
+        mut self,
+        from: &Path,
+        to: &[&Path],
+        origin: impl Fn(u32) -> Origin,
+        place: impl Fn(u32) -> Option<(u32, u32)>,
+    ) -> SyncTex {
         let tags = self.tags(from).to_vec();
         for line in &mut self.lines {
             let origins = line.sources.iter().filter(|(tag, _)| tags.contains(tag)).map(|&(_, line)| origin(line));
             let origins: Vec<_> = origins.collect();
-            line.sources = origins.iter().flat_map(|origin| origin.lines.iter().map(|&to| (0, to))).collect();
+            line.sources = origins.iter().flat_map(|origin| origin.lines.iter().filter_map(|&to| place(to))).collect();
             if line.sources.is_empty() {
-                line.sources = origins.iter().find_map(|origin| origin.near).map(|to| (0, to)).into_iter().collect();
+                line.sources = origins.iter().find_map(|origin| place(origin.near?)).into_iter().collect();
             }
             line.sources.sort_unstable();
             line.sources.dedup();
         }
         let mut changed = SyncTex { lines: self.lines, ..SyncTex::default() };
-        changed.files.insert(0, to.to_owned());
+        changed.files.extend((0..).zip(to.iter().map(|file| (*file).to_owned())));
         changed.finish();
         changed
     }
@@ -505,7 +512,7 @@ x2,6:19734300,1315620
             _ => Origin { lines: vec![], near: Some(7) },
         };
         let (main, qmd) = (Path::new("/没有/main.tex"), Path::new("/没有/a.qmd"));
-        let s = s.redirect(main, qmd, origin);
+        let s = s.redirect(main, &[qmd], origin, |line| Some((0, line)));
         assert!(!s.contains(main) && s.contains(qmd));
         assert_eq!(s.at(1, 20., 15.), Some((qmd, 3)));
         assert_eq!(s.at(1, 20., 38.), Some((qmd, 7)));

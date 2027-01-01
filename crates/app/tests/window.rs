@@ -2008,8 +2008,11 @@ async fn quarto_pdfs_sync_with_the_source(cx: &mut TestAppContext) {
         return;
     }
     let app = App0::new(cx);
-    let text = "---\ntitle: T\n---\n\n第一 First words.\n\n$$\nx^2\n$$ {#eq-a}\n\nSee @eq-a.\n".replace("第一 ", "");
-    let doc = app.file("a.qmd", &text);
+    let text =
+        "---\ntitle: T\n---\n\nFirst words.\n\n$$\nx^2\n$$ {#eq-a}\n\n{{< include sub/_in.qmd >}}\n\nSee @eq-a.\n";
+    let doc = app.file("a.qmd", text);
+    std::fs::create_dir(app.dir.path().join("sub")).unwrap();
+    let part = app.file("sub/_in.qmd", "Something else.\n\nIncluded sentence.\n");
     app.open(cx, &[&doc]);
     app.act(cx, BuildPdf);
     cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
@@ -2032,6 +2035,12 @@ async fn quarto_pdfs_sync_with_the_source(cx: &mut TestAppContext) {
     pdf.update(cx, |_, cx| cx.emit(overglyph::preview::PdfEvent::Selected(files)));
     cx.run_until_parked();
     assert_eq!(app.active(cx).read_with(cx, |t, _| t.marks()), [4]);
+    // Included files have their own lines
+    let spot = pdf.read_with(cx, |p, _| p.sync().unwrap().lines(&part, 3..=3))[0];
+    let from = pdf.read_with(cx, |p, _| {
+        p.sync().unwrap().at(spot.page, spot.x + 1., spot.y + 1.).map(|(file, line)| (file.to_owned(), line))
+    });
+    assert_eq!(from, Some((part, 3)));
     // Select somewhere else in the body, and the mark that came from the PDF is outdated
     select(&app, cx, 0..2);
     assert!(app.active(cx).read_with(cx, |t, _| t.marks()).is_empty());
@@ -2057,8 +2066,9 @@ async fn live_preview_follows_and_syncs(cx: &mut TestAppContext) {
         return;
     }
     let app = App0::new(cx);
-    let text = "---\ntitle: T\nformat: pdf\n---\n\nFirst words.\n\nSecond words.\n";
+    let text = "---\ntitle: T\nformat: pdf\n---\n\nFirst words.\n\nSecond words.\n\n{{< include _part.qmd >}}\n";
     let doc = app.file("a.qmd", text);
+    let part = app.file("_part.qmd", "Part one.\n\nPart two.\n");
     app.open(cx, &[&doc]);
     app.act(cx, ToggleLive);
     cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
@@ -2081,13 +2091,30 @@ async fn live_preview_follows_and_syncs(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     let marks = |cx: &mut TestAppContext| app.active(cx).read_with(cx, |t, _| t.marks());
-    say(cx, WebEvent::Selected(Some(6..=8)));
+    say(cx, WebEvent::Selected(vec![(0, 6..=8)]));
     assert_eq!(marks(cx), [5, 6, 7]);
-    say(cx, WebEvent::Selected(None));
+    say(cx, WebEvent::Selected(vec![]));
     assert!(marks(cx).is_empty());
-    say(cx, WebEvent::Jump(8));
+    say(cx, WebEvent::Jump(0, 8));
     let line = app.active(cx).read_with(cx, |t, cx| t.editor.read(cx).cursor_position().line);
     assert_eq!(line, 7);
+
+    // The same for included files, which have other numbers on the page
+    say(cx, WebEvent::Jump(18, 3));
+    assert_eq!(app.active(cx).read_with(cx, |t, _| t.path.clone()), Some(doc.clone()), "还不认识");
+    let sample = overglyph_quarto::parts::Sample { part: 18, from: 3, to: 3, text: "Part two.".into() };
+    say(cx, WebEvent::Parts(vec![sample]));
+    settle(cx);
+    // While it isn't open, the line that includes it stands for it
+    say(cx, WebEvent::Selected(vec![(0, 8..=8), (18, 3..=3)]));
+    assert_eq!(marks(cx), [7, 9]);
+    say(cx, WebEvent::Jump(18, 3));
+    settle(cx);
+    let at = app.active(cx).read_with(cx, |t, cx| (t.path.clone(), t.editor.read(cx).cursor_position().line));
+    assert_eq!(at, (Some(part), 2));
+    say(cx, WebEvent::Selected(vec![(18, 3..=3)]));
+    assert_eq!(marks(cx), [2]);
+    assert_eq!(live(cx), Some(url.clone()), "不换成引入的文件");
 
     // Closing the panel also ends the preview
     app.act(cx, ToggleWeb);

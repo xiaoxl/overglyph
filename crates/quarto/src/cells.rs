@@ -7,11 +7,12 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use serde_json::{Value, json};
 
+use crate::parts::{self, Parts, front, included};
 use crate::{Vars, preview};
 
 /// The filter that exports the structure and puts the results back.
@@ -344,7 +345,7 @@ pub(crate) fn key(input: &Path, text: &str, to: &str, vars: &Vars) -> Option<Val
         return None;
     }
     let mut codes = vec![];
-    collect(input.parent()?, body, &mut codes, 0)?;
+    collect(input, input, body, &mut codes, 0)?;
     if codes.is_empty() {
         return None;
     }
@@ -422,7 +423,7 @@ pub(crate) struct Draft {
     /// Settings the filter cannot replace. If they differ from those on disk, it has to wait for a save.
     pub settings: String,
     /// The text, with every `include` replaced by the contents of that file.
-    pub text: String,
+    pub parts: Parts,
     /// There is code to run.
     pub runs: bool,
 }
@@ -433,59 +434,19 @@ impl Draft {
         // Bibliography and styles are outside the text, so the filter cannot replace them
         const TEXTS: [&str; 7] = ["title", "subtitle", "author", "date", "abstract", "keywords", "thanks"];
         let (head, body) = front(text);
-        let (folder, mut codes) = (input.parent()?, vec![]);
-        collect(folder, body, &mut codes, 0)?;
+        let mut codes = vec![];
+        collect(input, input, body, &mut codes, 0)?;
         if has_inline(head) {
             return None;
         }
-        let head_size = text.len() - body.len();
-        let text = text[..head_size].to_owned() + &expand(folder, body, 0)?;
-        Some(Self { settings: settings(head, &TEXTS), text, runs: !codes.is_empty() })
-    }
-}
-
-/// The file name of an `include` in a line.
-fn included(line: &str) -> Option<&str> {
-    let (_, rest) = line.split_once("{{< include ")?;
-    Some(rest.split(">}}").next()?.trim().trim_matches(['"', '\'']))
-}
-
-fn expand(folder: &Path, body: &str, deep: usize) -> Option<String> {
-    let mut all = String::with_capacity(body.len());
-    let mut fence = 0;
-    for line in body.split_inclusive('\n') {
-        let ticks = line.trim_start().bytes().take_while(|b| *b == b'`').count();
-        if fence > 0 {
-            if ticks >= fence && line.trim_start()[ticks..].trim().is_empty() {
-                fence = 0;
-            }
-        } else if ticks >= 3 {
-            fence = ticks;
-        } else if let Some(name) = included(line) {
-            let path = folder.join(name.trim_start_matches('/'));
-            let text = fs::read_to_string(&path).ok().filter(|_| deep < 8)?;
-            all += &expand(path.parent()?, front(&text).1, deep + 1)?;
-            all.push('\n');
-            continue;
-        }
-        all += line;
-    }
-    Some(all)
-}
-
-/// The front matter and the body.
-fn front(text: &str) -> (&str, &str) {
-    let text = text.trim_start_matches('\u{feff}');
-    let start = text.strip_prefix("---").filter(|rest| rest.starts_with(['\n', '\r']));
-    let end = start.and_then(|rest| ["\n---", "\n..."].iter().filter_map(|mark| rest.find(mark)).min());
-    match (start, end) {
-        (Some(rest), Some(end)) => (&rest[..end], &rest[end + 4..]),
-        _ => ("", text),
+        let parts = Some(Parts::new(input, text)).filter(|parts| parts.whole)?;
+        Some(Self { settings: settings(head, &TEXTS), parts, runs: !codes.is_empty() })
     }
 }
 
 /// Collects the code to run in the body, including code in files brought in by `include`.
-fn collect(folder: &Path, body: &str, codes: &mut Vec<String>, deep: usize) -> Option<()> {
+/// `file` is where the body is from, and `input` the document.
+fn collect(input: &Path, file: &Path, body: &str, codes: &mut Vec<String>, deep: usize) -> Option<()> {
     let mut fence: Option<(usize, bool, String)> = None;
     for line in body.lines() {
         let short = line.trim_start().trim_start_matches("> ");
@@ -515,9 +476,9 @@ fn collect(folder: &Path, body: &str, codes: &mut Vec<String>, deep: usize) -> O
         if let Some(name) = included(line) {
             // It is not consistent whether paths inside are relative to that file or to the main file; if it cannot be
             // read, take no risks
-            let path: PathBuf = folder.join(name.trim_start_matches('/'));
+            let path = parts::find(input, file, name);
             let text = fs::read_to_string(&path).ok().filter(|_| deep < 8)?;
-            collect(path.parent()?, front(&text).1, codes, deep + 1)?;
+            collect(input, &path, front(&text).1, codes, deep + 1)?;
         }
     }
     Some(())
