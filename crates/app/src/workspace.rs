@@ -188,6 +188,8 @@ pub struct Workspace {
     blocked: Option<build::Blocked>,
     /// 替用户先编译过一次的主文件。
     begun: HashSet<PathBuf>,
+    /// 只能存盘以后更新 PDF 的 Quarto 文档。
+    saved_only: HashSet<PathBuf>,
     /// 用户在等结果，编译的优先级高一点。
     hurry: Option<host::urgency::Hurry>,
     /// 现在这件事做了多久、机器忙不忙。
@@ -350,6 +352,7 @@ impl Workspace {
             held: None,
             blocked: None,
             begun: HashSet::new(),
+            saved_only: HashSet::new(),
             hurry: None,
             wait: wait::Wait::default(),
             usual: HashMap::new(),
@@ -1396,8 +1399,8 @@ impl Workspace {
                         !settings && cx.global::<Session>().settings().auto_build && !this.saving_all && !this.closing;
                     let shown = this.live_covers(&path) && !this.wants_pdf(&path, cx);
                     if auto && this.builds_on_save(&path) && !shown && !tab.read(cx).reference {
-                        // 自动保存只管存，LaTeX 由边写边编译来更新
-                        if how == Saving::Auto && is_tex_source(&path) {
+                        // 自动保存只管存，LaTeX 和 Quarto 的 PDF 由边写边编译来更新
+                        if how == Saving::Auto && (is_tex_source(&path) || this.updates_quarto(&path, cx)) {
                             this.build_after_pause(window, cx);
                         } else {
                             this.hurry_latex(&path);

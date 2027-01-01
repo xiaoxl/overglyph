@@ -40,9 +40,13 @@ pub(crate) fn uses_latex(text: &str) -> bool {
 
 /// 读 `tex` 旁边的 SyncTeX，换成 `input` 的行号。
 pub(crate) fn sync(input: &Path, tex: &Path) -> Option<SyncTex> {
-    let found = SyncTex::open(tex).ok()??;
     let read = |path: &Path| std::fs::read(path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-    let lines = align(&read(input)?, &read(tex)?);
+    sync_texts(tex, input, tex, &align(&read(input)?, &read(tex)?))
+}
+
+/// 读 `made` 旁边的 SyncTeX，它是从 `tex` 来的；`lines` 是 [`align`] 的结果。
+pub(crate) fn sync_texts(made: &Path, input: &Path, tex: &Path, lines: &[Origin]) -> Option<SyncTex> {
+    let found = SyncTex::open(made).ok()??;
     Some(found.redirect(tex, input, |line| lines.get(line as usize).cloned().unwrap_or_default()))
 }
 
@@ -71,7 +75,7 @@ fn words(text: &str, skip: usize) -> (Vec<&str>, Vec<u32>) {
 }
 
 /// `tex` 的每一行（从 1 开始，第 0 个不用）来自 `qmd` 的哪些行。
-fn align(qmd: &str, tex: &str) -> Vec<Origin> {
+pub(crate) fn align(qmd: &str, tex: &str) -> Vec<Origin> {
     let head = if qmd.starts_with("---") {
         qmd.lines().skip(1).position(|line| matches!(line.trim_end(), "---" | "...")).map_or(0, |n| n + 2)
     } else {

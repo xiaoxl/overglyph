@@ -1,6 +1,7 @@
 //! 调用本机的 Quarto 渲染：先用 q2，它不支持这份文档时改用 Quarto 1。
 
 mod cells;
+mod draft;
 pub mod engine;
 pub mod pdf;
 pub mod preview;
@@ -13,6 +14,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use cells::Record;
+pub use draft::{Later, Live};
 use engine::Typesetter;
 use host::process::{self, Cancel};
 use host::tools;
@@ -165,8 +167,8 @@ impl Typesetter {
         if ok || missing.is_some() {
             self.missing = missing;
         }
-        // 填回去的和试做的自己补不了导言区，要重新运行代码
-        let filling = self.record.is_some() || self.probe.is_some();
+        // 填回去的自己补不了导言区，要重新运行代码
+        let filling = self.record.is_some();
         self.broken |= new && filling;
         if new && filling {
             self.missing = None;
@@ -198,11 +200,7 @@ impl Typesetter {
             return None;
         }
         *step = "filling the output back in";
-        let fill = Hook::fill(&out, &record).ok()?;
-        self.probe = Some(vec![]);
-        let output = make(&input, &to, false, &vars, Some(self), Some(&fill), cancel);
-        let filled = self.probe.take()?;
-        output.ok().filter(|output| output.ok && same())?;
+        let filled = self.convert(&input, &to, &vars, Some(&record), None, cancel).ok().filter(|_| same())?.1;
         *step = "the LaTeX is not the same";
         record.check(std::str::from_utf8(&tex).ok()?, std::str::from_utf8(&filled).ok()?)?;
         record.save(&out, input.parent()?).ok()
@@ -215,12 +213,15 @@ fn make(
     to: &str,
     execute: bool,
     vars: &Vars,
-    typesetter: Option<&mut Typesetter>,
+    mut typesetter: Option<&mut Typesetter>,
     hook: Option<&Hook>,
     cancel: &Cancel,
 ) -> Result<Output, Failure> {
-    let typesetter = &RefCell::new(typesetter);
     let tex = pdf::tex_file(input, to);
+    if let Some(typesetter) = &mut typesetter {
+        typesetter.tex.clone_from(&tex);
+    }
+    let typesetter = &RefCell::new(typesetter);
     let before = tex.exists();
     // Quarto 会把旁边同名的 `.tex` 覆盖，再删掉
     if before && !pdf::generated(&tex) {
@@ -234,6 +235,12 @@ fn make(
         && typesetter.borrow_mut().as_mut().is_some_and(|typesetter| typesetter.should_install(made.ok, &made.problems))
     {
         output = attempt(&Order { typesetter: &RefCell::new(None), ..order }, cancel);
+    }
+    if let Some(made) = output.as_ref().ok().filter(|output| output.ok)
+        && let Some(typesetter) = typesetter.borrow_mut().as_mut()
+    {
+        typesetter.tool = Some(made.tool);
+        typesetter.compare(&text);
     }
     let output = output.map(|output| {
         let sync = if output.ok { pdf::sync(input, &tex) } else { None };
@@ -258,6 +265,10 @@ struct Hook {
     mode: &'static str,
     from: PathBuf,
     to: PathBuf,
+    /// 换成这个文件里的文字。
+    text: Option<PathBuf>,
+    /// 排出来的放这里，不动文档旁边的 PDF。从文档的文件夹算起。
+    aside: Option<String>,
 }
 
 impl Hook {
@@ -265,7 +276,7 @@ impl Hook {
         std::fs::create_dir_all(out)?;
         let filter = out.join("fill.lua");
         std::fs::write(&filter, cells::FILTER)?;
-        Ok(Self { filter, mode, from: out.join("filling.json"), to: out.join(to) })
+        Ok(Self { filter, mode, from: out.join("filling.json"), to: out.join(to), text: None, aside: None })
     }
 
     /// 导出结构。`stop`：导出就停下，那就是没有运行代码的。
@@ -288,6 +299,13 @@ impl Hook {
         command.args(["-M", &format!("filters:{filter}")]);
         command.env("OVERGLYPH_CELLS", self.mode);
         command.env("OVERGLYPH_FROM", &self.from).env("OVERGLYPH_TO", &self.to);
+        match &self.text {
+            Some(text) => command.env("OVERGLYPH_TEXT", text),
+            None => command.env_remove("OVERGLYPH_TEXT"),
+        };
+        if let Some(aside) = &self.aside {
+            command.args(["-M", &format!("latex-output-dir:{aside}")]);
+        }
     }
 }
 

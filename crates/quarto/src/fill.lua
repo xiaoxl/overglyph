@@ -2,6 +2,8 @@
 --   dump：把文档的结构写出来
 --   stop：写出来就停下，不用再往下做
 --   fill：用上次的结果代替没有运行的代码
+--   text：只换文字
+-- 有 OVERGLYPH_TEXT 时，先把文字换成那个文件里的，也就是编辑器里还没存盘的样子
 local mode, path, to = os.getenv("OVERGLYPH_CELLS"), os.getenv("OVERGLYPH_FROM"), os.getenv("OVERGLYPH_TO")
 
 local function is_block(b)
@@ -60,7 +62,55 @@ local function fill(doc)
   return doc:walk({ RawBlock = put("blocks"), RawInline = put("inlines") })
 end
 
+-- q2 先把有标签的代码包成图或者表，再轮到我们。代码没有改，就用磁盘上那份包好的
+local function wrapped(old, new)
+  local units, parent, count = {}, nil, 0
+  old:walk({
+    traverse = "topdown",
+    Div = function(div)
+      if div.content[1] and is_block(div.content[1]) then parent = div end
+    end,
+    CodeBlock = function(block)
+      if is_block(block) then
+        units[#units + 1] = { block = block, parent = parent }
+        parent = nil
+      end
+    end,
+  })
+  -- 标签和标题已经从代码里拿走了，比较时不看它们
+  local function bare(text)
+    return ("\n" .. text):gsub("\n#|[^\n]*", ""):gsub("^\n", "")
+  end
+  local blocks = new.blocks:walk({
+    traverse = "topdown",
+    CodeBlock = function(block)
+      if not is_block(block) then return nil end
+      count = count + 1
+      local unit = units[count]
+      if not unit or bare(unit.block.text) ~= bare(block.text) then error("overglyph: stale") end
+      if unit.block.text == block.text then return nil end
+      if not unit.parent then error("overglyph: stale") end
+      return unit.parent, false
+    end,
+  })
+  if count ~= #units then error("overglyph: stale") end
+  return blocks
+end
+
+local function replace(doc, name)
+  local ok, new = pcall(pandoc.read, read(name), "qmd")
+  if not ok then error("overglyph: unfinished: " .. tostring(new):gsub("^.*pandoc.read failed: ", "")) end
+  doc.blocks = wrapped(doc, new)
+  for _, key in ipairs({ "title", "subtitle", "author", "date", "abstract", "keywords", "thanks" }) do
+    doc.meta[key] = new.meta[key]
+  end
+  return doc
+end
+
 function Pandoc(doc)
+  local text = os.getenv("OVERGLYPH_TEXT")
+  if text then doc = replace(doc, text) end
+  if mode == "text" then return doc end
   if mode == "fill" then return fill(doc) end
   local file = assert(io.open(to, "wb"))
   file:write(pandoc.write(doc, "json"))

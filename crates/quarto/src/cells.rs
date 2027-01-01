@@ -334,19 +334,9 @@ const WORDS: [&str; 9] =
 /// 决定代码输出的所有东西：代码、设置、格式和环境。文字不算。没有代码，或者说不清，就是 `None`。
 pub(crate) fn key(input: &Path, text: &str, to: &str, vars: &Vars) -> Option<Value> {
     let (head, body) = front(text);
-    let mut settings = String::new();
-    let mut words = false;
-    for line in head.lines() {
-        if !line.starts_with([' ', '\t', '-']) && !line.trim().is_empty() {
-            words = WORDS.contains(&line.split(':').next().unwrap_or_default());
-        }
-        if !words {
-            settings += line;
-            settings.push('\n');
-        }
-    }
+    let settings = settings(head, &WORDS);
     // 设置里也有代码，结果不在正文里
-    if head.contains("`r ") || head.contains("`{") {
+    if has_inline(head) {
         return None;
     }
     let mut codes = vec![];
@@ -402,6 +392,83 @@ fn stamps(input: &Path, codes: &[String]) -> Vec<(String, u64, u64)> {
     names.into_iter().filter_map(find).collect()
 }
 
+/// 文件头里除了 `words` 以外的设置。
+fn settings(head: &str, words: &[&str]) -> String {
+    let mut settings = String::new();
+    let mut skip = false;
+    for line in head.lines() {
+        if !line.starts_with([' ', '\t', '-']) && !line.trim().is_empty() {
+            skip = words.contains(&line.split(':').next().unwrap_or_default());
+        }
+        if !skip {
+            settings += line;
+            settings.push('\n');
+        }
+    }
+    settings
+}
+
+/// 文件头里有代码。
+fn has_inline(head: &str) -> bool {
+    head.contains("`r ") || head.contains("`{")
+}
+
+/// 编辑器里的样子，交给过滤器换进去。
+pub(crate) struct Draft {
+    /// 换不进去的设置。和磁盘上的不一样，就要等存盘。
+    pub settings: String,
+    /// `include` 都换成了那个文件的内容。
+    pub text: String,
+    /// 有要运行的代码。
+    pub runs: bool,
+}
+
+impl Draft {
+    /// 不存盘就排不对的是 `None`。
+    pub fn new(input: &Path, text: &str) -> Option<Self> {
+        // 参考文献和样式在文字以外，过滤器换不了
+        const TEXTS: [&str; 7] = ["title", "subtitle", "author", "date", "abstract", "keywords", "thanks"];
+        let (head, body) = front(text);
+        let (folder, mut codes) = (input.parent()?, vec![]);
+        collect(folder, body, &mut codes, 0)?;
+        if has_inline(head) {
+            return None;
+        }
+        let head_size = text.len() - body.len();
+        let text = text[..head_size].to_owned() + &expand(folder, body, 0)?;
+        Some(Self { settings: settings(head, &TEXTS), text, runs: !codes.is_empty() })
+    }
+}
+
+/// 一行里 `include` 的文件名。
+fn included(line: &str) -> Option<&str> {
+    let (_, rest) = line.split_once("{{< include ")?;
+    Some(rest.split(">}}").next()?.trim().trim_matches(['"', '\'']))
+}
+
+fn expand(folder: &Path, body: &str, deep: usize) -> Option<String> {
+    let mut all = String::with_capacity(body.len());
+    let mut fence = 0;
+    for line in body.split_inclusive('\n') {
+        let ticks = line.trim_start().bytes().take_while(|b| *b == b'`').count();
+        if fence > 0 {
+            if ticks >= fence && line.trim_start()[ticks..].trim().is_empty() {
+                fence = 0;
+            }
+        } else if ticks >= 3 {
+            fence = ticks;
+        } else if let Some(name) = included(line) {
+            let path = folder.join(name.trim_start_matches('/'));
+            let text = fs::read_to_string(&path).ok().filter(|_| deep < 8)?;
+            all += &expand(path.parent()?, front(&text).1, deep + 1)?;
+            all.push('\n');
+            continue;
+        }
+        all += line;
+    }
+    Some(all)
+}
+
 /// 文件头和正文。
 fn front(text: &str) -> (&str, &str) {
     let text = text.trim_start_matches('\u{feff}');
@@ -441,8 +508,7 @@ fn collect(folder: &Path, body: &str, codes: &mut Vec<String>, deep: usize) -> O
         }
         let inline = line.split('`').skip(1).step_by(2).filter(|code| is_inline(code));
         codes.extend(inline.map(str::to_owned));
-        if let Some((_, rest)) = line.split_once("{{< include ") {
-            let name = rest.split(">}}").next()?.trim().trim_matches(['"', '\'']);
+        if let Some(name) = included(line) {
             // 里面的路径从它自己算起，还是从主文件算起，说法不一；读不到就不冒险
             let path: PathBuf = folder.join(name.trim_start_matches('/'));
             let text = fs::read_to_string(&path).ok().filter(|_| deep < 8)?;
