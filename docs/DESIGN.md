@@ -72,6 +72,7 @@ overglyph/
 │   ├── tex/       用哪个主文件和引擎，接到 quicktex
 │   ├── quarto/    调用 q2、项目配置、输出定位
 │   ├── foliosync/ 看 PDF 的部分：hayro 渲染、文字与链接、和 LaTeX、Quarto 源文件的对应；以后单独拿出去
+│   ├── foliosync-web/ foliosync 的 WebAssembly 接口，给 VS Code 插件的 PDF 窗口用
 │   ├── git/       运行本机的 Git，解析状态，比较两个版本
 │   ├── terminal/  找到本机的 R、Python 和命令行，运行，记住屏幕内容
 │   ├── cli/       命令行程序 overglyph-cli，目前只有列出工具

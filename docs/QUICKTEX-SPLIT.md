@@ -160,7 +160,7 @@ Overglyph 也用同一个调度层，所以两边行为一致。
 
 ### VS Code 里的 PDF 窗口
 
-把 `foliosync` 编译成 WebAssembly，在 VS Code 的窗口里画。设置有三种：自动（装了 LaTeX Workshop 就用它的，没装用我们的）、总用它的、总用我们的。Quarto 的 PDF 它不管，用我们的。
+把 `foliosync` 编译成 WebAssembly，在 VS Code 的窗口里画。设置有两种：自动（装了 LaTeX Workshop 就用它的，没装用我们的）、总用我们的。Quarto 的 PDF 它不管，用我们的。
 
 小样比过（Linux，没有显卡，Chromium，页面宽 1600 像素，毫秒）：
 
@@ -175,7 +175,9 @@ Overglyph 也用同一个调度层，所以两边行为一致。
 
 只有最后一种 pdf.js 快。它的做法：JPEG 交给浏览器解码；同一张图在第二页又出现时才留着解码后的结果（最多约 50 MB）；缩小时交给画布，每次减半。hayro 只留字形，不留照片，每画一次都重新解码，按目标大小用更好的方法缩小。正常的照片解码一次就够快，**现在不改 hayro**；真论文里碰到慢的页面再说。Overglyph 已经留着画好的整页，往回滚不用重画。
 
-网页里不能开线程，`Document` 现在靠线程，做窗口时要先把里面画页面的部分分出来。
+网页里不能开线程，所以画页面的部分分成了不用线程的 `Painter`，Overglyph 的 `Document` 也用它。
+
+做成的样子：`crates/foliosync-web` 是 WebAssembly 接口；`editors/vscode/web/` 是网页，`worker.ts` 在后台线程里画页面、查位置，每个版本的 PDF 一个，下一个提前备好；`src/pdf.ts` 在插件里读文件、对应编辑器。选中、跳转、打字后更新、缩放、翻页都做了；还没有搜索、目录和深色页面。
 
 ### 和 Quarto 插件配合
 

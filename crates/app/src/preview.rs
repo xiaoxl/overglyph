@@ -398,7 +398,7 @@ impl PdfView {
         if !self.wanted.iter().any(current) {
             return;
         }
-        let Some(buffer) = image::RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.bgra) else { return };
+        let Some(buffer) = image::RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.pixels) else { return };
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
         let old = match want.part {
             Some(part) => self.details.insert(want.page, Detail { want, part, image }).map(|old| old.image),

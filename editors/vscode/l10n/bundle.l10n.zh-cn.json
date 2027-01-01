@@ -44,5 +44,11 @@
   "to check an error": "确认错误",
   "the bibliography or index failed": "参考文献或索引出错",
   "the last build was not finished": "上次没有编译完",
-  "also open elsewhere": "在别处也打开着"
+  "also open elsewhere": "在别处也打开着",
+  "This file is not in the PDF that is open.": "打开的 PDF 里没有这个文件。",
+  "Previous Page": "上一页",
+  "Next Page": "下一页",
+  "Zoom Out": "缩小",
+  "Zoom In": "放大",
+  "Fit to Width": "适合宽度"
 }

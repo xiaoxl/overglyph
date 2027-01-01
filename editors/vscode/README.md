@@ -6,18 +6,26 @@ This is an early version.
 
 ## How to use it
 
-1. Install TeX (TeX Live or TinyTeX, with `latexmk`) and [LaTeX Workshop](https://marketplace.visualstudio.com/items?itemName=James-Yu.latex-workshop), which shows the PDF.
+1. Install TeX (TeX Live or TinyTeX, with `latexmk`).
 2. Open a `.tex` file in a folder you trust and save it. The first build is as slow as usual.
 3. Run **QuickTeX: View PDF** from the command palette, or click **TeX** in the status bar.
 4. Keep writing. The PDF follows shortly after each pause, without saving. While something is half-written, such as an open `$`, the last PDF stays.
 
 The status bar shows how long it took, and when you point at it, why something was not fast.
 
+## The PDF window
+
+- **From the text to the PDF:** lines you select stay marked in the PDF. `Ctrl+Alt+J` shows the line with the cursor.
+- **From the PDF to the text:** double-click or `Ctrl`+click a place to open the file there. Drag over text to mark its lines in the source; `Ctrl+C` copies it.
+- **Looking around:** `Ctrl`+wheel zooms, the left and right arrow keys turn the page, and `0` fits the width again. Buttons appear while the mouse moves.
+
+While you type, the PDF follows the place where you are writing, until you scroll it yourself.
+
 ## Together with LaTeX Workshop
 
-QuickTeX builds; LaTeX Workshop shows the PDF, jumps between text and PDF, and completes commands. So that nothing is built twice, its automatic builds are off while QuickTeX is installed, unless you have set `latex-workshop.latex.autoBuild.run` yourself. Results go where LaTeX Workshop expects them.
+If you have [LaTeX Workshop](https://marketplace.visualstudio.com/items?itemName=James-Yu.latex-workshop), its features are used instead of ours: QuickTeX builds, and LaTeX Workshop shows the PDF, jumps between text and PDF, and completes commands. So that nothing is built twice, its automatic builds are off while QuickTeX is installed, unless you have set `latex-workshop.latex.autoBuild.run` yourself. Results go where LaTeX Workshop expects them.
 
-QuickTeX also works alone; the PDF then opens in your usual PDF program.
+To use our PDF window anyway, set `quicktex.pdfWindow` to `quicktex`. `Ctrl+Alt+J` still belongs to LaTeX Workshop then; ours is `Shift+Alt+J`.
 
 ## What it needs
 

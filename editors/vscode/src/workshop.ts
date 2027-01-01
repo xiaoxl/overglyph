@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 
 const ID = "James-Yu.latex-workshop";
 /** Its PDF tab, which opens exactly the file it is given. */
-const VIEWER = "latex-workshop-pdf-hook";
+export const VIEWER = "latex-workshop-pdf-hook";
 const AUTO_BUILD = "latex.autoBuild.run";
 
 export function workshop(): vscode.Extension<unknown> | undefined {
@@ -23,15 +23,6 @@ export function outDir(scope: vscode.Uri): string | undefined {
 export function refresh(): void {
     if (workshop()?.isActive) {
         void vscode.commands.executeCommand("latex-workshop.refresh-viewer");
-    }
-}
-
-export async function view(pdf: vscode.Uri): Promise<void> {
-    if (workshop()) {
-        const beside = { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true, preview: false };
-        await vscode.commands.executeCommand("vscode.openWith", pdf, VIEWER, beside);
-    } else {
-        await vscode.env.openExternal(pdf);
     }
 }
 

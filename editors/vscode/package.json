@@ -61,6 +61,11 @@
         "category": "QuickTeX"
       },
       {
+        "command": "quicktex.showInPdf",
+        "title": "%command.showInPdf%",
+        "category": "QuickTeX"
+      },
+      {
         "command": "quicktex.report",
         "title": "%command.report%",
         "category": "QuickTeX"
@@ -69,6 +74,39 @@
         "command": "quicktex.menu",
         "title": "%command.menu%",
         "category": "QuickTeX"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "quicktex.showInPdf",
+          "when": "quicktex.pdfOpen"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "quicktex.showInPdf",
+        "key": "ctrl+alt+j",
+        "mac": "cmd+alt+j",
+        "when": "editorTextFocus && quicktex.pdfOpen && !quicktex.workshop"
+      },
+      {
+        "command": "quicktex.showInPdf",
+        "key": "shift+alt+j",
+        "when": "editorTextFocus && quicktex.pdfOpen && quicktex.workshop"
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "quicktex.pdf",
+        "displayName": "%viewer%",
+        "selector": [
+          {
+            "filenamePattern": "*.pdf"
+          }
+        ],
+        "priority": "option"
       }
     ],
     "configurationDefaults": {
@@ -92,6 +130,20 @@
           "order": 2,
           "markdownDescription": "%setting.live%"
         },
+        "quicktex.pdfWindow": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "quicktex"
+          ],
+          "enumDescriptions": [
+            "%setting.pdfWindow.auto%",
+            "%setting.pdfWindow.quicktex%"
+          ],
+          "default": "auto",
+          "order": 3,
+          "markdownDescription": "%setting.pdfWindow%"
+        },
         "quicktex.engine": {
           "type": "string",
           "enum": [
@@ -100,38 +152,38 @@
             "xelatex"
           ],
           "default": "pdflatex",
-          "order": 3,
+          "order": 4,
           "markdownDescription": "%setting.engine%"
         },
         "quicktex.mainFile": {
           "type": "string",
           "default": "",
           "scope": "resource",
-          "order": 4,
+          "order": 5,
           "markdownDescription": "%setting.mainFile%"
         },
         "quicktex.outDir": {
           "type": "string",
           "default": "",
-          "order": 5,
+          "order": 6,
           "markdownDescription": "%setting.outDir%"
         },
         "quicktex.standby": {
           "type": "boolean",
           "default": true,
-          "order": 6,
+          "order": 7,
           "markdownDescription": "%setting.standby%"
         },
         "quicktex.standbyEdit": {
           "type": "boolean",
           "default": true,
-          "order": 7,
+          "order": 8,
           "markdownDescription": "%setting.standbyEdit%"
         },
         "quicktex.standbySave": {
           "type": "boolean",
           "default": true,
-          "order": 8,
+          "order": 9,
           "markdownDescription": "%setting.standbySave%"
         },
         "quicktex.standbyMinutes": {
@@ -139,28 +191,28 @@
           "minimum": 1,
           "maximum": 1440,
           "default": 10,
-          "order": 9,
+          "order": 10,
           "markdownDescription": "%setting.standbyMinutes%"
         },
         "quicktex.texFolder": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "order": 10,
+          "order": 11,
           "markdownDescription": "%setting.texFolder%"
         },
         "quicktex.program": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "order": 11,
+          "order": 12,
           "markdownDescription": "%setting.program%"
         }
       }
     }
   },
   "scripts": {
-    "compile": "tsc -p .",
+    "compile": "tsc -p . && tsc -p web && tsc -p web/tsconfig.worker.json",
     "package": "npm run compile && vsce package --no-dependencies",
     "test": "npm run compile && node test/run.js"
   },

@@ -2,6 +2,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 
 import { Faults } from "./faults";
+import * as pdf from "./pdf";
 import type { Event, Off, Place, Result } from "./protocol";
 import { Server } from "./server";
 import { Status } from "./status";
@@ -16,9 +17,11 @@ const CRASHES = 3;
 
 let builder: Builder | undefined;
 
-export function activate(context: vscode.ExtensionContext): void {
-    builder = new Builder(context);
-    context.subscriptions.push(builder);
+/** What is returned is for the tests only. */
+export function activate(context: vscode.ExtensionContext): object {
+    const mine = (builder = new Builder(context));
+    context.subscriptions.push(mine);
+    return { shown: () => mine.pdfs.shown() };
 }
 
 /** VS Code waits a few seconds for this, so the engines can end and clean up. */
@@ -39,6 +42,7 @@ class Builder implements vscode.Disposable {
     private server: Server | undefined;
     private crashes = 0;
     private readonly log = vscode.window.createOutputChannel("QuickTeX", { log: true });
+    readonly pdfs: pdf.Pdfs;
     private readonly faults = new Faults();
     private readonly status = new Status();
     /** Unsaved texts the program knows. */
@@ -52,7 +56,13 @@ class Builder implements vscode.Disposable {
 
     constructor(private readonly context: vscode.ExtensionContext) {
         const command = (name: string, run: () => unknown) => vscode.commands.registerCommand(`quicktex.${name}`, run);
+        this.pdfs = new pdf.Pdfs(context.extensionUri, this.log);
+        // Theirs has the key that we use otherwise
+        const look = () => vscode.commands.executeCommand("setContext", "quicktex.workshop", !!workshop.workshop());
+        void look();
         this.disposables = [
+            vscode.extensions.onDidChange(look),
+            this.pdfs,
             this.log,
             this.faults,
             this.status,
@@ -74,6 +84,7 @@ class Builder implements vscode.Disposable {
             command("buildFully", () => this.build(true)),
             command("stop", () => this.server?.say({ stop: {} })),
             command("view", () => this.view()),
+            command("showInPdf", () => this.showInPdf()),
             command("report", () => this.start()?.say({ report: {} })),
             command("menu", () => this.menu()),
         ];
@@ -230,7 +241,18 @@ class Builder implements vscode.Disposable {
             void vscode.window.showInformationMessage(t("There is no PDF yet. Save or build the document first."));
             return;
         }
-        await workshop.view(vscode.Uri.file(this.last.pdf));
+        // Theirs if it is there, unless the user wants ours
+        const theirs = workshop.workshop() && this.settings().get("pdfWindow") !== "quicktex";
+        const beside = { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true, preview: false };
+        const viewer = theirs ? workshop.VIEWER : pdf.VIEWER;
+        await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(this.last.pdf), viewer, beside);
+    }
+
+    private async showInPdf(): Promise<void> {
+        const editor = vscode.window.activeTextEditor;
+        if (editor && !this.pdfs.show(editor)) {
+            void vscode.window.showInformationMessage(t("This file is not in the PDF that is open."));
+        }
     }
 
     private async menu(): Promise<void> {
@@ -271,6 +293,7 @@ class Builder implements vscode.Disposable {
                 this.faults.set(event);
                 this.status.result(event);
                 if (event.pdf) {
+                    this.pdfs.refresh(event.pdf);
                     workshop.refresh();
                 }
                 break;

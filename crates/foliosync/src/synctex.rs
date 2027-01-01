@@ -115,6 +115,15 @@ impl SyncTex {
         Ok(None)
     }
 
+    /// Reads the content of a SyncTeX file, compressed or not; relative paths start from `dir`.
+    pub fn from_bytes(data: &[u8], dir: &Path) -> io::Result<SyncTex> {
+        if data.starts_with(&[0x1f, 0x8b]) {
+            Self::read(BufReader::new(GzDecoder::new(data)), dir)
+        } else {
+            Self::read(data, dir)
+        }
+    }
+
     /// Reads decompressed data; relative paths start from `dir`.
     pub fn read(mut data: impl BufRead, dir: &Path) -> io::Result<SyncTex> {
         let mut found = SyncTex::default();
@@ -294,6 +303,11 @@ impl SyncTex {
         changed.files.extend((0..).zip(to.iter().map(|file| (*file).to_owned())));
         changed.finish();
         changed
+    }
+
+    /// The files it knows, as they are written in the data. The same file may be there more than once.
+    pub fn files(&self) -> impl Iterator<Item = &Path> {
+        self.files.values().map(PathBuf::as_path)
     }
 
     /// Whether this file is used.

@@ -68,6 +68,9 @@ jobs:
         with:
           name: Overglyph-windows-x64
           path: Overglyph
+      - name: Make the PDF window of the VS Code extension
+        shell: bash
+        run: sh .github/web.sh
       - name: Package the VS Code extension
         working-directory: editors/vscode
         run: |

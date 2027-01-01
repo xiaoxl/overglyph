@@ -93,8 +93,40 @@ async function suite() {
     await document.save();
     await until("error gone", () => marks(vscode.DiagnosticSeverity.Error).length === 0);
 
+    await ourWindow();
+
     before = made();
     await vscode.commands.executeCommand("quicktex.buildFully");
     await until("built from scratch", () => made() > before);
     await sleep(2000);
+
+    async function ourWindow() {
+        const shown = () => ours.exports.shown()[0];
+        await vscode.window.tabGroups.close(tab());
+        const settings = vscode.workspace.getConfiguration("quicktex");
+        await settings.update("pdfWindow", "quicktex", vscode.ConfigurationTarget.Workspace);
+        await vscode.commands.executeCommand("quicktex.view");
+        await until("our PDF window drawn", () => shown()?.drawn.length > 0);
+        console.log(JSON.stringify(shown()));
+        assert.equal(tab().input.viewType, "quicktex.pdf");
+
+        // A selected line is marked in the PDF, also after an update
+        const editor = await vscode.window.showTextDocument(document, vscode.ViewColumn.One);
+        const line = document.getText().split(/\r?\n/).findIndex((text) => text.startsWith("Words."));
+        editor.selection = new vscode.Selection(line, 0, line, 5);
+        const marks = await until("selected line marked", () => shown().marks.length === 5 && shown().marks);
+        for (const word of ["Four.", "Five."]) {
+            const { version } = shown();
+            await type(`\n${word}\n`);
+            await until("drawn after typing", () => shown().version > version && shown().drawn.length > 0);
+            console.log(`from the new PDF to the page: ${shown().milliseconds.toFixed(0)} ms`);
+            await sleep(1000);
+        }
+        assert.deepEqual(shown().marks, marks);
+        editor.selection = new vscode.Selection(line, 0, line, 0);
+        await until("mark gone with the selection", () => shown().marks.length === 0);
+        await vscode.commands.executeCommand("quicktex.showInPdf");
+        await until("line shown in the PDF", () => shown().marks.length === 5);
+        await document.save();
+    }
 }

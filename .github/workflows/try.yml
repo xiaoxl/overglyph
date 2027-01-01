@@ -1,5 +1,5 @@
 # Tries something out on real Windows; runs whenever this file changes. This time: the extension in
-# VS Code, together with LaTeX Workshop.
+# VS Code, together with LaTeX Workshop, and its own PDF window.
 name: Try
 
 on:
@@ -97,6 +97,8 @@ jobs:
             if ($LASTEXITCODE) { $script:failed += $name }
           }
           cargo build -q --release -p quicktex-cli
+          bash .github/web.sh
+          if ($LASTEXITCODE) { throw "no PDF window" }
           Push-Location editors/vscode
           New-Item -ItemType Directory bin | Out-Null
           Copy-Item ../../target/release/quicktex.exe bin/

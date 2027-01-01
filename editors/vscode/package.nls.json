@@ -5,10 +5,14 @@
   "command.buildFully": "Build from Scratch with latexmk",
   "command.stop": "Stop Building",
   "command.view": "View PDF",
+  "command.showInPdf": "Show This Line in the PDF",
   "command.report": "Show What Was Done and Why",
   "command.menu": "Show All Actions",
   "setting.buildOnSave": "Build when you save. Files that VS Code saves by itself don't count.",
   "setting.live": "Update the PDF while you type, without saving. Starts after the document has been saved or built once. Needs `#quicktex.standby#`.",
+  "setting.pdfWindow": "Which window shows the PDF.",
+  "setting.pdfWindow.auto": "The one of LaTeX Workshop if that is installed, otherwise our own.",
+  "setting.pdfWindow.quicktex": "Always our own.",
   "setting.engine": "The LaTeX engine, unless the document has a `% !TEX program = …` line or a `latexmkrc` names one.",
   "setting.mainFile": "The main file, relative to the workspace folder. Found automatically if empty; `% !TEX root = …` works too.",
   "setting.outDir": "Where the PDF and the other results go, relative to the main file, unless a `latexmkrc` says so. If empty, the same place as in LaTeX Workshop, or next to the main file.",
@@ -17,5 +21,6 @@
   "setting.standbySave": "Keep one more engine for saving while the computer is busy.",
   "setting.standbyMinutes": "Engines end when they haven't been used for this many minutes.",
   "setting.texFolder": "The folder with `latexmk`, `pdflatex` and so on. If empty, they are looked for in `PATH`.",
-  "setting.program": "The full path of another `quicktex` program to use instead of the one that comes with this extension."
+  "setting.program": "The full path of another `quicktex` program to use instead of the one that comes with this extension.",
+  "viewer": "QuickTeX PDF"
 }

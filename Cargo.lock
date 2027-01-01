@@ -2256,6 +2256,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "foliosync-web"
+version = "0.1.16"
+dependencies = [
+ "foliosync",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "font-types"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
