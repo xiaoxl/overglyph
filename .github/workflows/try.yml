@@ -1,5 +1,5 @@
-# Tries something out on real Windows; runs whenever this file changes. This time: R in Quarto
-# documents, and Quarto 1 without q2.
+# Tries something out on real Windows; runs whenever this file changes. This time: the preview of
+# a single TikZ picture, and Quarto 1 without q2.
 name: Try
 
 on:
@@ -89,18 +89,18 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           $quarto = (Get-ChildItem C:/quarto -Recurse -Filter quarto.exe | Select-Object -First 1).DirectoryName
           $failed = @()
-          function Tests($name) {
+          function Tests($name, $arguments) {
             "==== $name"
-            cargo test -p overglyph-quarto --no-fail-fast -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch "Compiling|Download" }
+            cargo test @arguments 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch "Compiling|Download" }
             if ($LASTEXITCODE) { $script:failed += $name }
           }
-          Tests "q2 with R"
+          Tests "a single picture" @("-p", "quicktex", "--test", "real", "draws_one_picture", "--", "--nocapture")
+          Tests "a single picture in the window" @("-p", "overglyph", "--test", "window", "previews_one_picture")
           $q2 = (Get-Command q2).Source
           Move-Item $q2 "$q2.away"
           $env:PATH = "$quarto;$env:PATH"
           "q2: $(Get-Command q2 -ErrorAction Ignore); quarto: $(quarto --version)"
-          Tests "only Quarto 1"
+          Tests "only Quarto 1" @("-p", "overglyph-quarto", "--no-fail-fast", "--", "--nocapture", "--test-threads=1")
           Move-Item "$q2.away" $q2
-          Tests "both"
           "failed: $failed"
           if ($failed) { exit 1 }

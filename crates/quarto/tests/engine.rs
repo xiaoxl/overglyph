@@ -124,8 +124,18 @@ fn code_runs_once(lang: &str, [figure, hidden, table, output, shown]: [&str; 5])
     write("Other *words* and a list:\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nThen", output);
     fs::remove_dir_all(dir.path().join("doc/cells_files")).ok();
     let ours = run(Some(&mut typesetter));
-    assert!(ours.reused, "改文字不用运行代码");
     assert!(ours.sync.is_some());
+    if ours.tool == Tool::Quarto1 {
+        // It can't put the output back, so it runs the code each time, and unsaved text has to wait
+        let found = text(ours.result.as_ref().unwrap());
+        assert!(!ours.reused && (found.is_empty() || found.contains("42") && found.contains("Other words")), "{found}");
+        let unsaved = fs::read_to_string(&file).unwrap().replace("Other *words*", "Unsaved *words*");
+        let pdf = file.with_extension("pdf");
+        let live = typesetter.live(&file, "pdf", &unsaved, &pdf, &Vars::new(), &Cancel::default());
+        assert!(matches!(live, overglyph_quarto::Live::Later(overglyph_quarto::Later::Save)), "{live:?}");
+        return;
+    }
+    assert!(ours.reused, "改文字不用运行代码");
     let ours = text(&ours.result.unwrap());
     assert!(ours.contains("42") || ours.is_empty(), "{ours}");
     assert_eq!(ours, text(&run(None).result.unwrap()), "和真正运行的一样");
