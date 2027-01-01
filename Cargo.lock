@@ -4160,7 +4160,7 @@ dependencies = [
 
 [[package]]
 name = "host"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "serde_json",
  "sysinfo 0.37.2",
@@ -4308,7 +4308,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "toml 1.2.3+spec-1.1.0",
 ]
@@ -6048,7 +6048,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6088,7 +6088,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-cli"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "host",
  "i18n",
@@ -6101,7 +6101,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-core"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "encoding_rs",
  "host",
@@ -6115,7 +6115,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-git"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "host",
  "overglyph-core",
@@ -6125,7 +6125,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-math"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "ratex-layout",
  "ratex-parser",
@@ -6134,7 +6134,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-pdf"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "hayro",
  "tempfile",
@@ -6142,7 +6142,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-quarto"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "host",
  "overglyph-core",
@@ -6154,7 +6154,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-terminal"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "alacritty_terminal",
  "host",
@@ -6163,7 +6163,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-tex"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "flate2",
  "host",
@@ -6339,7 +6339,7 @@ dependencies = [
 
 [[package]]
 name = "phase0"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "codebook-tree-sitter-latex",
  "gpui-kit",
@@ -6852,7 +6852,7 @@ dependencies = [
 
 [[package]]
 name = "quicktex"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "flate2",
  "host",
@@ -8508,7 +8508,7 @@ dependencies = [
 
 [[package]]
 name = "theme"
-version = "0.1.14"
+version = "0.1.15"
 
 [[package]]
 name = "thiserror"

@@ -68,14 +68,7 @@ fn main() -> ExitCode {
 fn look(known: Tools, settings: &Settings, folder: PathBuf) -> Report {
     let known = finder::refresh(&known);
     tools::remember(known.clone());
-    let mut installed = finder::installed();
-    for (tool, spot) in &known.0 {
-        // The user may have pointed at one anywhere
-        let list = installed.entry(*tool).or_default();
-        if !list.contains(&spot.path) {
-            list.insert(0, spot.path.clone());
-        }
-    }
+    let installed = finder::installed(&known);
     let versions = finder::versions_of(&installed);
     let own = config::read(&folder).unwrap_or_default();
     let wanted = Wanted { r: settings.r.clone(), python: settings.python.clone() };

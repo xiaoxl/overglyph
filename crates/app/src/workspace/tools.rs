@@ -35,7 +35,7 @@ impl ToolsView {
             view.check(cx);
         } else {
             // Only looks at files. Asking for versions means running all of them, so that waits for the button
-            let work = cx.background_spawn(async { finder::installed() });
+            let work = cx.background_spawn(async { finder::installed(&tools::known()) });
             view.work = cx.spawn(async move |this, cx| {
                 let installed = work.await;
                 let _ = this.update(cx, |this, cx| {
@@ -58,7 +58,7 @@ impl ToolsView {
         cx.notify();
         let begun = Instant::now();
         let work = cx.background_spawn(async {
-            let installed = finder::installed();
+            let installed = finder::installed(&tools::known());
             let versions = finder::versions_of(&installed);
             (finder::check(&tools::known()), installed, versions)
         });

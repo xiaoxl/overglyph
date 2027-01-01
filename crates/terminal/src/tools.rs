@@ -49,7 +49,7 @@ const MANY: usize = 12;
 
 /// Every installation of each tool, as far as `PATH` and the usual places go; doesn't search the disk and runs no
 /// programs.
-pub fn installed() -> BTreeMap<Tool, Vec<PathBuf>> {
+pub fn installed(known: &Tools) -> BTreeMap<Tool, Vec<PathBuf>> {
     let places = Places::plain();
     let all = |tool: Tool| {
         let listed = places.folders.iter().filter_map(|folder| in_folder(folder, tool));
@@ -58,12 +58,28 @@ pub fn installed() -> BTreeMap<Tool, Vec<PathBuf>> {
             Tool::R => installed_r().iter().filter_map(|home| program_in(&home.join("bin"), "R")).collect(),
             _ => usual(tool).iter().filter_map(|folder| program_in(folder, tool.name())).collect(),
         };
+        // The same one is often reachable in several ways; the one in use stays
+        let used = known.0.get(&tool).map(|spot| spot.path.clone()).filter(|path| path.is_file());
         let mut seen = HashSet::new();
-        // The same one is often reachable in several ways
-        let new = listed.chain(rest).filter(|path| seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone())));
+        let new = used.into_iter().chain(listed).chain(rest).filter(|path| seen.insert(whole(tool, path)));
         (tool, new.take(MANY).collect())
     };
     Tool::ALL.into_iter().map(all).collect()
+}
+
+/// What tells one installation from another. R and Git for Windows come with the same program in several folders.
+fn whole(tool: Tool, path: &Path) -> PathBuf {
+    let real = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    if !matches!(tool, Tool::R | Tool::Git) {
+        return real;
+    }
+    let inner = ["bin", "x64", "i386", "cmd", "usr", "mingw64", "ucrt64", "clangarm64"];
+    let inside = |folder: &&Path| {
+        let name = folder.file_name().and_then(|name| name.to_str());
+        name.is_some_and(|name| inner.iter().any(|inner| name.eq_ignore_ascii_case(inner)))
+    };
+    let folder = real.parent().and_then(|folder| folder.ancestors().find(|folder| !inside(folder)));
+    folder.map_or_else(|| real.clone(), Path::to_owned)
 }
 
 /// Asks all of them for their versions, each at the same time.
@@ -245,11 +261,15 @@ mod tests {
 
     #[test]
     fn lists_each_installation_once() {
-        let all = installed();
+        let all = installed(&Tools::default());
         for (tool, paths) in &all {
             let real: HashSet<_> = paths.iter().map(|path| path.canonicalize().unwrap()).collect();
             assert_eq!(real.len(), paths.len(), "{tool:?} {paths:?}");
         }
+        let whole = |tool, path: &str| super::whole(tool, Path::new(path));
+        assert_eq!(whole(Tool::Git, "/a/Git/cmd/git.exe"), whole(Tool::Git, "/a/Git/ucrt64/bin/git.exe"));
+        assert_eq!(whole(Tool::R, "/a/R-4.6.2/bin/x64/R.exe"), whole(Tool::R, "/a/R-4.6.2/bin/R.exe"));
+        assert_ne!(whole(Tool::R, "/a/R-4.6.2/bin/R.exe"), whole(Tool::R, "/a/R-4.5.0/bin/R.exe"));
         let git = &all[&Tool::Git];
         let one = BTreeMap::from([(Tool::Git, git.clone())]);
         assert_eq!(versions_of(&one).len(), git.len());
