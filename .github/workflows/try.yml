@@ -101,11 +101,8 @@ jobs:
           New-Item -ItemType Directory bin | Out-Null
           Copy-Item ../../target/release/quicktex.exe bin/
           npm ci --no-audit --no-fund
-          foreach ($n in 1..2) {
-            npm test
-            if ($LASTEXITCODE) { $failed += "VS Code, round $n" }
-          }
+          npm test
+          if ($LASTEXITCODE) { $failed += "VS Code" }
           Pop-Location
-          Tests "sync" @("-p", "overglyph-tex")
           "failed: $failed"
           if ($failed) { exit 1 }

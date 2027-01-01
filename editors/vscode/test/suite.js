@@ -5,7 +5,7 @@ const vscode = require("vscode");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function until(what, check, seconds = 90) {
+async function until(what, check, seconds = 40) {
     const begun = Date.now();
     for (;;) {
         const found = await check();
@@ -19,6 +19,16 @@ async function until(what, check, seconds = 90) {
 }
 
 exports.run = async () => {
+    try {
+        await suite();
+    } finally {
+        // Its answer ends up in the log
+        await vscode.commands.executeCommand("quicktex.report");
+        await sleep(1000);
+    }
+};
+
+async function suite() {
     const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
     const file = (name) => path.join(root, name);
     const made = () => (fs.existsSync(file("main.pdf")) ? fs.statSync(file("main.pdf")).mtimeMs : 0);
@@ -83,4 +93,4 @@ exports.run = async () => {
     await vscode.commands.executeCommand("quicktex.buildFully");
     await until("built from scratch", () => made() > before);
     await sleep(2000);
-};
+}
