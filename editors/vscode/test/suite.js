@@ -32,9 +32,13 @@ async function suite() {
     const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
     const file = (name) => path.join(root, name);
     const made = () => (fs.existsSync(file("main.pdf")) ? fs.statSync(file("main.pdf")).mtimeMs : 0);
-    const editor = await vscode.window.showTextDocument(vscode.Uri.file(file("ch/two.tex")));
-    const { document } = editor;
-    const type = (text) => editor.edit((edit) => edit.insert(document.lineAt(document.lineCount - 1).range.end, text));
+    const { document } = await vscode.window.showTextDocument(vscode.Uri.file(file("ch/two.tex")));
+    // One single change, like pasting
+    const type = async (text) => {
+        const edit = new vscode.WorkspaceEdit();
+        edit.insert(document.uri, document.lineAt(document.lineCount - 1).range.end, text);
+        assert(await vscode.workspace.applyEdit(edit));
+    };
     const marks = (severity) =>
         vscode.languages.getDiagnostics(document.uri).filter((one) => one.source === "LaTeX" && one.severity === severity);
 

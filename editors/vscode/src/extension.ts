@@ -166,16 +166,18 @@ class Builder implements vscode.Disposable {
         }
     }
 
-    private changed({ document, contentChanges }: vscode.TextDocumentChangeEvent): void {
+    private changed({ document }: vscode.TextDocumentChangeEvent): void {
         if (!isSource(document)) {
             return;
         }
-        if (document.isDirty && contentChanges.length > 0) {
+        // The first change after saving comes in two parts: the new text, while the document doesn't count as unsaved yet,
+        // and then that it does, without any changes
+        if (document.isDirty) {
             // Before the first build nothing is updated while typing, so the program isn't needed yet
             if (this.server) {
                 this.send(document);
             }
-        } else if (!document.isDirty) {
+        } else {
             // Undone, reverted, or about to be reported as saved
             setTimeout(() => !document.isDirty && this.discarded(document), 50);
         }
