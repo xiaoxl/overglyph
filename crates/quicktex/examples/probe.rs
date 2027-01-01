@@ -1,6 +1,7 @@
-//! 照平常那样编译一份文档，说出每一步用了多久、为什么没有加速。
+//! Builds a document the way it normally happens, and reports how long each step took and why it wasn't accelerated.
 //!
-//! `probe 主文件 要改的文件 [lualatex|xelatex|pdflatex]`；会在要改的文件后面加字再改回来。
+//! `probe main-file file-to-edit [lualatex|xelatex|pdflatex]`; adds text to the end of the file to edit, then changes
+//! it back.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -10,7 +11,7 @@ use quicktex::{Engine, Job, Mode, Session, notes};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [main, part, rest @ ..] = &args[..] else { return eprintln!("probe 主文件 要改的文件 [引擎]") };
+    let [main, part, rest @ ..] = &args[..] else { return eprintln!("probe <main file> <file to change> [engine]") };
     let engine = match rest.first().map(String::as_str) {
         Some("xelatex") => Engine::XeLatex,
         Some("pdflatex") => Engine::PdfLatex,
@@ -35,7 +36,7 @@ fn main() {
     save(&mut session, "first");
     let middle = old.lines().count() / 2;
     let add = |word: &str| {
-        // 加在中间的空行后面，自成一段
+        // Added after a blank line in the middle, as a paragraph of its own
         let at = old.lines().scan(0, |at, line| {
             *at += line.len() + 1;
             Some((*at, line.trim().is_empty()))

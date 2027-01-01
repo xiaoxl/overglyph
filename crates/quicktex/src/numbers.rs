@@ -1,7 +1,9 @@
-//! 编译之前先把编号算好。
+//! Works out the numbers before a build.
 //!
-//! 上一遍的 `.aux` 是对的，扫出来的只用来找出**变了什么**。先用同样的规则数一遍上次的源码，和 `.aux` 对照：有一个
-//! 对不上，那一类编号就都不猜，照旧用上一遍的。猜错了也没关系，排完以后会和真的 `.aux` 比较，不一样就再编译。
+//! The `.aux` from the last pass is correct; the scan is only used to find **what changed**. First count the previous
+//! source by the same rules and compare with the `.aux`: if a single one doesn't match, no number of that kind is
+//! guessed and the last pass's are reused. A wrong guess does no harm: after typesetting, it is compared with the real
+//! `.aux`, and any difference means another build.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -11,61 +13,63 @@ use crate::bib;
 use crate::bookmarks;
 use crate::scan::{Heading, LEVELS, Label, Number, Scan};
 
-/// `.aux` 里影响下一遍的内容。
+/// The contents of the `.aux` that affect the next pass.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct State {
-    /// 标签和它的值，写法和 `.aux` 里一样。
+    /// Labels and their values, written as in the `.aux`.
     labels: BTreeMap<String, String>,
-    /// 参考文献在正文里显示成什么。
+    /// How bibliography entries appear in the body.
     bibs: BTreeMap<String, String>,
-    /// `biblatex` 的每篇文献属于哪一种排法，引用时才用到。键是第几部分和文献的名字。
+    /// Which reference context each `biblatex` entry belongs to, only needed when citing. The key is the section number
+    /// and the entry's name.
     contexts: BTreeMap<(String, String), String>,
-    /// 引用过的文献，按第一次出现的顺序。再引用一次不影响参考文献。
+    /// The cited entries, in order of first appearance. Citing one again doesn't affect the bibliography.
     cited: Vec<String>,
-    /// 一共几页的那一行。
+    /// The line that says how many pages there are.
     last_page: String,
-    /// 其余的，照原样。
+    /// Everything else, as is.
     rest: Vec<String>,
-    /// 这些内容来自哪些文件。
+    /// Which files these contents came from.
     files: BTreeSet<PathBuf>,
 }
 
-/// 上一遍的情况。
+/// The state after the last pass.
 pub(crate) struct Known {
     state: State,
     scan: Option<Arc<Scan>>,
     contents: Option<String>,
     bookmarks: Option<String>,
-    /// 参考文献刚换过，应该是这样。
+    /// The bibliography was just replaced, and should look like this.
     bibs: Option<BTreeMap<String, String>>,
-    /// 参考文献刚换过。
+    /// The bibliography was just replaced.
     listed: bool,
 }
 
-/// 引擎读过 `.aux` 以后变了什么。
+/// What changed since the engine read the `.aux`.
 pub(crate) struct Changes {
-    /// 交给引擎的 TeX 代码。
+    /// TeX code to hand to the engine.
     pub code: String,
-    /// 变了的标签，包括新加的和删掉的。
+    /// The labels that changed, including added and removed ones.
     pub keys: Vec<String>,
 }
 
-/// 这一遍应该是什么样子。
+/// What this pass should look like.
 #[derive(Clone)]
 pub(crate) struct Guess {
     pub state: State,
-    /// 新的目录；没有变，或者不会算，就是 `None`。
+    /// The new table of contents; `None` if it is unchanged or we can't work it out.
     pub contents: Option<Vec<u8>>,
-    /// 新的书签。
+    /// The new bookmarks.
     pub bookmarks: Option<Vec<u8>>,
 }
 
-/// `.aux` 里的这些行由 BibTeX 处理。
+/// Lines in the `.aux` that BibTeX processes.
 fn is_for_bibtex(line: &str) -> bool {
     ["\\bibdata", "\\bibstyle"].iter().any(|command| line.starts_with(command))
 }
 
-/// `bookmark` 宏包记下的书签里有源码的文件名和行号，跟排出来的无关；我们的副本每次的名字都不一样。
+/// The bookmarks recorded by the `bookmark` package contain the source's file name and line number, which don't affect
+/// the typeset result; our copy has a different name each time.
 fn without_line(line: &str) -> String {
     let mut line = line.to_owned();
     if line.starts_with("\\BKM@entry") {
@@ -80,7 +84,7 @@ fn without_line(line: &str) -> String {
     line
 }
 
-/// 开头是 `{…}` 时，拆成里面的和后面的。
+/// If it starts with `{…}`, splits it into the inside and what follows.
 pub(crate) fn braced(text: &str) -> Option<(&str, &str)> {
     let mut deep = 0;
     let mut escaped = false;
@@ -114,28 +118,28 @@ fn join(fields: &[String]) -> String {
 }
 
 impl State {
-    /// 真的编号，不含页码这些。
+    /// The real numbers, without page numbers and the like.
     pub fn numbers(&self) -> HashMap<String, String> {
         let number = |value: &String| Some(fields(value)?.first()?.clone());
         self.labels.iter().filter_map(|(key, value)| Some((key.clone(), number(value)?))).collect()
     }
 
-    /// 从主文件的 `.aux` 开始，读 `files` 里所有用到的。
+    /// Starting from the main file's `.aux`, reads everything in `files` that is used.
     pub fn read(job: &str, files: &HashMap<PathBuf, Vec<u8>>) -> Self {
         let (mut state, mut seen) = (Self::default(), HashSet::new());
         state.add(&PathBuf::from(format!("{job}.aux")), files, &mut seen);
         state
     }
 
-    /// 引擎读的是 `self`，怎样让它知道 `now`。有的标签没法告诉它，`now` 里就改回它知道的。
-    /// 标签以外的也变了就是 `None`。
+    /// How to tell an engine that has read `self` about `now`. Some labels can't be passed on; those are changed back
+    /// in `now` to what it knows. `None` if anything other than labels changed.
     pub fn changes(&self, now: &mut State) -> Option<Changes> {
         if self.rest != now.rest {
             return None;
         }
         let mut changes = Changes { code: String::new(), keys: vec![] };
         let odd = |(key, value): &(&String, &String)| {
-            // `#` 在定义里有别的意思
+            // `#` has a different meaning inside a definition
             value.contains('#') && self.labels.get(*key) != Some(value)
         };
         for key in now.labels.iter().filter(odd).map(|(key, _)| key.clone()).collect::<Vec<_>>() {
@@ -149,7 +153,7 @@ impl State {
             changes.keys.push(key.clone());
         }
         for key in self.labels.keys().filter(|key| !now.labels.contains_key(*key)) {
-            // 标签删掉了，引用它的地方要显示成问号
+            // The label was removed; references to it should show question marks
             let name = format!("r@\\detokenize{{{key}}}");
             changes.code += &format!("\\global\\expandafter\\let\\csname {name}\\endcsname\\overglyphundefined%\n");
             changes.keys.push(key.clone());
@@ -163,7 +167,7 @@ impl State {
         for key in self.bibs.keys().chain(now.bibs.keys()).collect::<BTreeSet<_>>() {
             let value = now.bibs.get(key);
             if self.bibs.get(key) != value {
-                // 定义过的再定义会说重复了
+                // Redefining an existing one would be reported as a duplicate
                 let name = format!("b@\\detokenize{{{key}}}");
                 changes.code += &format!("\\global\\expandafter\\let\\csname {name}\\endcsname\\overglyphundefined%\n");
                 if let Some(value) = value {
@@ -196,39 +200,40 @@ impl State {
         Some(changes)
     }
 
-    /// 引用的文献变了，要重新运行 BibTeX。
+    /// The cited entries changed, so BibTeX must run again.
     pub fn needs_bibtex(&self, now: &State) -> bool {
         now.rest.iter().any(|line| is_for_bibtex(line)) && self.cited != now.cited
     }
 
-    /// 换了参考文献的文件或者格式。
+    /// The bibliography files or style were changed.
     pub fn other_bibtex(&self, now: &State) -> bool {
         let data = |state: &State| state.rest.iter().filter(|line| is_for_bibtex(line)).cloned().collect::<Vec<_>>();
         data(self) != data(now)
     }
 
-    /// 读过这个 `.aux`。
+    /// Whether this `.aux` was read.
     pub fn has_read(&self, name: &Path) -> bool {
         self.files.contains(name)
     }
 
-    /// 排出来的正文会是一样的。引用了哪些文献只跟 BibTeX 有关。
+    /// The typeset body will be the same. Which entries are cited only matters to BibTeX.
     pub fn same_text(&self, now: &State) -> bool {
         let same = (&self.labels, &self.bibs, &self.last_page) == (&now.labels, &now.bibs, &now.last_page);
         same && (&self.contexts, &self.rest) == (&now.contexts, &now.rest)
     }
 
-    /// 读过 `self` 的引擎，不可能再告诉它 `now` 了。
+    /// An engine that has read `self` can no longer be told about `now`.
     pub fn is_stuck(&self, now: &State) -> bool {
         self.rest != now.rest
     }
 
-    /// 用了 `biblatex`，它在 `\begin{document}` 时就读参考文献。
+    /// Uses `biblatex`, which reads the bibliography at `\begin{document}`.
     pub fn is_biblatex(&self) -> bool {
         self.rest.iter().any(|line| line.starts_with("\\abx@aux@"))
     }
 
-    /// Biber 刚照着引用的文献运行过，每篇的排法应该跟以前一样。以前不止一种的不猜。
+    /// Biber has just run for the cited entries, so each one's reference context should be the same as before. If there
+    /// used to be more than one, don't guess.
     fn guess_contexts(&mut self) {
         let ways: BTreeSet<_> = self.contexts.values().cloned().collect();
         let ways: Vec<_> = ways.into_iter().collect();
@@ -240,7 +245,7 @@ impl State {
         self.contexts = cited.map(|[part, key]| ((part, key), way.clone())).collect();
     }
 
-    /// 参考文献从 `old` 变成 `new` 以后，正文里显示成什么。
+    /// How entries appear in the body after the bibliography changes from `old` to `new`.
     pub fn follow_bibs(&self, old: &[u8], new: &[u8]) -> Option<BTreeMap<String, String>> {
         bib::follow(&String::from_utf8_lossy(old), &String::from_utf8_lossy(new), &self.bibs)
     }
@@ -250,7 +255,8 @@ impl State {
         self.files.insert(name.to_owned());
         let mut counters = false;
         for line in String::from_utf8_lossy(bytes).lines() {
-            // 每一章结束时的计数，只有 \includeonly 跳过这一章时才用得到，跳过的也不会重写
+            // The counters at the end of each chapter are only needed when \includeonly skips that chapter, and a
+            // skipped one isn't rewritten either
             if counters || line.starts_with("\\@setckpt") {
                 counters = line != "}";
                 continue;
@@ -279,9 +285,10 @@ impl State {
             } else if line.starts_with("\\gdef \\@abspage@last{") {
                 self.last_page = line.to_owned();
             } else if ["\\@writefile", "\\abx@aux@read@bbl"].iter().any(|command| line.starts_with(command)) {
-                // 目录这类有自己的文件，另外比较；biblatex 的这些只用来提醒要不要再编译
+                // The table of contents and the like have their own files and are compared separately; these from
+                // biblatex only signal whether to build again
             } else if ["\\abx@aux@cite{", "\\abx@aux@segm{"].iter().any(|command| line.starts_with(command)) {
-                // 再引用一次没有影响
+                // Citing again has no effect
                 if !self.rest.iter().any(|old| old == line) {
                     self.rest.push(line.to_owned());
                 }
@@ -292,13 +299,13 @@ impl State {
     }
 }
 
-/// `cleveref` 记的编号：`[最后一段][前面几段]完整的`，前面还有类型。
+/// The number as `cleveref` records it: `[last segment][preceding segments]full`, preceded by the type.
 fn clever(number: &Number) -> Option<String> {
     let (last, parents) = number.split_last()?;
     Some(format!("[{last}][{}]{}", parents.join(","), number.join(".")))
 }
 
-/// 名字结尾的编号换成新的，例如 `section.2`。
+/// Replaces the number at the end of a name with the new one, e.g. `section.2`.
 fn anchor(old: &str, was: &Label, now: &Label) -> Option<String> {
     let tail = |label: &Label| {
         let number = label.number.as_ref()?;
@@ -306,7 +313,7 @@ fn anchor(old: &str, was: &Label, now: &Label) -> Option<String> {
         Some([number.join("."), placed.join(".")])
     };
     let (was, now) = (tail(was)?, tail(now)?);
-    // 长的先试：`2.1` 也是以 `.1` 结尾的
+    // Try longer ones first: `2.1` also ends in `.1`
     let mut pairs: Vec<_> = was.iter().zip(&now).collect();
     pairs.sort_by_key(|(was, _)| std::cmp::Reverse(was.len()));
     pairs
@@ -315,7 +322,7 @@ fn anchor(old: &str, was: &Label, now: &Label) -> Option<String> {
 }
 
 impl Known {
-    /// `files` 是上一遍留下来的，`scan` 是那时候的源码。
+    /// `files` are left over from the last pass, `scan` is the source at that time.
     pub fn new(scan: Option<Arc<Scan>>, job: &str, files: &HashMap<PathBuf, Vec<u8>>) -> Self {
         let text = |end: &str| String::from_utf8(files.get(Path::new(&format!("{job}.{end}")))?.clone()).ok();
         Self {
@@ -328,12 +335,12 @@ impl Known {
         }
     }
 
-    /// 参考文献刚换过，正文里应该显示成 `bibs`。
+    /// The bibliography was just replaced; the body should show `bibs`.
     pub fn with_bibs(self, bibs: Option<BTreeMap<String, String>>) -> Self {
         Self { bibs, listed: true, ..self }
     }
 
-    /// 源码改成 `new` 这样以后。
+    /// After the source changes to `new`.
     pub fn guess(&self, new: Option<&Scan>) -> Guess {
         let mut guess = Guess { state: self.state.clone(), contents: None, bookmarks: None };
         if let Some(bibs) = &self.bibs {
@@ -359,7 +366,7 @@ impl Known {
     }
 
     fn labels(&self, old: &Scan, new: &Scan, state: &mut State) {
-        // 哪几类数得对
+        // Which kinds are counted correctly
         let mut good: HashMap<&(String, String), bool> = HashMap::new();
         for label in &old.labels {
             let Some(real) = self.number(&label.key) else { continue };
@@ -376,7 +383,7 @@ impl Known {
             if good.get(&label.kind) != Some(&true) {
                 continue;
             }
-            // 新的标签照着最近的同一类写
+            // Write a new label like the nearest one of the same kind
             let sample = before.get(label.key.as_str()).copied().filter(|_| self.state.labels.contains_key(&label.key));
             let near = |labels: &mut dyn Iterator<Item = &Label>| {
                 labels
@@ -389,7 +396,7 @@ impl Known {
                 .or_else(|| near(&mut new.labels[at..].iter()))
                 .or_else(|| near(&mut old.labels.iter()));
             let Some(sample) = sample else { continue };
-            // 所在的小节叫什么，原来的和现在的
+            // The title of the enclosing section, before and now
             let title =
                 |scan: &Scan, label: &Label| Some(scan.headings.get(label.under.checked_sub(1)?)?.title.clone());
             let titles = title(old, sample).zip(title(new, label)).filter(|(_, now)| !now.contains('\\'));
@@ -397,7 +404,8 @@ impl Known {
             if !is_new && sample.number == label.number && sample.place == label.place && !renamed {
                 continue;
             }
-            // 新标签的页码和小节名，跟同一节里前面最近的一样
+            // A new label's page and section title are the same as those of the nearest one before it in the same
+            // section
             let mut before_it = new.labels[..at].iter().rev().take_while(|other| other.under == label.under);
             let neighbour = before_it.find(|other| state.labels.contains_key(&other.key)).filter(|_| is_new);
             let neighbour = neighbour.map(|other| other.key.clone());
@@ -410,7 +418,7 @@ impl Known {
         }
     }
 
-    /// `{编号}{页码}`，有 `hyperref` 时后面还有 `{标题}{位置}{}`。
+    /// `{number}{page}`, followed by `{title}{destination}{}` with `hyperref`.
     fn plain(
         &self,
         sample: &Label,
@@ -432,7 +440,7 @@ impl Known {
             *title = now;
         }
         if let Some(near) = neighbour.and_then(|key| fields(state.labels.get(key)?)) {
-            // 定理有自己的标题，公式这类用小节的
+            // Theorems have their own title; equations and the like use the section's
             for at in [1, 2] {
                 if let (Some(to), Some(from)) = (value.get_mut(at), near.get(at)) {
                     to.clone_from(from);
@@ -453,11 +461,11 @@ impl Known {
         Some(join(&value))
     }
 
-    /// 新的目录。旧的目录里每一行都要和旧的标题对得上，不然就不算。
+    /// The new table of contents. Every line in the old one must match an old heading, otherwise nothing is computed.
     fn contents(&self, old: &[Heading], new: &[Heading]) -> Option<String> {
         let contents = self.contents.as_ref()?;
         let lines: Vec<_> = contents.lines().filter(|line| line.starts_with("\\contentsline ")).collect();
-        // 目录里有别的东西，例如 babel 的语言
+        // There is something else in the table of contents, such as babel's language
         if lines.len() != contents.lines().filter(|line| !line.trim().is_empty()).count() {
             return None;
         }
@@ -517,7 +525,7 @@ impl Known {
     }
 }
 
-/// 目录的一行：页码以前的、以后的、页码。
+/// A line of the table of contents: what comes before the page number, what comes after it, and the page number.
 fn fields_of_contents(line: &str) -> Option<(String, String, String)> {
     let (_, rest) = braced(line.strip_prefix("\\contentsline ")?)?;
     let (_, rest) = braced(rest)?;
@@ -569,7 +577,7 @@ mod tests {
         assert_eq!(labels[1], "a@cref{[equation][2][]2}{[1][3][]3}");
         assert_eq!(labels[2], "b{1}{3}{T}{equation.1.1}{}");
         assert_eq!(labels[4], "s{2}{1}{S}{section.2}{}");
-        // 上次就数不对的，不猜
+        // Already counted wrong last time, so don't guess
         let odd = aux.replace("{{1}{3}", "{{7}{3}");
         let (labels, _) = guess(&old, &format!("{}{old}", e("b")), &odd, "");
         assert_eq!(labels[0], "a{7}{3}{S}{equation.1.1}{}");

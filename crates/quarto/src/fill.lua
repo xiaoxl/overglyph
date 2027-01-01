@@ -1,9 +1,9 @@
--- 在 Quarto 刚运行完代码（或者跳过了代码）的时候介入。
---   dump：把文档的结构写出来
---   stop：写出来就停下，不用再往下做
---   fill：用上次的结果代替没有运行的代码
---   text：只换文字
--- 有 OVERGLYPH_TEXT 时，先把文字换成那个文件里的，也就是编辑器里还没存盘的样子
+-- Steps in right after Quarto has run the code (or skipped it).
+--   dump: write out the document's structure
+--   stop: write it out and stop there, nothing further is needed
+--   fill: use the previous results in place of code that was not run
+--   text: only replace the text
+-- With OVERGLYPH_TEXT, first replace the text with that file's, i.e. the unsaved state in the editor
 local mode, path, to = os.getenv("OVERGLYPH_CELLS"), os.getenv("OVERGLYPH_FROM"), os.getenv("OVERGLYPH_TO")
 
 local function is_block(b)
@@ -24,7 +24,7 @@ end
 local function fill(doc)
   local cells = pandoc.json.decode(read(path), false)
   local count = { blocks = 0, inlines = 0 }
-  -- 连在一起的代码算一组：有的什么也不留下，分不清输出是谁的
+  -- Adjacent code cells count as one group: some leave nothing behind, so there is no telling whose output is whose
   local function pass(kind, is_code, mark)
     return function(list)
       local out, i, changed = {}, 1, false
@@ -62,7 +62,8 @@ local function fill(doc)
   return doc:walk({ RawBlock = put("blocks"), RawInline = put("inlines") })
 end
 
--- q2 先把有标签的代码包成图或者表，再轮到我们。代码没有改，就用磁盘上那份包好的
+-- q2 wraps labelled code in a figure or table before we get our turn. If the code is unchanged, use the wrapped one
+-- from the version on disk
 local function wrapped(old, new)
   local units, parent, count = {}, nil, 0
   old:walk({
@@ -77,7 +78,7 @@ local function wrapped(old, new)
       end
     end,
   })
-  -- 标签和标题已经从代码里拿走了，比较时不看它们
+  -- Labels and captions have already been taken out of the code, so ignore them when comparing
   local function bare(text)
     return ("\n" .. text):gsub("\n#|[^\n]*", ""):gsub("^\n", "")
   end

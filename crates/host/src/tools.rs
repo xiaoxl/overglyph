@@ -1,6 +1,8 @@
-//! 外部工具在哪里：找到以后记下来，启动所有程序时都从这里取，所以各处用的是同一个。
+//! Where external tools are. Once found they are remembered, and every program is started from here, so the same one is
+//! used everywhere.
 //!
-//! 这里只管记住和使用；怎么找在 `overglyph-terminal`。什么都没有记时，和直接按名字启动一样。
+//! This only remembers and uses them; finding them is done in `overglyph-terminal`. With nothing remembered, it is the
+//! same as starting programs by name.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -10,28 +12,28 @@ use std::sync::RwLock;
 
 use serde_json::{Value, json};
 
-/// 要用的工具。
+/// The tools we need.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Tool {
-    /// 项目没有自己的环境时用的 Python。
+    /// The Python used when the project has no environment of its own.
     Python,
-    /// R，不是 arf、radian 这样的控制台。
+    /// R itself, not a console such as arf or radian.
     R,
-    /// `latexmk`，旁边就是各种引擎。
+    /// `latexmk`, with the engines next to it.
     Latexmk,
-    /// Quarto 2。
+    /// Quarto 2.
     Q2,
-    /// Quarto 1。
+    /// Quarto 1.
     Quarto,
-    /// Git。
+    /// Git.
     Git,
 }
 
 impl Tool {
-    /// 全部，按显示的顺序。
+    /// All of them, in display order.
     pub const ALL: [Tool; 6] = [Tool::Python, Tool::R, Tool::Latexmk, Tool::Q2, Tool::Quarto, Tool::Git];
 
-    /// 程序的名字，也是记下来时用的。
+    /// The name of the program, also used when recording it.
     pub fn name(self) -> &'static str {
         match self {
             Tool::Python => "python",
@@ -44,23 +46,23 @@ impl Tool {
     }
 }
 
-/// 记下的一个。
+/// One remembered tool.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Spot {
-    /// 程序在哪里。
+    /// Where the program is.
     pub path: PathBuf,
-    /// 它自己说的版本；还没有问过时是空的。
+    /// The version it reports; empty if it has not been asked yet.
     pub version: String,
-    /// 用户自己指定的，重新检查时不换掉。
+    /// Chosen by the user, so checking again does not replace it.
     pub chosen: bool,
 }
 
-/// 记下的全部。
+/// Everything that is remembered.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tools(pub BTreeMap<Tool, Spot>);
 
 impl Tools {
-    /// 从状态文件里读；看不懂的当成没有。
+    /// Reads from the state file; anything not understood counts as missing.
     pub fn from_json(value: &Value) -> Tools {
         let read = |tool: Tool| {
             let spot = value.get(tool.name())?;
@@ -72,7 +74,8 @@ impl Tools {
         Tools(Tool::ALL.into_iter().filter_map(read).collect())
     }
 
-    /// 写进状态文件的样子。不是 UTF-8 的路径不记，下次再找。
+    /// The form written to the state file. Paths that are not UTF-8 are not recorded and are searched for again next
+    /// time.
     pub fn to_json(&self) -> Value {
         let spots = self.0.iter().filter_map(|(tool, spot)| {
             let value = json!({ "path": spot.path.to_str()?, "version": spot.version, "chosen": spot.chosen });
@@ -82,7 +85,7 @@ impl Tools {
     }
 }
 
-/// 现在用的，和按它算好的 `PATH`。
+/// The tools in use, and the `PATH` computed from them.
 struct Known {
     tools: Tools,
     path: Option<OsString>,
@@ -90,29 +93,29 @@ struct Known {
 
 static KNOWN: RwLock<Known> = RwLock::new(Known { tools: Tools(BTreeMap::new()), path: None });
 
-/// 以后都用这些。
+/// Uses these from now on.
 pub fn remember(tools: Tools) {
     let old = std::env::var_os("PATH").unwrap_or_default();
     let path = arrange(&tools, std::env::split_paths(&old).collect());
     *KNOWN.write().unwrap() = Known { tools, path };
 }
 
-/// 现在记着的。
+/// Returns what is currently remembered.
 pub fn known() -> Tools {
     KNOWN.read().unwrap().tools.clone()
 }
 
-/// 记下的这个工具在哪里。
+/// Returns where the remembered tool is.
 pub fn place(tool: Tool) -> Option<PathBuf> {
     KNOWN.read().unwrap().tools.0.get(&tool).map(|spot| spot.path.clone())
 }
 
-/// 启动程序时该用的 `PATH`；和本来的一样时是 `None`。
+/// Returns the `PATH` to start programs with; `None` if it is the same as the original.
 pub fn path() -> Option<OsString> {
     KNOWN.read().unwrap().path.clone()
 }
 
-/// 按名字启动一个程序，用的是记下的那一个。
+/// Returns a command that starts a program by name, using the remembered one.
 pub fn command(name: &str) -> Command {
     let mut command = Command::new(name);
     if let Some(path) = path() {
@@ -121,14 +124,15 @@ pub fn command(name: &str) -> Command {
     command
 }
 
-/// 本来就能找到的不动；`PATH` 里没有的放在最后，不挡住别的；`PATH` 里先找到另一个的才放到前面。
+/// Leaves tools alone that are already found. Those not in `PATH` go last, so that they don't hide anything; only those
+/// where `PATH` finds a different one first go to the front.
 ///
-/// Python 和 R 跟项目有关，由项目的环境来放。
+/// Python and R depend on the project, so the project's environment places them.
 fn arrange(tools: &Tools, old: Vec<PathBuf>) -> Option<OsString> {
     let (mut front, mut back): (Vec<PathBuf>, Vec<PathBuf>) = Default::default();
     for (tool, spot) in &tools.0 {
         let Some(folder) = spot.path.parent().filter(|_| !matches!(tool, Tool::Python | Tool::R)) else { continue };
-        // 只装了引擎的那一套 TeX 也会挡在前面
+        // A TeX installation with only the engines would get in the way too
         let engine = |folder: &Path| *tool == Tool::Latexmk && holds(folder, "lualatex");
         let first = old.iter().find(|folder| holds(folder, tool.name()) || engine(folder));
         let list = match first {
@@ -146,7 +150,7 @@ fn arrange(tools: &Tools, old: Vec<PathBuf>) -> Option<OsString> {
     std::env::join_paths(front.into_iter().chain(old).chain(back)).ok()
 }
 
-/// 这个程序是 TinyTeX 里的，也可能是指向它的链接。
+/// Returns whether the program is part of TinyTeX, or a link to it.
 pub fn is_tinytex(program: &Path) -> bool {
     let named = |path: &Path| {
         let names = path.components().filter_map(|part| part.as_os_str().to_str());
@@ -155,7 +159,7 @@ pub fn is_tinytex(program: &Path) -> bool {
     named(program) || program.canonicalize().is_ok_and(|path| named(&path))
 }
 
-/// 文件夹里有这个名字的程序。
+/// Returns whether the folder contains a program with this name.
 fn holds(folder: &Path, name: &str) -> bool {
     let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
     endings.iter().any(|ending| folder.join(format!("{name}{ending}")).is_file())

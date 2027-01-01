@@ -1,4 +1,4 @@
-//! 把补全接到编辑器上。
+//! Connects completion to the editor.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,31 +14,31 @@ use overglyph_core::language::Language;
 
 use crate::session::Session;
 
-/// 一个窗口的标签共用的：项目里有哪些名字和文件。
+/// Shared by all tabs of a window: which names and files the project has.
 #[derive(Default)]
 pub struct Library {
-    /// 标签、文献和文件。
+    /// Labels, references and files.
     pub index: Arc<Index>,
-    /// LaTeX 主文件所在的文件夹。
+    /// The folder of the main LaTeX file.
     pub base: Option<PathBuf>,
-    /// LaTeX 的标签指的是什么，例如“公式 (2.4)”。
+    /// What each LaTeX label refers to, e.g. "Equation (2.4)".
     pub numbers: Arc<HashMap<String, String>>,
 }
 
-/// 标签现在的格式和位置，改名后会变。
+/// The tab's current format and location; both can change after a rename.
 #[derive(Default)]
 pub struct Place {
-    /// 格式。
+    /// The format.
     pub language: Language,
-    /// 磁盘上的位置。
+    /// The location on disk.
     pub path: Option<PathBuf>,
 }
 
-/// 给一个编辑器用的补全。
+/// Completion for one editor.
 pub struct Completer {
-    /// 所在窗口的项目。
+    /// The project of the window it is in.
     pub library: Rc<RefCell<Library>>,
-    /// 正在写的文件。
+    /// The file being written.
     pub place: Rc<RefCell<Place>>,
 }
 
@@ -77,11 +77,11 @@ impl CompletionProvider for Completer {
     }
 
     fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
-        // 粘贴进来一大段时不用补全
+        // No completion when a large piece of text is pasted.
         let mut chars = new_text.chars();
         let typed = |c: char| c.is_alphanumeric() || "\\{@,:-_./(* ".contains(c);
         match (chars.next(), chars.next()) {
-            // 输入左括号时，编辑器会同时补上右括号
+            // When an opening bracket is typed, the editor inserts the closing one along with it.
             (Some('{'), Some('}')) | (Some('('), Some(')')) => chars.next().is_none(),
             (Some(c), None) => typed(c),
             _ => false,

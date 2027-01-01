@@ -1,4 +1,4 @@
-//! 运行外部程序：可以取消，取消时连同它启动的程序一起结束。
+//! Runs external programs. They can be cancelled, which also ends the programs they started.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead as _, Read as _, Write as _};
@@ -8,53 +8,53 @@ use std::sync::{Arc, Mutex};
 #[cfg(windows)]
 use crate::urgency::{Paced, tie};
 
-/// 没能运行到结束。
+/// The program did not run to the end.
 #[derive(Debug)]
 pub enum Failure {
-    /// 没有装这个程序。
+    /// The program is not installed.
     NotFound,
-    /// 被取消。
+    /// Cancelled.
     Cancelled,
-    /// 其他原因。
+    /// Any other reason.
     Io(io::Error),
 }
 
 #[derive(Default)]
 struct State {
     cancelled: bool,
-    /// 正在运行、还没有回收的进程。
+    /// The process that is running and not yet reaped.
     running: Option<u32>,
 }
 
-/// 用来取消编译。
+/// Used to cancel a build.
 #[derive(Clone, Default)]
 pub struct Cancel(Arc<Mutex<State>>);
 
 impl Cancel {
-    /// 已经取消了。
+    /// Returns whether it has been cancelled.
     pub fn cancelled(&self) -> bool {
         self.0.lock().unwrap().cancelled
     }
 
-    /// 结束程序和它启动的所有程序。
+    /// Ends the program and every program it started.
     pub fn cancel(&self) {
         let mut state = self.0.lock().unwrap();
         state.cancelled = true;
-        // 进程还没有回收，编号不会被别的程序占用
+        // The process has not been reaped, so its id cannot belong to another program
         if let Some(id) = state.running {
             kill_tree(id);
         }
     }
 }
 
-/// 分开的两种输出。
+/// The two outputs, kept apart.
 #[derive(Debug, Default)]
 pub struct Output {
-    /// 是否成功。
+    /// Whether it succeeded.
     pub ok: bool,
-    /// 标准输出。
+    /// Standard output.
     pub out: Vec<u8>,
-    /// 标准错误。
+    /// Standard error.
     pub err: Vec<u8>,
 }
 
@@ -71,7 +71,7 @@ fn start(command: &mut Command, cancel: &Cancel) -> Result<Child, Failure> {
     Ok(child)
 }
 
-/// 所有输出都读完以后，等它结束。
+/// Waits for it to end, after all output has been read.
 fn finish(child: &mut Child, cancel: &Cancel) -> Result<bool, Failure> {
     let mut state = cancel.0.lock().unwrap();
     state.running = None;
@@ -79,17 +79,17 @@ fn finish(child: &mut Child, cancel: &Cancel) -> Result<bool, Failure> {
     if state.cancelled { Err(Failure::Cancelled) } else { Ok(status.map_err(Failure::Io)?.success()) }
 }
 
-/// 把 `input` 交给程序，运行到结束，两种输出分开返回。
+/// Passes `input` to the program, runs it to the end and returns the two outputs separately.
 pub fn output(mut command: Command, input: &[u8], cancel: &Cancel) -> Result<Output, Failure> {
     own_group(&mut command);
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = start(&mut command, cancel)?;
     let (mut stdin, mut stdout, mut stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let (mut out, mut err) = (vec![], vec![]);
-    // 三边要同时进行，否则一边满了就会互相等
+    // All three must run at the same time, or they would wait for each other once one is full
     let read = std::thread::scope(|scope| {
         scope.spawn(move || {
-            // 程序不一定会读完，它自己会报告原因
+            // The program may not read everything; it reports the reason itself
             stdin.take().map(|mut stdin| stdin.write_all(input))
         });
         scope.spawn(|| stderr.as_mut().map(|stderr| stderr.read_to_end(&mut err)));
@@ -100,7 +100,8 @@ pub fn output(mut command: Command, input: &[u8], cancel: &Cancel) -> Result<Out
     Ok(Output { ok, out, err })
 }
 
-/// 运行一个常驻的程序，直到它结束或被取消。每说一行就调用 `each`。在 Windows 上，我们崩溃时它也会结束。
+/// Runs a long-lived program until it ends or is cancelled, calling `each` for every line it prints. On Windows it also
+/// ends if we crash.
 pub fn serve(mut command: Command, cancel: &Cancel, mut each: impl FnMut(&str)) -> Result<bool, Failure> {
     own_group(&mut command);
     let (from, to) = io::pipe().map_err(Failure::Io)?;
@@ -108,7 +109,7 @@ pub fn serve(mut command: Command, cancel: &Cancel, mut each: impl FnMut(&str)) 
     let mut child = start(&mut command, cancel)?;
     #[cfg(windows)]
     let _tied = tie(&child);
-    // 我们手里的写端要关掉，否则永远读不完
+    // Our copy of the write end must be closed, or reading never finishes
     drop(command);
     let (mut from, mut line) = (io::BufReader::new(from), vec![]);
     let read = loop {
@@ -124,7 +125,7 @@ pub fn serve(mut command: Command, cancel: &Cancel, mut each: impl FnMut(&str)) 
     Ok(ok)
 }
 
-/// 已经启动、停在半路等着输入的程序。不要了就结束它。
+/// A program that has been started and is paused midway, waiting for input. Dropping this ends it.
 pub struct Held {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -137,15 +138,16 @@ pub struct Held {
 #[cfg(windows)]
 const NO_WINDOW: u32 = 0x0800_0000;
 
-/// 启动程序，直到它说出 `mark`，然后让它等着。还没说就结束了，里面是它最后说的几行。
+/// Starts a program, runs it until it prints `mark`, then leaves it waiting. If it ends before that, the inner error
+/// holds the last lines it printed.
 ///
-/// 优先级跟着 [`urgency`](crate::urgency) 变。
+/// Its priority follows [`urgency`](crate::urgency).
 pub fn hold(mut command: Command, mark: &str, cancel: &Cancel) -> Result<Result<Held, String>, Failure> {
     own_group(&mut command);
     let (from, to) = io::pipe().map_err(Failure::Io)?;
     command.stdin(Stdio::piped()).stdout(to.try_clone().map_err(Failure::Io)?).stderr(to);
     let mut child = start(&mut command, cancel)?;
-    // 我们手里的写端要关掉，否则永远读不完
+    // Our copy of the write end must be closed, or reading never finishes
     drop(command);
     let stdin = child.stdin.take();
     #[cfg(windows)]
@@ -178,13 +180,13 @@ pub fn hold(mut command: Command, mark: &str, cancel: &Cancel) -> Result<Result<
         said.push_back(text);
     }
     let mut state = cancel.0.lock().unwrap();
-    // 以后由 `Held` 自己结束它
+    // From now on `Held` ends it itself
     state.running = None;
     if state.cancelled { Err(Failure::Cancelled) } else { Ok(Ok(held)) }
 }
 
 impl Held {
-    /// 回一个空行让它继续，直到结束，返回是否成功和这以后的输出。
+    /// Sends an empty line to let it continue until it ends. Returns whether it succeeded and the output from then on.
     pub fn go(mut self, cancel: &Cancel) -> Result<(bool, Vec<u8>), Failure> {
         {
             let mut state = cancel.0.lock().unwrap();
@@ -193,7 +195,7 @@ impl Held {
             }
             state.running = Some(self.child.id());
         }
-        // 已经自己结束了的，下面会知道
+        // If it has already ended by itself, we find out below
         let _ = self.stdin.take().map(|mut stdin| stdin.write_all(b"\n"));
         let mut output = vec![];
         let read = self.from.read_to_end(&mut output);
@@ -207,19 +209,19 @@ impl Held {
 impl Drop for Held {
     fn drop(&mut self) {
         if !self.done {
-            // 还没有回收，编号不会被别的程序占用
+            // Not reaped yet, so its id cannot belong to another program
             kill_tree(self.child.id());
             let _ = self.child.wait();
         }
     }
 }
 
-/// 运行到结束，返回是否成功和所有输出。
+/// Runs to the end and returns whether it succeeded and all output.
 pub fn run(command: Command, cancel: &Cancel) -> Result<(bool, Vec<u8>), Failure> {
     run_to_end(command, false, cancel)
 }
 
-/// 和 [`run`] 一样，优先级跟着 [`urgency`](crate::urgency) 变，它启动的程序也是。
+/// Like [`run`], but the priority follows [`urgency`](crate::urgency), also for the programs it starts.
 pub fn run_paced(command: Command, cancel: &Cancel) -> Result<(bool, Vec<u8>), Failure> {
     run_to_end(command, true, cancel)
 }
@@ -233,7 +235,7 @@ fn run_to_end(mut command: Command, paced: bool, cancel: &Cancel) -> Result<(boo
     let _tied = paced.then(|| tie(&child));
     #[cfg(not(windows))]
     let _ = paced;
-    // 我们手里的写端要关掉，否则永远读不完
+    // Our copy of the write end must be closed, or reading never finishes
     drop(command);
     let mut output = vec![];
     let read = from.read_to_end(&mut output);

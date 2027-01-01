@@ -1,4 +1,4 @@
-//! 在整个文件夹里搜索。
+//! Searches a whole folder.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -10,64 +10,64 @@ use regex::{Regex, RegexBuilder};
 
 use crate::file;
 
-/// 最多找这么多处，再多也看不过来。
+/// The most matches to find; nobody could look through more.
 pub const LIMIT: usize = 5000;
-/// 更大的文件不搜。
+/// Larger files are not searched.
 const MAX_SIZE: u64 = 10 << 20;
-/// 编译产生的文件，里面是正文的重复。
+/// Files produced by a build, which repeat the text of the document.
 const GENERATED: [&str; 14] =
     ["aux", "log", "out", "toc", "lof", "lot", "fls", "fdb_latexmk", "bbl", "bcf", "blg", "nav", "snm", "gz"];
 
-/// 要找什么。
+/// What to look for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Query {
-    /// 文字，或者正则表达式。
+    /// The text, or a regular expression.
     pub text: String,
-    /// 区分大小写。
+    /// Match case.
     pub case: bool,
-    /// 只找完整的词。
+    /// Match whole words only.
     pub word: bool,
-    /// `text` 是正则表达式。
+    /// `text` is a regular expression.
     pub regex: bool,
 }
 
 impl Query {
-    /// 写错的正则表达式返回原因。
+    /// Returns the reason if the regular expression is invalid.
     pub fn compile(&self) -> Result<Regex, String> {
         let text = if self.regex { self.text.clone() } else { regex::escape(&self.text) };
         let text = if self.word { format!(r"\b(?:{text})\b") } else { text };
         RegexBuilder::new(&text).case_insensitive(!self.case).build().map_err(|e| {
-            // 只有最后一行是原因，前面是画出来的位置
+            // Only the last line is the reason; the lines before it draw the position
             let e = e.to_string();
             e.lines().last().unwrap_or(&e).trim_start_matches("error: ").to_owned()
         })
     }
 }
 
-/// 找到的一处。
+/// One match.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hit {
-    /// 第几行，从 0 开始。
+    /// The line, counted from 0.
     pub line: usize,
-    /// 在这一行里的字节位置。
+    /// The byte range within the line.
     pub columns: Range<usize>,
-    /// 显示用的一段。
+    /// The excerpt to show.
     pub text: String,
-    /// 找到的文字在 `text` 里的位置。
+    /// Where the match is in `text`.
     pub mark: Range<usize>,
 }
 
-/// 一个文件里找到的。
+/// The matches in one file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileHits {
-    /// 文件。
+    /// The file.
     pub path: PathBuf,
-    /// 按位置排好，至少有一处。
+    /// In order of position; never empty.
     pub hits: Vec<Hit>,
 }
 
-/// 搜索 `root`，每搜完一个文件就调用 `found`。`open` 里的文件用给出的内容，不读磁盘。
-/// 返回是不是因为找到太多而停下。
+/// Searches `root`, calling `found` after each file. Files in `open` use the given content instead of the disk. Returns
+/// whether the search stopped because there were too many matches.
 pub fn search(
     root: &Path,
     regex: &Regex,
@@ -105,7 +105,7 @@ pub fn search(
     count.into_inner() >= LIMIT
 }
 
-/// Quarto 放结果的文件夹。
+/// Folders where Quarto puts its results.
 fn rendered_folder(name: &str) -> bool {
     matches!(name, "_site" | "_book" | "_freeze" | "node_modules") || name.ends_with("_files")
 }
@@ -143,7 +143,7 @@ fn find(text: &str, regex: &Regex) -> Vec<Hit> {
     hits
 }
 
-/// 一行可能很长，只留找到的地方附近。
+/// A line can be very long, so keep only the part around the match.
 fn hit(line: usize, text: &str, columns: Range<usize>) -> Hit {
     let indent = text.len() - text.trim_start().len();
     let mut start = indent.min(columns.start);

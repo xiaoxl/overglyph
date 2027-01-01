@@ -1,4 +1,4 @@
-//! hayro：渲染、取文字、取链接。
+//! hayro: rendering, extracting text and extracting links.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -15,7 +15,7 @@ use hayro::kurbo::{Affine, BezPath, Rect};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
-/// 一页的画面，BGRA，GPUI 直接能用。
+/// The image of a page, in BGRA, which GPUI can use directly.
 pub struct PageImage {
     pub width: u32,
     pub height: u32,
@@ -26,14 +26,15 @@ pub struct Report {
     pub open_ms: f64,
     pub page_ms: Vec<f64>,
     pub text: String,
-    /// 没有对应文字的字形数量，和字形总数。
+    /// The number of glyphs without corresponding text, and the total number of glyphs.
     pub unknown_glyphs: usize,
     pub glyphs: usize,
     pub links: usize,
     pub first_pages: Vec<PageImage>,
 }
 
-/// 按 `width` 像素宽渲染每一页；画面只留前 `keep` 页，和 PDF 面板的做法一样。
+/// Renders every page at a width of `width` pixels; only the images of the first `keep` pages are kept, as the PDF
+/// panel does.
 pub fn run(bytes: Vec<u8>, width: f32, keep: usize) -> Result<Report, String> {
     let t = Instant::now();
     let pdf = Pdf::new(bytes).map_err(|e| format!("打不开：{e:?}"))?;

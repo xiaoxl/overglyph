@@ -1,4 +1,5 @@
-//! 公式的绘制：RaTeX 排好以后，直接用 GPUI 的字形和路径画，不经过图片。
+//! Draws formulas: RaTeX typesets them, and they are drawn directly with GPUI glyphs and paths, without going through
+//! images.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -37,39 +38,41 @@ const FONT_FILES: [&str; 20] = [
     "Typewriter-Regular",
 ];
 
-/// 登记公式字体；第一次打开预览时才需要。
+/// Registers the math fonts; only needed when a preview is first opened.
 pub fn load_fonts(cx: &App) -> Result<()> {
     cx.text_system().add_fonts(FONT_FILES.iter().map(|f| Cow::Owned(with_own_name(f, bytes(f)))).collect())
 }
 
-/// 只用一个字母区分：Windows 会把名字里的 Italic、Bold 当成样式拆掉，再按全名就找不到了。
+/// Uses only a single letter to tell them apart: Windows takes Italic or Bold in a name as a style and splits it off,
+/// and then the full name can't be found.
 fn family(name: &str) -> String {
-    let i = FONT_FILES.iter().position(|f| *f == name).expect("FONT_FILES 里有") as u8;
+    let i = FONT_FILES.iter().position(|f| *f == name).expect("listed in FONT_FILES") as u8;
     format!("Overglyph Math {}", char::from(b'A' + i))
 }
 
 fn bytes(name: &str) -> &'static [u8] {
     match ratex_katex_fonts::ttf_bytes(&format!("KaTeX_{name}.ttf")) {
         Some(Cow::Borrowed(b)) => b,
-        _ => panic!("ratex-katex-fonts 里没有 {name}"),
+        _ => panic!("{name} is not in ratex-katex-fonts"),
     }
 }
 
-/// 给每个字体文件一个自己的字体名，选字体时不会有歧义。
+/// Gives each font file a family name of its own, so that choosing a font is never ambiguous.
 ///
-/// KaTeX 的字体文件里斜体没有标成斜体，同名的正体和斜体系统分不清。另外 GPUI 的 Linux 后端不肯用没有字母 m 的字体，
-/// 所以给 AMS、花体、大号符号的字符表补一个 m。字形不变。
+/// The italics in KaTeX's font files aren't marked as italic, so the system can't tell the upright and italic fonts of
+/// the same name apart. Also, GPUI's Linux backend refuses fonts without the letter m, so an m is added to the
+/// character maps of the AMS, calligraphic and large symbol fonts. The glyphs are unchanged.
 fn with_own_name(name: &str, font: &[u8]) -> Vec<u8> {
     let mut out = font.to_vec();
     replace_table(&mut out, b"name", &name_table(&family(name)));
-    let face = Face::parse(font, 0).expect("内置字体");
+    let face = Face::parse(font, 0).expect("built-in font");
     if face.glyph_index('m').is_none() {
         replace_table(&mut out, b"cmap", &cmap_with_m(&face));
     }
     out
 }
 
-/// 新的表接在文件末尾，再改目录里的校验和、位置、长度。
+/// Appends the new table to the end of the file, then updates the checksum, offset and length in the directory.
 fn replace_table(font: &mut Vec<u8>, tag: &[u8; 4], table: &[u8]) {
     let mut padded = table.to_vec();
     padded.resize(table.len().next_multiple_of(4), 0);
@@ -77,7 +80,7 @@ fn replace_table(font: &mut Vec<u8>, tag: &[u8; 4], table: &[u8]) {
     font.resize(font.len().next_multiple_of(4), 0);
     let start = font.len() as u32;
     font.extend(padded);
-    let entry = (12..).step_by(16).find(|&i| &font[i..i + 4] == tag).expect("目录里有这张表");
+    let entry = (12..).step_by(16).find(|&i| &font[i..i + 4] == tag).expect("the font has this table");
     for (i, v) in [sum, start, table.len() as u32].into_iter().enumerate() {
         font[entry + 4 + 4 * i..entry + 8 + 4 * i].copy_from_slice(&v.to_be_bytes());
     }
@@ -90,20 +93,20 @@ fn name_table(family: &str) -> Vec<u8> {
     let mut text: Vec<u8> = Vec::new();
     for (id, s) in names {
         let utf16: Vec<u8> = s.encode_utf16().flat_map(u16::to_be_bytes).collect();
-        // Windows 平台、Unicode、英文（美国）。
+        // Windows platform, Unicode, English (United States).
         head.extend([3, 1, 0x409, id, utf16.len() as u16, text.len() as u16]);
         text.extend(utf16);
     }
     head.into_iter().flat_map(u16::to_be_bytes).chain(text).collect()
 }
 
-/// 原来的字符表加上一个 m，用格式 12，每个字符一段。
+/// The original character map plus an m, in format 12, with one segment per character.
 fn cmap_with_m(face: &Face) -> Vec<u8> {
     let mut map = std::collections::BTreeMap::new();
-    for table in face.tables().cmap.expect("有字符表").subtables.into_iter().filter(|t| t.is_unicode()) {
+    for table in face.tables().cmap.expect("the font has a cmap").subtables.into_iter().filter(|t| t.is_unicode()) {
         table.codepoints(|c| map.extend(table.glyph_index(c).map(|g| (c, u32::from(g.0)))));
     }
-    let any = *map.values().next().expect("字体不是空的");
+    let any = *map.values().next().expect("the font is not empty");
     map.insert(u32::from('m'), any);
     let n = map.len() as u32;
     let mut out = vec![0, 0, 0, 1, 0, 3, 0, 10, 0, 0, 0, 12, 0, 12, 0, 0];
@@ -112,27 +115,27 @@ fn cmap_with_m(face: &Face) -> Vec<u8> {
     out
 }
 
-/// 字符在公式字体里的字形编号。
+/// The glyph index of a character in a math font.
 fn glyph_index(name: &'static str, ch: char) -> Option<u16> {
     static FACES: LazyLock<HashMap<&'static str, Face<'static>>> =
-        LazyLock::new(|| FONT_FILES.iter().map(|f| (*f, Face::parse(bytes(f), 0).expect("内置字体"))).collect());
+        LazyLock::new(|| FONT_FILES.iter().map(|f| (*f, Face::parse(bytes(f), 0).expect("built-in font"))).collect());
     FACES.get(name)?.glyph_index(ch).map(|g| g.0)
 }
 
-/// 文档现在的宏；解析在后台进行，所以要能共用。
+/// The document's current macros; parsing runs in the background, so they have to be shareable.
 pub type SharedMacros = Arc<RwLock<Arc<Macros>>>;
 
-/// 排好的公式，或者错误信息。
+/// A typeset formula, or an error message.
 struct Formula {
     source: String,
     result: std::result::Result<DisplayList, String>,
 }
 
-/// 预览里的公式：行内的和独立的各注册一个。
+/// Formulas in the preview: inline and display formulas are registered separately.
 pub struct MathPlugin {
-    /// 文档里定义的宏。
+    /// The macros defined in the document.
     pub macros: SharedMacros,
-    /// 是不是独立一行的公式。
+    /// Whether these are display formulas on a line of their own.
     pub block: bool,
 }
 
@@ -157,7 +160,7 @@ impl MarkdownPlugin for MathPlugin {
         use markdown_ast::Node;
         match node {
             Node::Math(m) if self.block => Some(self.node(&m.value, cx.node_source(node).unwrap_or(&m.value), true)),
-            // 单独一段的 $$…$$ 写在一行里时，解析出来是行内公式
+            // A paragraph that is just $$…$$ on one line is parsed as an inline formula.
             Node::Paragraph(p) if self.block => {
                 let [only @ Node::InlineMath(m)] = p.children.as_slice() else { return None };
                 let source = cx.node_source(only).filter(|source| source.starts_with("$$"))?;
@@ -195,12 +198,13 @@ impl MarkdownPlugin for MathPlugin {
         let style = window.text_style();
         let size = style.font_size.to_pixels(window.rem_size());
         let content = match &formula.result {
-            // 只有宏定义
+            // Only macro definitions.
             Ok(list) if list.items.is_empty() => return div(),
             Ok(list) => draw(list.clone(), style, size, window),
             Err(e) => error(&formula.source, e, cx),
         };
-        // 太宽的公式可以横向滚动。居中要放在里面一层，否则左边会被切掉
+        // Formulas that are too wide can be scrolled horizontally. The centering has to be on an inner layer, or the
+        // left side would be cut off.
         div().w_full().py_2().child(
             div()
                 .id("formula")
@@ -215,9 +219,10 @@ fn error(source: &str, message: &str, cx: &App) -> AnyElement {
     div().text_color(cx.theme().danger).child(format!("{source}（{message}）")).into_any_element()
 }
 
-/// 公式的宽高刚好是 RaTeX 给的盒子；字形允许画到盒子外面一点。
+/// The formula's width and height are exactly the box given by RaTeX; glyphs may extend slightly beyond it.
 ///
-/// 高度进到整个屏幕像素：排版时会四舍五入，盒子要是比基线还矮，行内的公式就会退回原文。
+/// The height is rounded up to whole screen pixels: layout rounds it, and if the box were shorter than the baseline, an
+/// inline formula would fall back to its source text.
 fn draw(list: DisplayList, style: TextStyle, size: Pixels, window: &Window) -> AnyElement {
     let scale = window.scale_factor();
     let (w, h) = (size * list.width as f32, size * list.total_height() as f32);
@@ -231,7 +236,7 @@ fn draw(list: DisplayList, style: TextStyle, size: Pixels, window: &Window) -> A
 
 fn paint(list: &DisplayList, origin: Point<Pixels>, style: &TextStyle, em: Pixels, window: &mut Window, _cx: &mut App) {
     let at = |x: f64, y: f64| origin + point(em * x as f32, em * y as f32);
-    // RaTeX 的黑色是“没有指定颜色”：跟着正文颜色走。
+    // Black in RaTeX means "no color given": follow the text color.
     let tint = |c: &Color| {
         if (c.r, c.g, c.b) == (0., 0., 0.) { style.color } else { Hsla::from(Rgba { r: c.r, g: c.g, b: c.b, a: c.a }) }
     };
@@ -270,13 +275,14 @@ fn paint_char(
 ) {
     let name = math.as_str();
     if let Some(glyph) = glyph_index(name, ch) {
-        // 直接用字形编号，不经过文字整形：更快。
+        // Use the glyph index directly and skip text shaping: faster.
         let font = window.text_system().resolve_font(&gpui_kit::font(family(name)));
-        // 画不出一个字不影响其他的
+        // One glyph that can't be drawn doesn't affect the others.
         let _ = window.paint_glyph(at, font, GlyphId(u32::from(glyph)), size, color);
         return;
     }
-    // 汉字、emoji 和公式字体里没有的字用正文字体，由系统找后备字体。
+    // Chinese characters, emoji and anything else missing from the math fonts use the text font, and the system finds a
+    // fallback.
     let font = style.font();
     let text = SharedString::from(ch.to_string());
     let run = TextRun { len: text.len(), font, color, background_color: None, underline: None, strikethrough: None };
@@ -294,7 +300,8 @@ fn paint_char(
     }
 }
 
-/// 每个子路径单独填充：RaTeX 的伸缩箭头由几段方向相反的路径拼成，合在一起会互相抵消。
+/// Fills each subpath separately: RaTeX builds stretchy arrows from several paths with opposite directions, which would
+/// cancel each other out if filled together.
 fn paint_path(
     commands: &[PathCommand],
     filled: bool,
@@ -348,7 +355,8 @@ mod tests {
         }
     }
 
-    /// 找不到字体时系统会悄悄换一个，字形编号就全错了；宽度对得上才是找对了。
+    /// When a font isn't found, the system silently substitutes another and all glyph indices are wrong; only a
+    /// matching width means the right one was found.
     #[cfg(windows)]
     #[test]
     fn windows_finds_every_font() {

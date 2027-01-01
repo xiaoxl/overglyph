@@ -1,4 +1,4 @@
-//! 问题面板：编译出来的错误和警告，点一下跳过去。
+//! The problems panel: errors and warnings from the build; click one to jump to it.
 
 use std::path::PathBuf;
 
@@ -12,13 +12,13 @@ use overglyph_tex::log::{Level, Problem};
 use crate::dock::{Panel, Zone};
 use crate::sidebar::display_name;
 
-/// 用户在问题面板里做的事。
+/// What the user did in the problems panel.
 pub enum ProblemsEvent {
-    /// 打开这个文件，跳到这一行（从 1 开始）。
+    /// Open this file and jump to this line (starting from 1).
     Open(PathBuf, Option<usize>),
 }
 
-/// 问题面板。
+/// The problems panel.
 pub struct Problems {
     focus: FocusHandle,
     items: Vec<Problem>,
@@ -28,24 +28,24 @@ pub struct Problems {
 impl EventEmitter<ProblemsEvent> for Problems {}
 
 impl Problems {
-    /// 空的面板。
+    /// An empty panel.
     pub fn new(cx: &mut Context<Self>) -> Self {
         Problems { focus: cx.focus_handle(), items: vec![], log: None }
     }
 
-    /// 换成这一次编译的结果。
+    /// Replaces the contents with the result of this build.
     pub fn set(&mut self, items: Vec<Problem>, log: Option<PathBuf>, cx: &mut Context<Self>) {
         self.items = items;
         self.log = log;
         cx.notify();
     }
 
-    /// 现在的问题，错误在前。
+    /// The current problems, errors first.
     pub fn items(&self) -> &[Problem] {
         &self.items
     }
 
-    /// 某种问题有几个。
+    /// The number of problems of one level.
     pub fn count(&self, level: Level) -> usize {
         self.items.iter().filter(|p| p.level == level).count()
     }

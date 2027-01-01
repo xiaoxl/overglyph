@@ -1,4 +1,4 @@
-//! 大纲和补全里的 LaTeX 编号。
+//! LaTeX numbers in the outline and completion.
 
 use overglyph_core::language::Language;
 use overglyph_core::outline::Heading;
@@ -6,7 +6,7 @@ use overglyph_tex::quicktex::{Kind as What, Named, Numbers};
 
 use super::*;
 
-/// 补全里怎么说一个标签，例如“公式 (2.4)”。
+/// How completion describes a label, for example "Equation (2.4)".
 fn describe(named: &Named) -> String {
     let text = match &named.kind {
         What::Part => Msg::NumberPart,
@@ -23,7 +23,7 @@ fn describe(named: &Named) -> String {
     fill(t(text), &[("number", &named.number)])
 }
 
-/// 把编号写到对应的标题上。
+/// Writes the numbers onto the matching headings.
 fn number(headings: &mut [Heading], path: &Path, numbers: &Numbers) {
     let mut here = numbers.headings.iter().filter(|heading| heading.file == path).peekable();
     for heading in headings {
@@ -35,7 +35,7 @@ fn number(headings: &mut [Heading], path: &Path, numbers: &Numbers) {
 }
 
 impl Workspace {
-    /// 重新算 `tab` 的大纲；是 LaTeX 时连同整份文档的编号。
+    /// Recomputes the outline of `tab`; for LaTeX, also the numbering of the whole document.
     pub(super) async fn outline_now(this: &WeakEntity<Self>, tab: Entity<Tab>, cx: &mut AsyncApp) -> Result<()> {
         let (text, language, path) = tab.read_with(cx, |tab, cx| (tab.text(cx), tab.language, tab.path.clone()));
         let work = this.update(cx, |this, cx| {
@@ -62,7 +62,7 @@ impl Workspace {
         let (headings, found) = work.await;
         this.update(cx, |this, cx| {
             if let Some((main, evidence, labels)) = found {
-                // 这期间可能刚好编译完，那一份更新
+                // A build may have finished in the meantime, and its result is newer
                 if this.evidence.as_ref().is_none_or(|(of, _)| *of != main) {
                     this.evidence = Some((main, evidence));
                 }
@@ -72,12 +72,12 @@ impl Workspace {
         })
     }
 
-    /// 补全里怎么说这个 LaTeX 标签，例如“公式 (2.4)”。
+    /// How completion describes this LaTeX label, for example "Equation (2.4)".
     pub fn label_meaning(&self, key: &str) -> Option<String> {
         self.library.borrow().numbers.get(key).cloned()
     }
 
-    /// LaTeX 编译成功了，有了真的编号。
+    /// A LaTeX build succeeded, so the real numbers are known.
     pub(super) fn numbers_built(&mut self, main: PathBuf, evidence: Evidence, cx: &mut Context<Self>) {
         self.evidence = Some((main, Some(evidence)));
         self.update_outline(Duration::ZERO, cx);

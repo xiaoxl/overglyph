@@ -1,4 +1,5 @@
-//! 拆出来的窗口。它们和主窗口是同一个项目：在哪个窗口按下命令，都由主窗口来做。
+//! Windows that were pulled out. They belong to the same project as the main window: whichever window a command is
+//! pressed in, the main window carries it out.
 
 use overglyph_core::project::{Out, OutPanel, Place};
 use overglyph_terminal::program::Kind;
@@ -7,7 +8,7 @@ use super::*;
 use crate::dock::OutId;
 use crate::run::Extent;
 
-/// 拆出来的窗口里，标签外面的那一圈：标题栏和命令。
+/// What surrounds the tabs in a pulled-out window: the title bar and the commands.
 struct Frame {
     out: OutId,
     content: AnyView,
@@ -18,12 +19,12 @@ struct Frame {
     _subscriptions: Vec<Subscription>,
 }
 
-/// 上次拆出来的一个窗口，里面的标签出现一个就放回去一个。
+/// A window that was pulled out last time; its tabs are put back one by one as they appear.
 pub(super) struct Waiting {
     saved: Out,
-    /// 还没有出现的标签。
+    /// Tabs that have not appeared yet.
     left: Vec<OutPanel>,
-    /// 已经开好的窗口。
+    /// The window, once opened.
     out: Option<OutId>,
 }
 
@@ -33,13 +34,14 @@ impl Waiting {
     }
 }
 
-/// 一个拆出来的窗口里的面板。
+/// The panels in a pulled-out window.
 fn inside_of(dock: &Dock, out: Option<OutId>, cx: &App) -> Vec<PanelId> {
     let groups = dock.groups(cx).into_iter().filter(|group| group.out.is_some() && group.out == out);
     groups.flat_map(|group| group.panels).collect()
 }
 
-/// 以后拆出来的窗口都用我们的标题栏和命令；主窗口关了，它们也关掉。
+/// Makes all windows pulled out from now on use our title bar and commands; when the main window closes, they close
+/// too.
 pub(super) fn frame_windows(dock: &Entity<Dock>, window: &Window, cx: &mut Context<Workspace>) {
     let (main, workspace) = (window.window_handle(), cx.weak_entity());
     cx.on_release(|this, cx| this.dock.update(cx, |dock, cx| dock.close_outs(cx))).detach();
@@ -66,7 +68,7 @@ impl Frame {
             this.in_main(cx, move |workspace, window, cx| workspace.window_switched(active, window, cx));
         })];
         if let Some(dock) = dock.upgrade() {
-            // 标题跟着正显示的标签变
+            // The title follows the tab being shown
             subscriptions.push(cx.observe(&dock, |_, _, cx| cx.notify()));
         }
         cx.defer_in(window, |this, window, cx| {
@@ -85,7 +87,7 @@ impl Frame {
     }
 }
 
-/// 让主窗口做一件事。现在的窗口还在处理事情，所以等它做完。
+/// Makes the main window do something. The current window is still handling an event, so this waits until it is done.
 fn in_main(
     workspace: WeakEntity<Workspace>,
     main: AnyWindowHandle,
@@ -118,21 +120,21 @@ impl Render for Frame {
 }
 
 impl Workspace {
-    /// 我们的一个窗口到了最前面，或者离开了。
+    /// One of our windows came to the front, or left it.
     pub(super) fn window_switched(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         if active {
             self.reload_settings(window, cx);
             self.refresh_files(cx);
             self.check_disk(true, window, cx);
         } else {
-            // 去看别的窗口了，不用等
+            // The user went to another window, so there is no need to wait
             for tab in self.tabs.clone() {
                 self.auto_save(&tab, window, cx);
             }
         }
     }
 
-    /// 在标签所在的窗口里做一件事。
+    /// Does something in the window the tab is in.
     pub(super) fn in_window_of(
         &self,
         tab: &Entity<Tab>,
@@ -148,7 +150,7 @@ impl Workspace {
         }
     }
 
-    /// 光标放到一行（从 0 开始）的开头。
+    /// Puts the cursor at the start of a line (counted from 0).
     pub(super) fn put_cursor(&self, tab: &Entity<Tab>, line: usize, window: &mut Window, cx: &mut App) {
         let editor = tab.read(cx).editor.clone();
         self.in_window_of(tab, window, cx, |window, cx| {
@@ -169,7 +171,8 @@ impl Workspace {
         self.web.as_ref().is_some_and(|web| web.entity_id() == id).then_some(OutPanel::Web)
     }
 
-    /// 拆出来的窗口，下次启动时恢复。还没有等到的标签也算，不然只看了一半就会忘掉。
+    /// The pulled-out windows, restored at the next start. Tabs still being waited for count too, otherwise they would
+    /// be forgotten when the project is left halfway through.
     pub(super) fn out_windows(&self, cx: &App) -> Vec<Out> {
         let dock = self.dock.read(cx);
         let mut found: Vec<(OutId, Out)> = vec![];
@@ -198,7 +201,8 @@ impl Workspace {
         found.into_iter().map(|(_, out)| out).chain(later).filter(|out| !out.panels.is_empty()).collect()
     }
 
-    /// 上次打开着的文件都打开了：没有出现的是删掉了，不用再等；各个窗口显示上次显示的那个。
+    /// The files open last time have all been opened: those that did not appear were deleted, so stop waiting for them;
+    /// each window shows the tab it showed last time.
     pub(super) fn files_restored(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let writing = self.active.clone();
         for one in &self.outs {
@@ -219,14 +223,14 @@ impl Workspace {
         self.outs.retain(|waiting| !waiting.left.is_empty());
     }
 
-    /// 刚出现的标签上次在拆出来的窗口里，就放回那里。
+    /// If a tab that just appeared was in a pulled-out window last time, puts it back there.
     pub(super) fn restore_outs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.outs.iter().all(|one| one.left.is_empty()) {
             return;
         }
         let mut waiting = std::mem::take(&mut self.outs);
         let groups = self.dock.read(cx).groups(cx);
-        // 用户把那个窗口关了，剩下的也不用放进去了
+        // The user closed that window, so the rest need not go into it either
         waiting.retain(|one| one.out.is_none_or(|out| groups.iter().any(|group| group.out == Some(out))));
         let mut moved = false;
         for id in groups.iter().filter(|group| group.out.is_none()).flat_map(|group| &group.panels).copied() {
@@ -247,7 +251,7 @@ impl Workspace {
         }
         self.outs = waiting;
         if moved {
-            // 新窗口会跑到最前面，用户在主窗口里写字
+            // The new window jumps to the front, but the user is typing in the main window
             cx.spawn_in(window, async move |_, cx| {
                 let _ = cx.update(|window, _| window.activate_window());
             })
@@ -255,7 +259,7 @@ impl Workspace {
         }
     }
 
-    /// 用户要看这个标签：把它的窗口放到最前面。
+    /// The user wants to see this tab: brings its window to the front.
     pub(super) fn raise(&self, tab: &Entity<Tab>, cx: &mut App) {
         let Some(place) = self.dock.read(cx).window_of(tab.entity_id(), cx) else { return };
         cx.defer(move |cx| {
@@ -289,7 +293,7 @@ impl Commands {
     }
 }
 
-/// 让这里面能用所有的命令。
+/// Makes all commands available inside this element.
 pub(super) fn commands(element: Div, workspace: WeakEntity<Workspace>, main: AnyWindowHandle) -> Div {
     let commands = Commands { element, workspace, main }
         .on(|this, _: &NewFile, window, cx| this.new_file(window, cx))

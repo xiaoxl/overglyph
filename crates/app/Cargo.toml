@@ -1,6 +1,6 @@
 [package]
 name = "overglyph"
-description = "LaTeX、Markdown、Quarto 编辑器"
+description = "An editor for LaTeX, Markdown and Quarto"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

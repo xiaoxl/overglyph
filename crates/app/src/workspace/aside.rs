@@ -1,4 +1,4 @@
-//! 预览区里的面板：网页、Markdown 预览和控制台画的图。
+//! The panels in the preview area: web pages, the Markdown preview and plots drawn by the console.
 
 use overglyph_core::language::Language;
 use overglyph_terminal::plots::Plot;
@@ -8,7 +8,7 @@ use crate::dock::NewPanel;
 use crate::plots;
 
 impl Workspace {
-    /// 把新面板放进预览区，不抢焦点。
+    /// Puts a new panel in the preview area without taking the focus.
     pub(super) fn place_aside(&mut self, panel: impl Into<NewPanel>, window: &mut Window, cx: &mut Context<Self>) {
         self.dock.update(cx, |dock, cx| dock.add(panel, None, cx));
         if let Some(writing) = self.active.clone() {
@@ -16,7 +16,7 @@ impl Workspace {
         }
     }
 
-    /// 网页面板。
+    /// The web panel.
     pub fn web(&self) -> Option<&Entity<WebPanel>> {
         self.web.as_ref()
     }
@@ -32,7 +32,7 @@ impl Workspace {
         web
     }
 
-    /// 打开空的网页面板，或者关掉它。
+    /// Opens an empty web panel, or closes it.
     pub(super) fn toggle_web(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.web.take() {
             Some(web) => {
@@ -45,16 +45,16 @@ impl Workspace {
         }
     }
 
-    /// 在网页面板里显示本地的网页。
+    /// Shows a local web page in the web panel.
     pub(super) fn show_page(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        // 网站里的页面要用到项目里其他文件夹的样式和图片
+        // Pages of a website use styles and images from other folders in the project
         let inside = self.root(cx).filter(|root| path.starts_with(root));
         let Some(root) = inside.or(path.parent()).map(Path::to_owned) else { return };
         let web = self.open_web(window, cx);
         web.update(cx, |web, cx| web.open_file(path, &root, window, cx));
     }
 
-    /// 在网页面板里显示网址，并换到这个面板；不抢焦点。
+    /// Shows a URL in the web panel and switches to that panel, without taking the focus.
     pub(super) fn show_url(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         let web = self.open_web(window, cx);
         web.update(cx, |web, cx| web.open_url(url, window, cx));
@@ -79,12 +79,12 @@ impl Workspace {
         }
     }
 
-    /// 图的面板。
+    /// The plots panel.
     pub fn plots(&self) -> Option<&Entity<PlotsView>> {
         self.plots.as_ref()
     }
 
-    /// 显示控制台刚画的图；不抢焦点。
+    /// Shows the plot the console has just drawn, without taking the focus.
     pub(super) fn show_plots(
         &mut self,
         console: EntityId,
@@ -135,12 +135,12 @@ impl Workspace {
         .detach();
     }
 
-    /// Markdown 预览。
+    /// The Markdown preview.
     pub fn markdown(&self) -> Option<&Entity<MarkdownView>> {
         self.markdown.as_ref()
     }
 
-    /// 打开或关闭 Markdown 预览，并记住用户的选择。
+    /// Opens or closes the Markdown preview and remembers the user's choice.
     pub(super) fn toggle_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let show = self.markdown.is_none();
         self.remember_markdown(show, window, cx);
@@ -154,7 +154,8 @@ impl Workspace {
         self.change_settings(&[Key::Preview], |s| s.preview = show, window, cx);
     }
 
-    /// 让预览跟上当前标签：是 Markdown 就显示它，没有打开着的 Markdown 时关掉。
+    /// Makes the preview follow the current tab: shows it if it is Markdown, and closes the preview when no Markdown is
+    /// open.
     pub(super) fn update_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let previewable = |tab: &Tab| matches!(tab.language, Language::Markdown | Language::Quarto) && !tab.reference;
         if !self.tabs.iter().any(|tab| previewable(tab.read(cx))) {
@@ -181,7 +182,7 @@ impl Workspace {
         view.update(cx, |view, cx| view.set(id, name, path.as_deref(), language, text, cx));
     }
 
-    /// 预览的是哪个标签。
+    /// Which tab is being previewed.
     fn markdown_tab(&self, cx: &App) -> Option<Entity<Tab>> {
         let source = self.markdown.as_ref()?.read(cx).source()?;
         self.tabs.iter().find(|tab| tab.entity_id() == source).cloned()
@@ -214,7 +215,7 @@ impl Workspace {
             }
             MarkdownEvent::Scrolled(at) if sync => {
                 let line = line(*at, cx);
-                // 编辑器滚动以后不要再反过来滚预览
+                // When the editor scrolls after this, don't scroll the preview in turn
                 self.scrolled = Some((tab.entity_id(), None));
                 self.in_window_of(&tab, window, cx, |window, cx| {
                     tab.update(cx, |tab, cx| tab.scroll_to_line(line, window, cx));
@@ -229,7 +230,7 @@ impl Workspace {
             }
             MarkdownEvent::Scrolled(_) | MarkdownEvent::Selected(_) => {}
             MarkdownEvent::Open(path) => self.open_paths(vec![path.clone()], window, cx),
-            // 是用户关的，以后不再自动打开
+            // The user closed it, so don't open it automatically again
             MarkdownEvent::Closed if self.markdown.as_ref() == Some(view) => {
                 self.markdown = None;
                 self.remember_markdown(false, window, cx);
@@ -238,7 +239,8 @@ impl Workspace {
         }
     }
 
-    /// 编辑器滚动或选中以后，让预览跟上。经常被调用，没有变化就马上返回。
+    /// Makes the preview follow after the editor scrolls or the selection changes. Called often, so it returns right
+    /// away if nothing changed.
     pub(super) fn sync_markdown(&mut self, tab: &Entity<Tab>, cx: &mut Context<Self>) {
         let Some(view) = self.markdown.clone().filter(|view| view.read(cx).source() == Some(tab.entity_id())) else {
             return;
@@ -251,7 +253,7 @@ impl Workspace {
         let top = editor.visible_row_range().map(|rows| rows.start);
         let selected = Some((id, editor.selected_range()));
         if top.is_some() && self.scrolled != Some((id, top)) {
-            // None 是预览自己滚动引起的
+            // None means the preview's own scrolling caused it
             let own = self.scrolled == Some((id, None));
             self.scrolled = Some((id, top));
             let at = editor.text().position_to_offset(&Position::new(top.unwrap_or(0) as u32, 0));

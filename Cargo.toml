@@ -1,7 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "spikes/phase0"]
-# 平时只编译正式代码；阶段 0 的验证程序要单独指定：cargo run --release -p phase0
+# Only the real code is built by default; the phase 0 experiments have to be named explicitly: cargo run --release -p
+# phase0
 default-members = ["crates/*"]
 
 [workspace.package]
@@ -19,7 +20,7 @@ unsafe_code = "forbid"
 debug = false
 strip = true
 
-# 完整的调试信息会让程序有 1 GB 以上，链接也慢；出错时有行号就够了
+# Full debug info makes the program larger than 1 GB and slow to link; line numbers are enough for errors.
 [profile.dev]
 debug = "line-tables-only"
 

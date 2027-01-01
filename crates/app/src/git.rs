@@ -1,4 +1,5 @@
-//! Git 面板和对比面板。只管显示和收集用户的选择，命令由 [`Workspace`](crate::workspace::Workspace) 运行。
+//! The Git panel and the diff panel. They only display things and collect the user's choices; the commands are run by
+//! [`Workspace`](crate::workspace::Workspace).
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -18,61 +19,61 @@ use crate::actions::{ShowGit, with_keys};
 use crate::dock::{Panel, Zone};
 use crate::sidebar::display_name;
 
-/// 在 GitHub 上新建仓库的网页。
+/// The web page for creating a new repository on GitHub.
 const NEW_REPO: &str = "https://github.com/new";
 
-/// 用户在 Git 面板里要做的事。
+/// What the user wants to do in the Git panel.
 pub enum GitEvent {
-    /// 在项目文件夹里新建仓库。
+    /// Create a repository in the project folder.
     Init,
-    /// 允许在这个仓库里运行 Git。
+    /// Allow running Git in this repository.
     Allow,
-    /// 提交选中的文件。
+    /// Commit the selected files.
     Commit,
-    /// 推送。
+    /// Push.
     Push,
-    /// 拉取。
+    /// Pull.
     Pull,
-    /// 停止正在做的事。
+    /// Stop what is being done.
     Cancel,
-    /// 不合并了。
+    /// Abort the merge.
     AbortMerge,
-    /// 放弃一个文件的修改。
+    /// Discard the changes to a file.
     Discard(File),
-    /// 看一个文件改了什么。
+    /// Show what changed in a file.
     Show(File),
-    /// 提交的人的名字和邮箱。
+    /// The name and email of the committer.
     Identity(String, String),
-    /// 连接这个网址的远程仓库。
+    /// Connect to the remote repository at this URL.
     Connect(String),
 }
 
-/// 项目和 Git 的关系。
+/// How the project relates to Git.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum State {
-    /// 没有打开文件夹。
+    /// No folder is open.
     #[default]
     NoFolder,
-    /// 不在仓库里。
+    /// Not in a repository.
     NoRepo,
-    /// 用户还没有允许在这个仓库里运行 Git。
+    /// The user hasn't allowed running Git in this repository yet.
     NotAllowed(Repo),
-    /// 看不了，这是原因。
+    /// It can't be shown; this is the reason.
     Failed(String),
-    /// 可以用。
+    /// Ready to use.
     Ready(Repo, Status),
 }
 
-/// 要用户填的东西。
+/// What the user has to fill in.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Form {
-    /// 提交的人。
+    /// The committer.
     Identity,
-    /// 远程仓库的网址。
+    /// The URL of the remote repository.
     Remote,
 }
 
-/// Git 面板。
+/// The Git panel.
 pub struct GitPanel {
     focus: FocusHandle,
     state: State,
@@ -81,9 +82,9 @@ pub struct GitPanel {
     email: Entity<InputState>,
     url: Entity<InputState>,
     form: Option<Form>,
-    /// 用户不想提交的；新出现的文件默认都提交。
+    /// Files the user doesn't want to commit; newly appearing files are all included by default.
     left_out: HashSet<PathBuf>,
-    /// 正在做什么，能不能停。
+    /// What is being done, and whether it can be stopped.
     busy: Option<(Msg, bool)>,
     error: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
@@ -92,20 +93,20 @@ pub struct GitPanel {
 impl EventEmitter<GitEvent> for GitPanel {}
 
 impl GitPanel {
-    /// 还没有打开文件夹。
+    /// No folder is open yet.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let message =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder(t(Msg::GitMessagePlaceholder)));
         let mut line = |msg| cx.new(|cx| InputState::new(window, cx).placeholder(t(msg)));
         let (name, email, url) = (line(Msg::GitName), line(Msg::GitEmail), line(Msg::GitUrl));
-        // 有没有内容决定按钮能不能点
+        // Whether there is any text decides whether the button can be clicked.
         let changed = |cx: &mut Context<Self>, event: &InputEvent| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
             }
         };
         let mut subscriptions = vec![cx.subscribe(&message, move |this, _, event, cx| match event {
-            // 和 VS Code 一样，Ctrl+Enter 提交
+            // Ctrl+Enter commits, as in VS Code.
             InputEvent::PressEnter { secondary: true, .. } if this.can_commit(cx) => cx.emit(GitEvent::Commit),
             _ => changed(cx, event),
         })];
@@ -126,12 +127,12 @@ impl GitPanel {
         }
     }
 
-    /// 现在的样子。
+    /// The current state.
     pub fn state(&self) -> &State {
         &self.state
     }
 
-    /// 仓库和它的状态，可以用的时候才有。
+    /// The repository and its status, only when ready to use.
     pub fn ready(&self) -> Option<(&Repo, &Status)> {
         match &self.state {
             State::Ready(repo, status) => Some((repo, status)),
@@ -139,7 +140,7 @@ impl GitPanel {
         }
     }
 
-    /// 换成新的样子。
+    /// Switches to a new state.
     pub fn set_state(&mut self, state: State, cx: &mut Context<Self>) {
         if self.state == state {
             return;
@@ -160,31 +161,31 @@ impl GitPanel {
         cx.notify();
     }
 
-    /// 正在做别的，不能再开始。
+    /// Something else is being done; nothing new can start.
     pub fn busy(&self) -> bool {
         self.busy.is_some()
     }
 
-    /// 开始做一件事。
+    /// Starts doing something.
     pub fn begin(&mut self, what: Msg, can_stop: bool, cx: &mut Context<Self>) {
         self.busy = Some((what, can_stop));
         self.error = None;
         cx.notify();
     }
 
-    /// 做完了；没有做成时给出原因。
+    /// It is finished; gives the reason if it failed.
     pub fn end(&mut self, error: Option<String>, cx: &mut Context<Self>) {
         self.busy = None;
         self.error = error.map(Into::into);
         cx.notify();
     }
 
-    /// 没有做成的原因。
+    /// The reason it failed.
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
 
-    /// 要用户填的东西；`None` 是收起来。
+    /// What the user has to fill in; `None` hides the form.
     pub fn ask(&mut self, form: Option<Form>, window: &mut Window, cx: &mut Context<Self>) {
         self.form = form;
         let first = match form {
@@ -196,28 +197,28 @@ impl GitPanel {
         cx.notify();
     }
 
-    /// 正在要用户填什么。
+    /// What the user is being asked to fill in.
     pub fn asking(&self) -> Option<Form> {
         self.form
     }
 
-    /// 写好的提交说明。
+    /// The commit message as written.
     pub fn message(&self, cx: &App) -> String {
         self.message.read(cx).value().trim().to_owned()
     }
 
-    /// 换掉提交说明。
+    /// Replaces the commit message.
     pub fn set_message(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.message.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
     }
 
-    /// 要提交的文件。合并时必须一起提交。
+    /// The files to commit. During a merge they all have to be committed together.
     pub fn chosen(&self) -> Vec<File> {
         let Some((_, status)) = self.ready() else { return vec![] };
         status.files.iter().filter(|file| status.merging || !self.left_out.contains(&file.path)).cloned().collect()
     }
 
-    /// 要不要提交这个文件。
+    /// Whether to commit this file.
     pub fn choose(&mut self, path: &Path, chosen: bool, cx: &mut Context<Self>) {
         if chosen {
             self.left_out.remove(path);
@@ -232,7 +233,7 @@ impl GitPanel {
         !self.busy() && (merging || !self.chosen().is_empty()) && !self.message(cx).is_empty()
     }
 
-    /// 把光标放进提交说明。
+    /// Puts the cursor in the commit message.
     pub fn write_message(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.message.update(cx, |input, cx| input.focus(window, cx));
     }
@@ -245,7 +246,7 @@ impl GitPanel {
         cx.notify();
     }
 
-    /// 发出一件事的按钮。
+    /// A button that emits an event.
     fn button(
         &self,
         id: &'static str,
@@ -260,7 +261,7 @@ impl GitPanel {
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(event())))
     }
 
-    /// 分支、领先和落后几个提交，拉取和推送。
+    /// The branch, how many commits it is ahead and behind, and pull and push.
     fn head(&self, status: &Status, cx: &mut Context<Self>) -> impl IntoElement {
         let counts = [("↑", status.ahead), ("↓", status.behind)];
         let counts: String = counts.iter().filter(|(_, n)| *n > 0).map(|(sign, n)| format!(" {sign}{n}")).collect();
@@ -371,7 +372,7 @@ impl GitPanel {
             .hover(|d| d.bg(cx.theme().muted))
             .child(checkbox)
             .child(name)
-            // 合并时单独放弃一个文件，会悄悄丢掉另一边的修改
+            // During a merge, discarding a single file would silently lose the changes from the other side.
             .when(!status.merging, |d| {
                 d.child(div().flex_none().invisible().group_hover(group, |d| d.visible()).child(discard))
             })
@@ -434,7 +435,7 @@ impl GitPanel {
         v_flex().size_full().child(top).child(list).into_any_element()
     }
 
-    /// 正在做什么，或者为什么没有做成。
+    /// What is being done, or why it failed.
     fn progress(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if let Some((what, can_stop)) = self.busy {
             let stop = Button::new("git-stop").xsmall().ghost().label(t(Msg::PromptCancel));
@@ -507,22 +508,22 @@ impl Render for GitPanel {
     }
 }
 
-/// 对比面板发出的事。
+/// What the diff panel reports.
 pub enum DiffEvent {
-    /// 到正文的这一行（从 0 开始）。
+    /// Go to this line (from 0) in the text.
     Open(PathBuf, usize),
-    /// 用户关掉了面板。
+    /// The user closed the panel.
     Closed,
 }
 
-/// 和上次提交相比，一个文件改了什么。只能看。
+/// What changed in a file compared with the last commit. Read-only.
 pub struct DiffView {
     focus: FocusHandle,
     file: File,
-    /// 磁盘上的位置。
+    /// The location on disk.
     path: PathBuf,
     rows: Vec<Row>,
-    /// 没有可以显示的内容时说一句话。
+    /// A sentence to show when there is no content to display.
     note: Option<SharedString>,
     list: ListState,
 }
@@ -530,23 +531,23 @@ pub struct DiffView {
 impl EventEmitter<DiffEvent> for DiffView {}
 
 impl DiffView {
-    /// 空的，等 [`DiffView::set`] 给出内容。
+    /// Empty until [`DiffView::set`] provides the content.
     pub fn new(file: File, path: PathBuf, cx: &mut Context<Self>) -> Self {
         let list = ListState::new(0, ListAlignment::Top, px(400.));
         DiffView { focus: cx.focus_handle(), file, path, rows: vec![], note: None, list }
     }
 
-    /// 正在看哪个文件。
+    /// Which file is being shown.
     pub fn file(&self) -> &File {
         &self.file
     }
 
-    /// 看到的内容。
+    /// The content being shown.
     pub fn rows(&self) -> &[Row] {
         &self.rows
     }
 
-    /// 换成新的内容；还是同一个文件时留在原处。
+    /// Replaces the content; if it is still the same file, the position is kept.
     pub fn set(&mut self, file: File, path: PathBuf, result: Result<Option<Vec<Row>>, String>, cx: &mut Context<Self>) {
         let same = self.path == path;
         (self.file, self.path) = (file, path);
@@ -600,7 +601,7 @@ impl DiffView {
                     Some((range.clone(), style))
                 });
                 let content = StyledText::new(text.clone()).with_highlights(highlights.collect::<Vec<_>>());
-                // 空行也算改动时，用一小块颜色表示
+                // Blank lines count as changes too; show them as a small block of color.
                 let blank = text.is_empty() && number.is_none();
                 let row = h_flex()
                     .id(ix)

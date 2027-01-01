@@ -1,21 +1,22 @@
-//! 程序的文件夹，按各系统自己的惯例。改自 bg-kit 的 `folders.rs`，去掉了游戏素材、携带版和搬家。
+//! The app's folders, following the conventions of each system. Adapted from `folders.rs` in bg-kit, without game
+//! assets, the portable version and relocation.
 
 use std::path::{Path, PathBuf};
 
 const APP: &str = "overglyph";
-/// 以前用过的名字，新的在前。
+/// Names used in the past, newest first.
 const OLD: [&str; 2] = ["yantai", "triscript"];
-/// 程序状态的文件名，在 [`AppDirs::data`] 里。
+/// The name of the app state file, in [`AppDirs::data`].
 pub const STATE: &str = "state.json";
 
-/// 程序的文件夹。不保证已经存在。
+/// The app's folders. They are not guaranteed to exist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppDirs {
-    /// 用户的设置，用户会手动编辑、也可能同步到别的电脑。
+    /// The user's settings, which they may edit by hand or sync to other computers.
     pub config: PathBuf,
-    /// 只对这台电脑有意义的数据：程序状态、恢复文件、日志。
+    /// Data that only makes sense on this computer: app state, recovery files and logs.
     pub data: PathBuf,
-    /// 删了能重建的东西。
+    /// Things that can be rebuilt if deleted.
     pub cache: PathBuf,
 }
 
@@ -26,12 +27,13 @@ enum Os {
     Unix,
 }
 
-/// 现在这个系统上的文件夹；找不到用户目录时是 `None`。
+/// Returns the folders on the current system; `None` if the home directory cannot be found.
 pub fn app_dirs() -> Option<AppDirs> {
     dirs_named(APP)
 }
 
-/// 程序改过名：把旧名字的文件夹搬过来，已经有新的就不动。要在用到这些文件夹以前调用。
+/// The app has been renamed: moves the folders with the old name over, unless new ones already exist. Call this before
+/// using any of these folders.
 pub fn adopt_old() {
     let Some(new) = dirs_named(APP) else { return };
     for old in OLD.into_iter().filter_map(dirs_named) {
@@ -47,7 +49,8 @@ fn adopt(old: &Path, new: &Path) {
     if let Some(parent) = new.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    // 旧的程序还开着时搬不动，就只抄一份状态；没保存的文件由它自己处理
+    // The folder cannot be moved while the old app is still open, so copy only the state; the old app takes care of its
+    // unsaved files itself
     if std::fs::rename(old, new).is_err() && old.join(STATE).is_file() && std::fs::create_dir_all(new).is_ok() {
         let _ = std::fs::copy(old.join(STATE), new.join(STATE));
     }
@@ -78,7 +81,7 @@ fn app_dirs_in(os: Os, name: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Opt
             Some(AppDirs { config: support.clone(), data: support.join("data"), cache: lib.join("Caches").join(name) })
         }
         Os::Unix => {
-            // XDG 规范：不是绝对路径的值要忽略。
+            // XDG specification: values that are not absolute paths must be ignored.
             let xdg = |k: &str, default: &str| {
                 var(k).filter(|p| p.is_absolute()).or_else(|| var("HOME").map(|h| h.join(default)))
             };

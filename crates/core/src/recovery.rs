@@ -1,7 +1,8 @@
-//! 崩溃恢复：没保存的内容定期写到程序自己的文件夹，下次启动时找回来。
+//! Crash recovery: unsaved content is written periodically to the app's own folder and found again on the next start.
 //!
-//! 每次运行用一个单独的文件夹并锁住其中的 `lock`。启动时锁得住的旧文件夹，说明那次运行已经不在了，
-//! 里面剩下的就是没来得及保存的内容；锁不住的属于另一个正在运行的程序，不能动。
+//! Each run uses its own folder and locks the `lock` file in it. If an old folder can be locked at startup, that run is
+//! gone, and whatever is left in the folder was never saved. A folder that cannot be locked belongs to another running
+//! instance and must not be touched.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
@@ -12,45 +13,45 @@ use serde::{Deserialize, Serialize};
 
 use crate::file::{Format, Stamp};
 
-/// 一份没保存的内容。
+/// One piece of unsaved content.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
-    /// 原来的文件；没存过盘的新文件是 `None`。
+    /// The original file; `None` for a new file that was never saved.
     pub path: Option<PathBuf>,
-    /// 内容。
+    /// The content.
     pub text: String,
-    /// 保存时用的编码和换行。
+    /// The encoding and line endings to save with.
     pub format: Format,
-    /// 改之前文件的样子，恢复后据此发现文件又被别人改过。
+    /// What the file looked like before the edits, used after recovery to notice that someone else has changed it.
     pub stamp: Option<Stamp>,
 }
 
-/// 这次运行的恢复文件夹。
+/// The recovery folder of this run.
 #[derive(Debug)]
 pub struct Recovery {
     dir: PathBuf,
-    /// 开着就锁着；程序不管怎么退出，系统都会放开。
+    /// Locked for as long as it is open; the system releases it however the program exits.
     _lock: File,
 }
 
-/// 以前某次运行留下的内容。
+/// Content left behind by an earlier run.
 #[derive(Debug)]
 pub struct Orphan {
-    /// 能读出来的内容。
+    /// The content that could be read.
     pub drafts: Vec<Draft>,
-    /// 读不出来的文件数。这些文件会留在原处。
+    /// The number of files that could not be read. They are left where they are.
     pub damaged: usize,
     dir: PathBuf,
     lock: File,
 }
 
 impl Recovery {
-    /// 在 `root` 下建这次运行的文件夹，并找出以前留下的内容。
+    /// Creates the folder for this run under `root` and finds content left by earlier runs.
     pub fn open(root: &Path) -> io::Result<(Recovery, Vec<Orphan>)> {
         std::fs::create_dir_all(root)?;
         let mut orphans = vec![];
         for entry in std::fs::read_dir(root)?.filter_map(Result::ok) {
-            // 没有 lock 的是别的程序刚建好、还没来得及锁的，这次不管
+            // No lock file: another instance has just created the folder and not locked it yet; skip it this time
             let Ok(lock) = OpenOptions::new().write(true).open(entry.path().join("lock")) else { continue };
             match lock.try_lock() {
                 Ok(()) => orphans.push(Orphan::read(entry.path(), lock)?),
@@ -62,7 +63,7 @@ impl Recovery {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
         let dir = root.join(format!("{now}-{}", std::process::id()));
         std::fs::create_dir(&dir)?;
-        // 先锁好再改成正式的名字，别的程序就不会看到没锁的 lock
+        // Lock first, then rename to the final name, so other instances never see an unlocked lock file
         let pending = dir.join("lock.new");
         let lock = File::create_new(&pending)?;
         lock.lock()?;
@@ -70,12 +71,12 @@ impl Recovery {
         Ok((Recovery { dir, _lock: lock }, orphans))
     }
 
-    /// 写一份内容，覆盖同一个编号以前的。
+    /// Writes one piece of content, replacing the previous one with the same id.
     pub fn write(&self, id: u64, draft: &Draft) -> io::Result<()> {
         host::files::write_atomic(&self.file(id), &serde_json::to_vec(draft)?)
     }
 
-    /// 已经保存或放弃，不用再恢复。
+    /// Saved or discarded, so there is nothing left to recover.
     pub fn remove(&self, id: u64) -> io::Result<()> {
         match std::fs::remove_file(self.file(id)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -102,7 +103,8 @@ impl Orphan {
         Ok(Orphan { drafts, damaged, dir, lock })
     }
 
-    /// 内容已经在新的恢复文件夹里存好了，删掉旧的。有读不出来的文件时不删。
+    /// Deletes the old folder once its content is stored in the new recovery folder. Keeps it if some files could not
+    /// be read.
     pub fn remove(self) -> io::Result<()> {
         if self.damaged > 0 {
             return Ok(());
@@ -131,7 +133,7 @@ mod tests {
         run.remove(2).unwrap();
         run.remove(2).unwrap();
 
-        // 还在运行时，另一个程序不能拿走
+        // Another instance must not take it while this one is running
         let (other, orphans) = Recovery::open(root.path()).unwrap();
         assert!(orphans.is_empty());
         drop(other);
@@ -141,7 +143,7 @@ mod tests {
         let found: Vec<_> = orphans.iter().flat_map(|o| o.drafts.clone()).collect();
         assert_eq!(found, [draft("新")]);
 
-        // 没处理完之前，别的程序也不能重复恢复
+        // Until it has been dealt with, other instances must not recover it a second time
         assert!(Recovery::open(root.path()).unwrap().1.is_empty());
         for o in orphans {
             o.remove().unwrap();

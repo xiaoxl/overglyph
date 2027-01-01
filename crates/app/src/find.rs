@@ -1,4 +1,4 @@
-//! 搜索面板：在整个项目里找文字。
+//! The search panel: finds text in the whole project.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -19,25 +19,25 @@ use crate::actions::{FindInFiles, with_keys};
 use crate::dock::{Panel, Zone};
 use crate::sidebar::display_name;
 
-/// 停止输入多久后开始搜索。
+/// How long after typing stops to start searching.
 const DELAY: Duration = Duration::from_millis(200);
 
-/// 搜索面板发出的事。
+/// What the search panel reports.
 pub enum FindEvent {
-    /// 要开始搜索了，请用 [`Find::run`] 给出文件夹和没保存的内容。
+    /// A search is about to start; call [`Find::run`] with the folder and the unsaved content.
     Start,
-    /// 打开文件，选中这一行（从 0 开始）的这一段。
+    /// Open the file and select this range of this line (from 0).
     Open(PathBuf, usize, Range<usize>),
 }
 
-/// 列表里的一行。
+/// A row in the list.
 #[derive(Clone, Copy)]
 enum Row {
     File(usize),
     Hit(usize, usize),
 }
 
-/// 搜索面板。
+/// The search panel.
 pub struct Find {
     focus: FocusHandle,
     input: Entity<InputState>,
@@ -46,7 +46,7 @@ pub struct Find {
     files: Vec<FileHits>,
     folded: HashSet<PathBuf>,
     rows: Vec<Row>,
-    /// 搜索框下面的一句话。
+    /// The sentence below the search box.
     status: SharedString,
     cancel: Arc<AtomicBool>,
     task: Task<()>,
@@ -56,7 +56,7 @@ pub struct Find {
 impl EventEmitter<FindEvent> for Find {}
 
 impl Find {
-    /// 还没有搜索。
+    /// Nothing searched yet.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t(Msg::FindPlaceholder)));
         let subscription = cx.subscribe(&input, |this, input, event, cx| match event {
@@ -82,7 +82,7 @@ impl Find {
         }
     }
 
-    /// 让用户输入；给了 `text` 就先填上。
+    /// Lets the user type; if `text` is given, it is filled in first.
     pub fn focus_input(&mut self, text: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| {
             if let Some(text) = &text {
@@ -97,12 +97,12 @@ impl Find {
         }
     }
 
-    /// 找到的。
+    /// What was found.
     pub fn files(&self) -> &[FileHits] {
         &self.files
     }
 
-    /// 清空结果，换项目时用。
+    /// Clears the results, when switching projects.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.cancel.store(true, Ordering::Relaxed);
         self.task = Task::ready(());
@@ -121,7 +121,7 @@ impl Find {
         });
     }
 
-    /// 开始搜索 `root`。`open` 是没保存的内容。
+    /// Starts searching `root`. `open` is the unsaved content.
     pub fn run(&mut self, root: PathBuf, open: HashMap<PathBuf, String>, cx: &mut Context<Self>) {
         self.clear(cx);
         if self.query.text.is_empty() {
@@ -146,7 +146,7 @@ impl Find {
         });
         self.task = cx.spawn(async move |this, cx| {
             while let Ok(first) = found.recv().await {
-                // 一次多收一些，不要每个文件都重画
+                // Receive several at a time instead of redrawing for every file.
                 let mut batch = vec![first];
                 while let Ok(more) = found.try_recv() {
                     batch.push(more);

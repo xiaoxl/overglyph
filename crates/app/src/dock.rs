@@ -1,9 +1,12 @@
-//! 标签、分栏和侧栏的摆放。只有这个文件直接用 dockspace，换掉它时不用改别处。
+//! The arrangement of tabs, splits and the sidebar. Only this file uses dockspace directly, so replacing it wouldn't
+//! touch anything else.
 //!
-//! 主窗口中间左边是编辑区，右边是预览区。每一区里有一个平时隐藏的占位标签，所以关光了也还有位置，
-//! 再打开时回到原处。不同类的标签不能放在一起，由 dockspace 的规则保证。
+//! In the middle of the main window, the editing area is on the left and the preview area on the right. Each area has a
+//! placeholder tab that is normally hidden, so the area keeps its place even when everything in it is closed, and
+//! things reopen where they were. Tabs of different kinds can't be put together; dockspace's rules guarantee that.
 //!
-//! 编辑和预览的标签可以拆成另外的系统窗口。主窗口的某一区空了的时候，拖动标签时露出占位，好拖回来。
+//! Editor and preview tabs can be taken out into separate system windows. When an area of the main window is empty, its
+//! placeholder is shown while a tab is being dragged, so that it can be dragged back.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -26,102 +29,103 @@ use overglyph_core::project::Place;
 
 pub use dockspace::{NodeId, SurfaceId as OutId};
 
-/// 面板的编号，就是它的实体的编号。
+/// A panel's ID, which is the ID of its entity.
 pub type PanelId = EntityId;
 
-/// 面板属于哪一类。不同类的不能放在一起。
+/// Which kind a panel belongs to. Different kinds can't be put together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zone {
-    /// 侧栏。
+    /// The sidebar.
     Side,
-    /// 编辑区。
+    /// The editing area.
     Edit,
-    /// 预览区。
+    /// The preview area.
     Preview,
-    /// 底部。
+    /// The bottom.
     Bottom,
 }
 
-/// 可以收起来的一边。
+/// An edge that can be collapsed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
-    /// 侧栏。
+    /// The sidebar.
     Left,
-    /// 问题和终端。
+    /// Problems and terminal.
     Bottom,
 }
 
-/// 从哪一边分出一栏。
+/// The side on which to split off a new pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Beside {
-    /// 右边。
+    /// On the right.
     Right,
-    /// 下边。
+    /// Below.
     Below,
 }
 
-/// 能放进标签的面板。
+/// A panel that can be put in a tab.
 pub trait Panel: Render + Focusable {
-    /// 属于哪一类。
+    /// Which kind it belongs to.
     const ZONE: Zone;
 
-    /// 标签上的名字。
+    /// The name on the tab.
     fn title(&self) -> SharedString;
 
-    /// 有图标的，标签上只画图标，名字在提示里。
+    /// If there is an icon, the tab shows only the icon and the name goes in the tooltip.
     fn icon(&self) -> Option<Icon> {
         None
     }
 
-    /// 图标旁边的数字；0 不显示。
+    /// The number next to the icon; 0 isn't shown.
     fn count(&self) -> usize {
         0
     }
 
-    /// 鼠标停在图标上的提示。
+    /// The tooltip when the mouse rests on the icon.
     fn tip(&self, _: &App) -> SharedString {
         self.title()
     }
 
-    /// 可以收起来的，收起来了没有。它独占一组，标签栏换成一行标题。
+    /// For panels that can be folded: whether it is folded. Such a panel has a group of its own, with a title row
+    /// instead of a tab bar.
     fn folded(&self) -> Option<bool> {
         None
     }
 
-    /// 用户点了标题，收起或展开。
+    /// The user clicked the title to fold or unfold it.
     fn toggle_fold(&mut self, _: &mut Context<Self>) {}
 
-    /// 名字后面淡色的小字。
+    /// Small pale text after the name.
     fn note(&self) -> Option<&'static str> {
         None
     }
 
-    /// 有没有关闭按钮。
+    /// Whether there is a close button.
     fn closable(&self) -> bool {
         true
     }
 
-    /// 有没有没保存的内容。
+    /// Whether there is unsaved content.
     fn dirty(&self) -> bool {
         false
     }
 
-    /// 用户要关掉它。返回 `false` 是先不关，由面板自己处理。
+    /// The user wants to close it. Returning `false` keeps it open for now; the panel handles it itself.
     fn on_close(&mut self, _: &mut Context<Self>) -> bool {
         true
     }
 
-    /// 它的标签换到前面了，或者被别的标签挡住了。
+    /// Its tab came to the front, or was covered by another one.
     fn on_shown(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) {}
 
-    /// 正在拖动标签，上面要画能放在哪里。
+    /// A tab is being dragged, and the drop targets have to be drawn on top.
     fn on_dragged_over(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) {}
 
-    /// 已经关掉了。
+    /// It has been closed.
     fn on_closed(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 }
 
-/// 不管是哪种面板都能做的事。
+/// What can be done with any kind of panel.
 trait AnyPanel {
     fn on_shown(&self, shown: bool, window: &mut Window, cx: &mut App);
     fn on_dragged_over(&self, over: bool, window: &mut Window, cx: &mut App);
@@ -171,7 +175,7 @@ impl<P: Panel> DockPanelView for Handle<P> {
     fn title(&self, _: &Window, cx: &App) -> AnyElement {
         let panel = self.0.read(cx);
         if let Some(icon) = panel.icon() {
-            // 数字叠在图标右上角，几个标签一样宽
+            // The number overlaps the top right corner of the icon, so that all tabs have the same width.
             let (count, size) = match panel.count() {
                 0 => (None, 0.),
                 count @ 1..=99 => (Some(count.to_string()), 9.),
@@ -194,12 +198,12 @@ impl<P: Panel> DockPanelView for Handle<P> {
     }
 
     fn sizing(&self, cx: &App) -> PaneSizing {
-        // 收起来只剩标题
+        // When folded, only the title is left.
         let height = if self.0.read(cx).folded() == Some(true) { Some(0.) } else { None };
         height.and_then(|height| PaneSizing::builder().fixed_height(height).build().ok()).unwrap_or_default()
     }
 
-    // 拖动时只画一个名字，真的面板留在原处，松手才搬
+    // Only a name is drawn while dragging; the real panel stays where it is and moves on release.
     fn render_drag_preview(&self, _: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let name = self.0.read(cx).title();
         Some(div().size_full().p_4().bg(cx.theme().background).child(name).into_any_element())
@@ -235,7 +239,7 @@ impl<P: Panel> DockPanelView for Handle<P> {
     }
 }
 
-/// 占位标签的内容。
+/// The content of a placeholder tab.
 struct Home(Msg, FocusHandle);
 
 impl Render for Home {
@@ -262,7 +266,7 @@ impl Panel for Home {
     }
 }
 
-/// 准备放进来的面板。
+/// A panel about to be added.
 pub struct NewPanel {
     id: PanelId,
     zone: Zone,
@@ -287,37 +291,37 @@ struct Slot {
     shown: bool,
 }
 
-/// 一组标签。
+/// A group of tabs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
-    /// 编号。
+    /// The ID.
     pub node: NodeId,
-    /// 哪一区的。
+    /// Which area it belongs to.
     pub zone: Zone,
-    /// 在哪个拆出来的窗口里；在主窗口里是 `None`。
+    /// Which taken-out window it is in; `None` in the main window.
     pub out: Option<OutId>,
-    /// 里面的面板，按顺序。
+    /// The panels in it, in order.
     pub panels: Vec<PanelId>,
-    /// 现在显示的那个。
+    /// The one being shown.
     pub shown: Option<PanelId>,
 }
 
-/// 摆放有变化：打开、关掉、拖动或者换了标签。
+/// The arrangement changed: something was opened, closed or dragged, or another tab was selected.
 pub struct Changed;
 
-/// 所有的面板，和它们的位置。
+/// All panels and where they are.
 pub struct Dock {
     workspace: Entity<DockWorkspace>,
     surface: Entity<DockSurfaceView>,
     panels: HashMap<PanelId, Slot>,
-    /// 编辑区和预览区的占位标签。
+    /// The placeholder tabs of the editing and preview areas.
     homes: [ItemId; 2],
-    /// 哪个占位标签正露出来。
+    /// Which placeholder tabs are showing.
     homes_shown: [bool; 2],
     can_leave: Arc<AtomicBool>,
     version: u64,
     dragging: bool,
-    /// 底部标签后面的按钮。
+    /// The button after the bottom tabs.
     bottom_button: Option<BottomButton>,
     _subscription: Subscription,
 }
@@ -344,24 +348,26 @@ fn rule(zone: Zone) -> ItemPolicyRule {
     let out = matches!(zone, Zone::Edit | Zone::Preview);
     ItemPolicyRule {
         floatable: Some(out),
-        // 侧栏和底部位置固定
+        // The sidebar and the bottom stay in place.
         draggable: Some(out),
         ..ItemPolicyRule::default().with_class(DockClassId::new(class)).with_close(close)
     }
 }
 
-/// 占位标签一直在主窗口里；这也让含有它的整组标签不会被一起拖走。
+/// Placeholder tabs always stay in the main window; this also keeps the whole group containing one from being dragged
+/// away.
 fn home_rule(zone: Zone) -> ItemPolicyRule {
     ItemPolicyRule { floatable: Some(false), draggable: Some(false), ..rule(zone).with_close(ClosePolicy::Disabled) }
 }
 
-/// 布局里都是我们自己放进去的面板，出错就是程序写错了；不值得让用户丢掉正在写的内容。
+/// The layout only holds panels we put there ourselves, so an error is a bug in our code; it isn't worth making the
+/// user lose what they are writing.
 fn check<T>(result: Result<T, DockError>) -> Option<T> {
     result.inspect_err(|e| debug_assert!(false, "{e}")).ok()
 }
 
 impl Dock {
-    /// 侧栏上下两组、底部一组；中间是空的。
+    /// Two groups in the sidebar, one above the other, and one at the bottom; the middle is empty.
     pub fn new(
         side: [Vec<NewPanel>; 2],
         bottom: Vec<NewPanel>,
@@ -382,7 +388,7 @@ impl Dock {
         let center = DockNode::equal_split(Axis::Horizontal, homes.map(|home| DockNode::tabs([home])))?;
         let edges = [
             edge(DockSide::Left, 1001, left, 230., true),
-            // 有问题时才打开
+            // Only opened when there are problems.
             edge(DockSide::Bottom, 1002, DockNode::tabs(ids(&bottom)), 180., false),
         ];
         let layout = DockLayout::new([DockSurface::new(MAIN_SURFACE, DockRoot::new(MAIN_ROOT, center))])?;
@@ -422,7 +428,7 @@ impl Dock {
         Ok(dock)
     }
 
-    /// 拆出来的窗口里，标签外面放什么。
+    /// What goes around the tabs in a taken-out window.
     pub fn set_frame(
         &mut self,
         frame: impl Fn(OutId, AnyView, &mut Window, &mut App) -> AnyView + 'static,
@@ -441,22 +447,23 @@ impl Dock {
         self.workspace.update(cx, |w, _| w.set_pop_out_window_customizer(customizer));
     }
 
-    /// 底部标签后面放什么按钮。
+    /// Which button goes after the bottom tabs.
     pub fn set_bottom_button(&mut self, button: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) {
         self.bottom_button = Some(Rc::new(button));
     }
 
-    /// 主窗口关了，拆出来的也都关掉。
+    /// The main window is closed, so close all taken-out windows too.
     pub fn close_outs(&mut self, cx: &mut App) {
         self.workspace.update(cx, |w, cx| w.shutdown_pop_out_windows(cx));
     }
 
-    /// 用户要关掉这个拆出来的窗口。返回能不能马上关；不能的话，先问里面的面板，都关了窗口就没有了。
+    /// The user wants to close this taken-out window. Returns whether it can close right away; if not, the panels in it
+    /// are asked first, and the window goes away once they are all closed.
     pub fn ask_close_out(&mut self, out: OutId, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.workspace.update(cx, |w, cx| w.request_close_surface(out, window, cx))
     }
 
-    /// 拆出来的窗口里的标签都放回主窗口。
+    /// Puts all tabs of a taken-out window back in the main window.
     pub fn bring_back(&mut self, out: OutId, cx: &mut Context<Self>) {
         let groups: Vec<_> = self.groups(cx).into_iter().filter(|group| group.out == Some(out)).collect();
         for id in groups.iter().flat_map(|group| &group.panels).copied() {
@@ -470,7 +477,7 @@ impl Dock {
         }
     }
 
-    /// 拆成一个新窗口。
+    /// Takes it out into a new window.
     pub fn take_out(&mut self, id: PanelId, window: &mut Window, cx: &mut Context<Self>) {
         self.workspace.update(cx, |w, cx| {
             let Some(at) = w.dockspace().item_location(item(id)) else { return };
@@ -478,7 +485,8 @@ impl Dock {
         });
     }
 
-    /// 拆成一个新窗口，放在以前的位置；那里没有屏幕了就挪到看得见的地方。
+    /// Takes it out into a new window at its former place; if there is no screen there any more, it is moved to where
+    /// it can be seen.
     pub fn take_out_to(
         &mut self,
         id: PanelId,
@@ -501,7 +509,7 @@ impl Dock {
         })
     }
 
-    /// 拆出来的窗口在屏幕上哪里。
+    /// Where a taken-out window is on the screen.
     pub fn out_place(&self, out: OutId, cx: &App) -> Option<Place> {
         let place = self.workspace.read(cx).dockspace().surface_viewport_placement(out)?;
         let (from, rect) = (place.bounds.min(), place.bounds);
@@ -513,13 +521,14 @@ impl Dock {
         })
     }
 
-    /// 面板在哪个窗口里；窗口还没有开好时是 `None`。
+    /// Which window the panel is in; `None` while the window isn't open yet.
     pub fn window_of(&self, id: PanelId, cx: &App) -> Option<AnyWindowHandle> {
         let w = self.workspace.read(cx);
         w.surface_window_handle(w.dockspace().item_location(item(id))?.surface)
     }
 
-    /// 主窗口的这一区空着，又正在拖这一类的标签，就露出占位，才有地方放。
+    /// If this area of the main window is empty and a tab of its kind is being dragged, shows the placeholder so that
+    /// there is somewhere to drop it.
     fn show_homes(&mut self, cx: &mut Context<Self>) {
         let space = self.workspace.read(cx).dockspace();
         let dragged = space.active_drag_source().and_then(|source| space.items_in_drag_source(source).ok());
@@ -543,7 +552,7 @@ impl Dock {
         self.panels.insert(panel.id, Slot { zone: panel.zone, hooks: panel.hooks, shown: false });
     }
 
-    /// 看看哪些面板关掉了、哪些换到了前面，告诉它们。
+    /// Finds out which panels were closed and which came to the front, and tells them.
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = self.workspace.clone();
         let space = workspace.read(cx).dockspace();
@@ -571,7 +580,7 @@ impl Dock {
                 slot.hooks.on_closed(window, cx);
             }
         }
-        // 先收起旧的，再露出新的
+        // Hide the old ones first, then show the new ones.
         for shown in [false, true] {
             for (id, slot) in &mut self.panels {
                 if now.get(id) == Some(&shown) && slot.shown != shown {
@@ -584,7 +593,8 @@ impl Dock {
         cx.notify();
     }
 
-    /// 主窗口中间的各组标签，从左到右、从上到下；后面是拆出来的窗口里的。
+    /// The tab groups in the middle of the main window, left to right and top to bottom, followed by those in taken-out
+    /// windows.
     pub fn groups(&self, cx: &App) -> Vec<Group> {
         let space = self.workspace.read(cx).dockspace();
         let mut found: Vec<Group> = vec![];
@@ -604,19 +614,19 @@ impl Dock {
         found
     }
 
-    /// 面板所在的那一组。
+    /// The group the panel is in.
     pub fn group_of(&self, id: PanelId, cx: &App) -> Option<Group> {
         self.groups(cx).into_iter().find(|group| group.panels.contains(&id))
     }
 
-    /// 主窗口的这一区里，新标签该去的那一组。
+    /// The group in this area of the main window where a new tab should go.
     pub fn group_in(&self, zone: Zone, cx: &App) -> Option<Group> {
         let mut groups = self.groups(cx).into_iter().filter(|group| group.zone == zone && group.out.is_none());
-        // 预览放在最右边，所以编辑区要最后一组
+        // The preview is on the far right, so the editing area wants the last group.
         if zone == Zone::Edit { groups.next_back() } else { groups.next() }
     }
 
-    /// 主窗口这一区的最后一个标签，都没有就是占位标签。
+    /// The last tab in this area of the main window, or the placeholder if there are none.
     fn end_of(&self, zone: Zone, cx: &App) -> ItemId {
         if zone == Zone::Bottom {
             let space = self.workspace.read(cx).dockspace();
@@ -628,7 +638,8 @@ impl Dock {
         last.map_or(self.homes[usize::from(zone == Zone::Preview)], item)
     }
 
-    /// 在主窗口放进一个新面板，换到它。`after` 是放在哪个面板后面；没有给，或者它在别的窗口里，就放在那一区的最后。
+    /// Adds a new panel to the main window and switches to it. `after` is the panel to put it behind; if it isn't given
+    /// or is in another window, the new panel goes at the end of its area.
     pub fn add(&mut self, panel: impl Into<NewPanel>, after: Option<PanelId>, cx: &mut Context<Self>) {
         let panel = panel.into();
         let (id, zone) = (panel.id, panel.zone);
@@ -646,20 +657,20 @@ impl Dock {
         });
     }
 
-    /// 换到这个面板，收起的那一边也打开；焦点不变。
+    /// Switches to this panel and opens its edge if collapsed; the focus doesn't change.
     pub fn select(&mut self, id: PanelId, cx: &mut Context<Self>) {
         self.workspace.update(cx, |w, cx| {
             if w.dockspace().item_location(item(id)).is_none() {
                 return;
             }
             check(w.dockspace_mut().activate_item(item(id)));
-            // 不要它抢焦点
+            // Don't let it take the focus.
             w.dockspace_mut().drain_effects();
             w.flush_effects(cx);
         });
     }
 
-    /// 换到这个面板，它那个窗口的焦点也过去；窗口不会因此跑到最前面。
+    /// Switches to this panel and moves the focus there within its window; this doesn't bring the window to the front.
     pub fn focus(&mut self, id: PanelId, window: &mut Window, cx: &mut Context<Self>) {
         self.select(id, cx);
         let focus = self.workspace.read(cx).panel(item(id)).and_then(|panel| panel.focus_handle(cx));
@@ -667,20 +678,20 @@ impl Dock {
         if place.window_id() == window.window_handle().window_id() {
             focus.focus(window, cx);
         } else {
-            // 那个窗口可能正在处理事情，等一等
+            // That window may be busy handling something; wait.
             cx.defer(move |cx| {
                 let _ = place.update(cx, |_, window, cx| focus.focus(window, cx));
             });
         }
     }
 
-    /// 拆出来的窗口里正显示的面板，和它的名字。
+    /// The panel being shown in a taken-out window, and its name.
     pub fn shown_in(&self, out: OutId, cx: &App) -> Option<(PanelId, SharedString)> {
         let id = self.groups(cx).into_iter().find(|group| group.out == Some(out))?.shown?;
         Some((id, self.workspace.read(cx).panel(item(id))?.title_text(cx)))
     }
 
-    /// 这个面板正露在外面：标签在前面，那一边也没有收起来。
+    /// The panel is visible: its tab is in front and its edge isn't collapsed.
     pub fn is_shown(&self, id: PanelId, cx: &App) -> bool {
         let active = self.workspace.read(cx).dockspace().item_location(item(id)).is_some_and(|at| at.active);
         let open = |zone| match zone {
@@ -691,23 +702,23 @@ impl Dock {
         active && self.panels.get(&id).is_some_and(|slot| open(slot.zone))
     }
 
-    /// 关掉一个面板，不问。
+    /// Closes a panel without asking.
     pub fn remove(&mut self, id: PanelId, cx: &mut Context<Self>) {
         self.workspace.update(cx, |w, cx| check(w.remove_item(item(id), cx)));
     }
 
-    /// 移到另一个面板后面，并换到它。
+    /// Moves it behind another panel and switches to it.
     pub fn move_after(&mut self, id: PanelId, after: PanelId, cx: &mut Context<Self>) {
         if id == after {
             return;
         }
-        // 没有现成的接口；取下来再放上去，中间不会画出来
+        // There is no ready-made call for this; take it out and put it back. The state in between is never drawn.
         self.workspace.update(cx, |w, _| check(w.dockspace_mut().remove_item(item(id))));
         self.put(item(id), item(after), cx);
         self.select(id, cx);
     }
 
-    /// 从它那一组里分出去，自成一栏。那一组只有它自己时不动。
+    /// Splits it off from its group into a pane of its own. Does nothing if it is alone in its group.
     pub fn split(&mut self, id: PanelId, beside: Beside, cx: &mut Context<Self>) {
         let Some(group) = self.group_of(id, cx).filter(|group| group.panels.len() > 1) else { return };
         let zone = match beside {
@@ -716,28 +727,28 @@ impl Dock {
         };
         self.workspace.update(cx, |w, cx| {
             check(w.dockspace_mut().split_tab(group.node, TabKey::Item(item(id)), zone));
-            // 不要它抢焦点
+            // Don't let it take the focus.
             w.dockspace_mut().drain_effects();
             w.flush_effects(cx);
         });
     }
 
-    /// 这一边是不是打开着。
+    /// Whether this edge is open.
     pub fn is_open(&self, edge: Edge, cx: &App) -> bool {
         self.workspace.read(cx).dockspace().is_edge_dock_open(MAIN_SURFACE, side(edge))
     }
 
-    /// 打开或收起这一边。
+    /// Opens or collapses this edge.
     pub fn set_open(&mut self, edge: Edge, open: bool, cx: &mut Context<Self>) {
         self.workspace.update(cx, |w, cx| check(w.set_edge_dock_open(MAIN_SURFACE, side(edge), open, cx)));
     }
 
-    /// 有一段收起或展开了，重新摆一次。
+    /// A section was folded or unfolded; lays everything out again.
     pub fn folds_changed(&mut self, cx: &mut Context<Self>) {
         self.workspace.update(cx, |_, cx| cx.notify());
     }
 
-    /// 可以收起来的一段的标题。
+    /// The title of a section that can be folded.
     fn section_title(dock: &Entity<Self>, id: PanelId, cx: &App) -> Option<AnyElement> {
         let hooks = dock.read(cx).panels.get(&id)?.hooks.clone();
         let icon = if hooks.folded(cx)? { IconName::ChevronRight } else { IconName::ChevronDown };
@@ -753,7 +764,7 @@ impl Dock {
         Some(row.into_any_element())
     }
 
-    /// 标签在窗口里的位置，画过才有。
+    /// Where the tab is in the window; only known once it has been drawn.
     pub fn tab_bounds(&self, id: PanelId, cx: &App) -> Option<Bounds<Pixels>> {
         let w = self.workspace.read(cx);
         let at = w.dockspace().item_location(item(id))?;
@@ -769,7 +780,8 @@ fn placement(place: Place) -> Option<ViewportPlacement> {
     ViewportPlacement::new(bounds, space, f64::from(place.scale) / 100., state).ok()
 }
 
-/// 看看摆放有什么变化。建网页的时候主窗口正忙，这时的通知不能丢，过一会儿再看一次。
+/// Checks what changed in the arrangement. While a web page is being created the main window is busy; notifications
+/// that arrive then must not be lost, so it checks again a little later.
 fn look(dock: WeakEntity<Dock>, main: AnyWindowHandle, again: bool, cx: &mut App) {
     cx.defer(move |cx| {
         let done = main.update(cx, |_, window, cx| dock.update(cx, |dock, cx| dock.changed(window, cx)));
@@ -792,10 +804,11 @@ impl Render for Dock {
     }
 }
 
-/// 标签栏的样子和文字。每次画的时候都重新取，换语言、换颜色以后不用另外通知。
+/// The look and the text of the tab bar. Fetched again on every draw, so changing the language or colors needs no extra
+/// notification.
 struct Skin {
     dock: WeakEntity<Dock>,
-    /// 正在拖的标签能不能拆成新窗口。
+    /// Whether the tab being dragged can be taken out into a new window.
     can_leave: Arc<AtomicBool>,
 }
 
@@ -828,7 +841,7 @@ impl DockChromeSkin for Skin {
         style
     }
 
-    /// 侧栏窄，标签又少，不放按钮。
+    /// The sidebar is narrow and has few tabs, so it gets no buttons.
     fn render_tab_bar(&self, ctx: TabBarRenderContext<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
         if let Some(TabKey::Item(shown)) = ctx.tabs.selected
             && let Some(dock) = self.dock.upgrade()
@@ -841,7 +854,7 @@ impl DockChromeSkin for Skin {
         let side = edge == Some(DockSide::Left);
         style.metrics.show_tab_list_button = !side;
         let collapsible_edge_dock = ctx.collapsible_edge_dock.filter(|_| !side);
-        // 它自带的“放回去”不认识我们的占位标签，用自己的
+        // Its built-in "put back" doesn't know about our placeholder tabs; use our own.
         let ctx = TabBarRenderContext { collapsible_edge_dock, can_dock_surface_back: false, ..ctx };
         let mut skin = GpuiKitDockSkin::default().with_style(style);
         if edge == Some(DockSide::Bottom) {

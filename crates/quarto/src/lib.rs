@@ -1,4 +1,4 @@
-//! 调用本机的 Quarto 渲染：先用 q2，它不支持这份文档时改用 Quarto 1。
+//! Renders with the installed Quarto: q2 first, then Quarto 1 if q2 doesn't support the document.
 
 mod cells;
 mod draft;
@@ -23,88 +23,88 @@ use overglyph_tex::quicktex::notes::note;
 use overglyph_tex::synctex::SyncTex;
 use serde_json::Value;
 
-/// 结果可能是这些格式，按这个顺序找。
+/// Formats the result may have, looked for in this order.
 const FORMATS: [&str; 6] = ["html", "pdf", "docx", "pptx", "epub", "typ"];
 
-/// 用的是哪一个 Quarto。
+/// Which Quarto was used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
-    /// Quarto 2。
+    /// Quarto 2.
     Q2,
-    /// Quarto 1。
+    /// Quarto 1.
     Quarto1,
 }
 
-/// 渲染的结果。
+/// The result of a render.
 #[derive(Debug)]
 pub struct Output {
-    /// 成功了。
+    /// Whether it succeeded.
     pub ok: bool,
-    /// 用的是哪一个。
+    /// Which one was used.
     pub tool: Tool,
-    /// 生成的文件。
+    /// The generated file.
     pub result: Option<PathBuf>,
-    /// 错误和警告。
+    /// Errors and warnings.
     pub problems: Vec<Problem>,
-    /// PDF 和 `.qmd` 的对应关系。
+    /// The mapping between the PDF and the `.qmd`.
     pub sync: Option<SyncTex>,
-    /// 文档里的 Python 没有运行，因为用的那一套里没有 Jupyter。
+    /// The document's Python was not run, because the Python in use has no Jupyter.
     pub no_jupyter: bool,
-    /// 没有运行代码，用的是上次的输出。
+    /// No code was run; the previous output was used.
     pub reused: bool,
 }
 
-/// 怎么运行。
+/// How to run.
 pub struct Setup<'a> {
-    /// 运行文档里的代码。
+    /// Run the code in the document.
     pub execute: bool,
-    /// 另外设置的环境变量。
+    /// Extra environment variables.
     pub vars: &'a Vars,
-    /// 用等着的引擎排 PDF；没有就由 Quarto 自己排。
+    /// Typesets the PDF with a standby engine; without one, Quarto typesets it itself.
     pub typesetter: Option<&'a mut Typesetter>,
 }
 
-/// 没能渲染。
+/// Could not render.
 #[derive(Debug)]
 pub enum Failure {
-    /// 两个都没有装。
+    /// Neither is installed.
     NoQuarto,
-    /// 被取消。
+    /// Cancelled.
     Cancelled,
-    /// 渲染 PDF 会覆盖这个手写的 `.tex`，所以没有做。
+    /// Rendering the PDF would overwrite this hand-written `.tex`, so it was not done.
     Overwrites(PathBuf),
-    /// 其他原因。
+    /// Any other reason.
     Io(io::Error),
 }
 
-/// 程序说缺少 Jupyter。
+/// The program said Jupyter is missing.
 pub fn needs_jupyter(console: &str) -> bool {
     [
         "Engine 'jupyter' is registered but its runtime is not available",
         "Jupyter is not available in this Python",
-        // Quarto 1 在 Windows 上这样说，其实找到了 Python，只是里面没有 Jupyter
+        // Quarto 1 says this on Windows when it did find Python, just without Jupyter in it
         "Unable to locate an installed version of Python 3",
     ]
     .iter()
     .any(|text| console.contains(text))
 }
 
-/// 启动 Quarto 时另外设置的环境变量，让它用项目的 Python 和 R。
+/// Extra environment variables for starting Quarto, so that it uses the project's Python and R.
 pub type Vars = HashMap<String, String>;
 
-/// 刚运行过代码，输出还没有记下来。
+/// Code was just run, and the output hasn't been recorded yet.
 pub(crate) struct Pending {
     input: PathBuf,
-    /// 当时的源码。
+    /// The source at that time.
     text: String,
     to: String,
     vars: Vars,
     key: Value,
-    /// 运行代码得到的 `.tex`。
+    /// The `.tex` produced by running the code.
     tex: Vec<u8>,
 }
 
-/// 渲染一个文件，或者整个项目文件夹。`to` 是指定的格式。
+/// Renders a file or a whole project folder. `to` is the requested format.
 pub fn run(input: &Path, to: Option<&str>, setup: Setup, cancel: &Cancel) -> Result<Output, Failure> {
     let Setup { execute, vars, mut typesetter } = setup;
     let Some(to) = to.filter(|to| pdf::is_pdf(to) && input.is_file()) else {
@@ -125,7 +125,7 @@ pub fn run(input: &Path, to: Option<&str>, setup: Setup, cancel: &Cancel) -> Res
         typesetter.record = Some(record);
         let output = make(input, to, false, vars, Some(typesetter), hook.as_ref(), cancel);
         typesetter.record = None;
-        // 我们的过滤器说对不上，或者说不清导言区该怎么补
+        // Our filter reported a mismatch, or couldn't tell how to complete the preamble
         let wrong = |output: &Output| {
             typesetter.broken || !output.ok && output.problems.iter().any(|p| p.message.contains("overglyph: "))
         };
@@ -148,7 +148,7 @@ pub fn run(input: &Path, to: Option<&str>, setup: Setup, cancel: &Cancel) -> Res
     Ok(output)
 }
 
-/// 这份文档里的代码以前运行过，现在渲染不用再运行。
+/// The code in this document has been run before, so rendering it now doesn't need to run it again.
 pub fn remembers(input: &Path, text: &str, to: &str, vars: &Vars) -> bool {
     let known = || {
         let record = Record::load(&engine::job(&pdf::tex_file(input, to), None)?.folder())?;
@@ -158,8 +158,9 @@ pub fn remembers(input: &Path, text: &str, to: &str, vars: &Vars) -> bool {
 }
 
 impl Typesetter {
-    /// 缺宏包时，q2 看到的不是 TinyTeX 的文件夹，就不肯自动安装。不用替身再来一次，它会装上。
-    /// 装不上的，同样的问题不再重试。
+    /// When a package is missing, q2 refuses to install it automatically because what it sees is not the TinyTeX
+    /// folder. Running once more without the stand-in lets it install the package. If that fails, the same problem is
+    /// not retried.
     fn should_install(&mut self, ok: bool, problems: &[Problem]) -> bool {
         let refused = |p: &&Problem| p.message.contains("automatic installation disabled");
         let missing = problems.iter().find(refused).filter(|_| !ok).map(|p| p.message.clone());
@@ -167,7 +168,7 @@ impl Typesetter {
         if ok || missing.is_some() {
             self.missing = missing;
         }
-        // 填回去的自己补不了导言区，要重新运行代码
+        // A filled-in document can't complete the preamble by itself; the code must be run again
         let filling = self.record.is_some();
         self.broken |= new && filling;
         if new && filling {
@@ -176,7 +177,8 @@ impl Typesetter {
         new && !filling
     }
 
-    /// 刚运行过代码的话，把输出记下来，下次不用再运行。结果已经给用户看了，这个可以慢慢做。
+    /// If code was just run, records the output so that it needn't run next time. The user already has the result, so
+    /// this can take its time.
     pub fn learn(&mut self, cancel: &Cancel) {
         if let Some(pending) = self.pending.take() {
             let mut step = "the document without its code";
@@ -191,7 +193,7 @@ impl Typesetter {
         let out = engine::job(&pdf::tex_file(&input, &to), None)?.folder();
         let same = || std::fs::read_to_string(&input).is_ok_and(|now| now == text);
         let stop = Hook::dump(&out, "stop").ok()?;
-        // 写出来就会停下，所以总是失败
+        // It stops once the file is written, so it always fails
         make(&input, &to, false, &vars, None, Some(&stop), cancel).ok().filter(|_| same())?;
         let read = |name: &str| std::fs::read_to_string(out.join(name)).ok();
         *step = "matching the code with its output";
@@ -207,7 +209,7 @@ impl Typesetter {
     }
 }
 
-/// 做 PDF，顺便得到对应关系。
+/// Makes the PDF, and the mapping along with it.
 fn make(
     input: &Path,
     to: &str,
@@ -223,7 +225,7 @@ fn make(
     }
     let typesetter = &RefCell::new(typesetter);
     let before = tex.exists();
-    // Quarto 会把旁边同名的 `.tex` 覆盖，再删掉
+    // Quarto overwrites a `.tex` of the same name next to it, then deletes it
     if before && !pdf::generated(&tex) {
         return Err(Failure::Overwrites(tex));
     }
@@ -246,7 +248,7 @@ fn make(
         let sync = if output.ok { pdf::sync(input, &tex) } else { None };
         Output { sync, ..output }
     });
-    // 这两个是为了对应关系才留下的
+    // These two are only kept for the sake of the mapping
     let config = preview::project(input).and_then(|(_, config)| std::fs::read_to_string(config).ok());
     let kept = [Some(text), config].into_iter().flatten().any(|text| text.contains("keep-tex: true"));
     if !before && !kept {
@@ -259,15 +261,15 @@ fn make(
 const BEFORE: &str = "before.json";
 const AFTER: &str = "after.json";
 
-/// 在 Quarto 里运行我们的过滤器。
+/// Runs our filter inside Quarto.
 struct Hook {
     filter: PathBuf,
     mode: &'static str,
     from: PathBuf,
     to: PathBuf,
-    /// 换成这个文件里的文字。
+    /// Replace the text with that of this file.
     text: Option<PathBuf>,
-    /// 排出来的放这里，不动文档旁边的 PDF。从文档的文件夹算起。
+    /// Put the typeset output here and leave the PDF next to the document alone. Relative to the document's folder.
     aside: Option<String>,
 }
 
@@ -279,7 +281,7 @@ impl Hook {
         Ok(Self { filter, mode, from: out.join("filling.json"), to: out.join(to), text: None, aside: None })
     }
 
-    /// 导出结构。`stop`：导出就停下，那就是没有运行代码的。
+    /// Exports the structure. `stop`: stop after exporting, which means no code was run.
     fn dump(out: &Path, mode: &'static str) -> io::Result<Self> {
         let hook = Self::new(out, mode, if mode == "stop" { BEFORE } else { AFTER })?;
         match std::fs::remove_file(&hook.to) {
@@ -309,12 +311,12 @@ impl Hook {
     }
 }
 
-/// 渲染什么，怎么渲染。
+/// What to render, and how.
 struct Order<'a> {
     input: &'a Path,
     to: Option<&'a str>,
     execute: bool,
-    /// 留下 SyncTeX 和中间的 `.tex`。
+    /// Keep SyncTeX and the intermediate `.tex`.
     sync: bool,
     vars: &'a Vars,
     typesetter: &'a RefCell<Option<&'a mut Typesetter>>,
@@ -323,7 +325,7 @@ struct Order<'a> {
 
 fn attempt(order: &Order, cancel: &Cancel) -> Result<Output, Failure> {
     match render(Tool::Q2, order, cancel) {
-        // 没有装 Python 或 R：至少把文字渲染出来，再说明代码没有运行
+        // Python or R isn't installed: at least render the text, then say the code was not run
         Ok((output, console)) if order.execute && !output.ok && console.contains("runtime is not available") => {
             let mut second = attempt(&Order { execute: false, hook: None, ..*order }, cancel)?;
             let why = output.problems.into_iter().filter(|p| p.level == Level::Error);
@@ -331,12 +333,12 @@ fn attempt(order: &Order, cancel: &Cancel) -> Result<Output, Failure> {
             second.problems.extend(why.map(|p| Problem { level: Level::Warning, ..p }));
             Ok(second)
         }
-        // 这些都发生在运行代码之前，换一个重来不会让代码跑两遍
+        // All of these happen before any code runs, so starting over with the other one won't run the code twice
         Ok((output, console)) if !output.ok && unsupported(&console) => {
             match render(Tool::Quarto1, order, cancel) {
                 Ok((second, _)) if second.ok => Ok(second),
                 Err(Failure::Cancelled) => Err(Failure::Cancelled),
-                // q2 的说明写明了位置，更有用
+                // q2's messages give the location, which is more useful
                 _ => Ok(output),
             }
         }
@@ -346,13 +348,14 @@ fn attempt(order: &Order, cancel: &Cancel) -> Result<Output, Failure> {
     }
 }
 
-/// q2 还不支持这份文档，或者缺少它要的东西。
+/// q2 doesn't support this document yet, or something it needs is missing.
 fn unsupported(console: &str) -> bool {
     ["Parse error", "Pandoc Version Too Old", "Pandoc Not Found", "Unsupported"].iter().any(|t| console.contains(t))
 }
 
-/// 该不该由着 Quarto 用 TinyTeX。两代都会先用它自己装的 TinyTeX，不管 `PATH` 里有什么；
-/// 本机有别的 TeX，就要和编译 LaTeX 时用同一套。文档或项目自己写了用哪个的，不改。
+/// Whether to let Quarto use TinyTeX. Both generations prefer the TinyTeX they installed themselves, whatever is in
+/// `PATH`; if another TeX is installed, it should be the same one used for LaTeX builds. If the document or project
+/// says which to use, leave that alone.
 fn prefers_tinytex(input: &Path) -> bool {
     let engine = || engine::find("lualatex", &tools::path().or_else(|| std::env::var_os("PATH"))?);
     let Some(tex) = tools::place(tools::Tool::Latexmk).or_else(engine) else { return true };
@@ -361,7 +364,7 @@ fn prefers_tinytex(input: &Path) -> bool {
     tools::is_tinytex(&tex) || texts.any(|text| text.is_ok_and(|text| text.contains("latex-tinytex:")))
 }
 
-/// 程序叫什么，前面的找不到就试后面的。
+/// What the program is called; if an earlier name isn't found, the next is tried.
 fn programs(tool: Tool) -> &'static [&'static str] {
     match tool {
         Tool::Q2 => &["q2"],
@@ -387,7 +390,7 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
         let mut command = tools::command(program);
         command.arg("render").current_dir(folder).envs(vars).env("NO_COLOR", "1");
         if let Some(name) = input.file_name().filter(|_| !input.is_dir()) {
-            // 以 - 开头的文件名不能当成选项
+            // A file name starting with - must not be taken for an option
             command.arg(Path::new(".").join(name));
         }
         if !execute {
@@ -396,7 +399,7 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
         if let Some(to) = to {
             command.args(["--to", to]);
         }
-        // Quarto 1 不运行代码时也要启动 R，而且分不出哪些是代码，所以用不上
+        // Quarto 1 starts R even when no code is run, and it can't tell which parts are code, so this is no use there
         if let Some(hook) = hook.filter(|_| tool == Tool::Q2) {
             hook.add(&mut command);
         }
@@ -408,7 +411,7 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
         }
         if sync {
             command.args(["-M", "keep-tex:true"]);
-            // 加在文档自己写的后面；q2 要放在 `--` 后面
+            // Added after the document's own; for q2 it must come after `--`
             match tool {
                 Tool::Q2 => command.args(["--", "--pdf-engine-opt", "-synctex=1"]),
                 Tool::Quarto1 => command.arg("--pdf-engine-opt=-synctex=1"),
@@ -426,7 +429,7 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
     let console = plain(&String::from_utf8_lossy(&console));
     let mut problems = parse(&console, folder);
     if !ok && !problems.iter().any(|p| p.level == Level::Error) {
-        // Quarto 1 出错时后面跟着很长的调用记录
+        // Quarto 1 errors are followed by a long stack trace
         let lines: Vec<_> = console
             .lines()
             .map(str::trim_end)
@@ -440,7 +443,7 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
     Ok((Output { ok, tool, result, problems, sync: None, no_jupyter, reused: false }, console))
 }
 
-/// 去掉终端颜色。
+/// Strips terminal colors.
 fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
@@ -456,7 +459,7 @@ fn plain(text: &str) -> String {
     out
 }
 
-/// 生成的文件在哪里。Quarto 1 会说；q2 只在项目里说输出文件夹。
+/// Where the generated file is. Quarto 1 says so; q2 only names the output folder, and only in projects.
 fn find_result(input: &Path, to: Option<&str>, folder: &Path, console: &str, started: SystemTime) -> Option<PathBuf> {
     let said = console.lines().rev().find_map(|l| l.trim().strip_prefix("Output created: "));
     if let Some(path) = said.map(|name| overglyph_tex::tidy(folder, name)).filter(|path| path.is_file()) {
@@ -477,7 +480,7 @@ fn find_result(input: &Path, to: Option<&str>, folder: &Path, console: &str, sta
         _ if input.is_dir() => return None,
         _ => input.to_owned(),
     };
-    // 旁边可能有以前留下的别的格式；文件系统的时间可能只精确到秒
+    // Other formats may be left over next to it; file system times may only be accurate to the second
     let fresh = |path: &PathBuf| {
         let time = path.metadata().and_then(|m| m.modified()).ok();
         time.is_some_and(|time| time + Duration::from_secs(2) >= started)
@@ -486,12 +489,13 @@ fn find_result(input: &Path, to: Option<&str>, folder: &Path, console: &str, sta
     wanted.iter().chain(&FORMATS).map(|format| base.with_extension(format)).find(fresh)
 }
 
-/// 从输出里找问题：说明在 `Error` 或 `Warning` 开头的一行，位置在后面的 `╭─[ 文件:行:列 ]`。
+/// Finds problems in the output: the message is on a line starting with `Error` or `Warning`, and the location follows
+/// in `╭─[ file:line:column ]`.
 fn parse(console: &str, folder: &Path) -> Vec<Problem> {
     let mut found: Vec<Problem> = vec![];
     let mut open = false;
     for line in console.lines() {
-        // 第一遍扫描的错误前面还有一段话
+        // Errors from the first scan have some text in front of them
         let start = ["Error", "ERROR", "Warning", "WARN"].iter().filter_map(|w| line.find(w)).min();
         let start = start.filter(|&i| i == 0 || line[..i].starts_with("warning: "));
         if let Some(i) = start {
@@ -517,7 +521,8 @@ fn parse(console: &str, folder: &Path) -> Vec<Problem> {
             last.message.push_str(line);
         }
     }
-    // LaTeX 的一条警告有好几行，q2 把每一行当成一条，后面的都以 `(宏包)` 开头
+    // A LaTeX warning can span several lines; q2 treats each line as its own warning, the later ones all starting with
+    // `(package)`
     let mut joined: Vec<Problem> = vec![];
     for problem in found {
         let rest = problem.message.strip_prefix("LaTeX warning\n(").and_then(|text| text.split_once(')'));
@@ -529,7 +534,7 @@ fn parse(console: &str, folder: &Path) -> Vec<Problem> {
             _ => joined.push(problem),
         }
     }
-    // 同一个错误会说两遍
+    // The same error is reported twice
     let mut seen: Vec<Problem> = vec![];
     for problem in joined {
         if !seen.contains(&problem) {
@@ -628,7 +633,7 @@ pandoc reported 3.1
         assert!(render(&page).result.unwrap().ends_with("p/out/docs/b.html"));
         assert!(render(&dir.path().join("p")).result.unwrap().ends_with("p/out/index.html"));
 
-        // q2 不支持的写法
+        // Syntax q2 doesn't support
         let strict = file("m.qmd", "a\n\n\\newcommand{\\R}{\\mathbb{R}}\n\nb\n");
         let output = render(&strict);
         if has("quarto") {
@@ -658,7 +663,7 @@ pandoc reported 3.1
             assert!(output.ok, "{:?}", output.problems);
             assert!(output.result.as_ref().is_some_and(|path| path.ends_with("a b.pdf")), "{:?}", output.result);
             let sync = output.sync.expect("没有对应关系");
-            // 页码也会算作某一行的
+            // Page numbers are attributed to some line as well
             let lines = [5, 7, 10, 13].map(|line| {
                 let mut spots = sync.lines(&one, line..=line);
                 spots.retain(|spot| spot.y < 600.);
@@ -671,14 +676,14 @@ pandoc reported 3.1
             assert!(!folder.join("a-b.tex").exists() && !folder.join("a-b.synctex.gz").exists());
         };
         check(dir.path());
-        // 在项目里，结果放在别的文件夹
+        // In a project the result goes in a different folder
         let project = dir.path().join("p");
         std::fs::create_dir(&project).unwrap();
         std::fs::write(project.join("_quarto.yml"), "project:\n  output-dir: out\n").unwrap();
         check(&project);
         assert!(project.join("out/a b.pdf").is_file());
 
-        // 手写的 `.tex` 不能丢
+        // A hand-written `.tex` must not be lost
         let tex = dir.path().join("a-b.tex");
         std::fs::write(&tex, "mine").unwrap();
         assert!(matches!(render(&dir.path().join("a b.qmd")), Err(Failure::Overwrites(path)) if path == tex));

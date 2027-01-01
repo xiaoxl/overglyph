@@ -1,6 +1,7 @@
-//! 读写用户的文档：识别编码和换行，按原样写回；发现文件被别的程序改过。
+//! Reads and writes the user's documents: detects encoding and line endings, writes them back the same way, and notices
+//! when another program changed a file.
 //!
-//! 内存里的文本一律是 UTF-8、`\n` 换行，保存时再换回文件原来的写法。
+//! Text in memory is always UTF-8 with `\n` line endings; saving converts it back to how the file was written.
 
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -11,25 +12,25 @@ use std::time::SystemTime;
 use encoding_rs::GB18030;
 use serde::{Deserialize, Serialize};
 
-/// 超过这个大小就不打开：编辑器会很慢，多半也不是文档。
+/// Files larger than this are not opened: the editor would be slow, and it is most likely not a document.
 pub const MAX_BYTES: u64 = 64 << 20;
 
 const BOM: &[u8] = b"\xef\xbb\xbf";
 
-/// 文件的编码。
+/// A file's encoding.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Encoding {
-    /// UTF-8，没有 BOM。
+    /// UTF-8 without a BOM.
     #[default]
     Utf8,
-    /// 开头带 BOM 的 UTF-8。
+    /// UTF-8 with a BOM at the start.
     Utf8Bom,
-    /// GBK。实际按它的超集 GB18030 读写，所以什么字都存得进去。
+    /// GBK. It is actually read and written as its superset GB18030, so any character can be saved.
     Gbk,
 }
 
 impl Encoding {
-    /// 显示给用户的名字。
+    /// The name shown to the user.
     pub fn name(self) -> &'static str {
         match self {
             Encoding::Utf8 => "UTF-8",
@@ -39,28 +40,28 @@ impl Encoding {
     }
 }
 
-/// 文件在磁盘上的写法。
+/// How a file is written on disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Format {
-    /// 编码。
+    /// The encoding.
     pub encoding: Encoding,
-    /// 换行是不是 `\r\n`。
+    /// Whether line endings are `\r\n`.
     pub crlf: bool,
 }
 
 impl Default for Format {
-    /// 新文件：UTF-8，换行按系统习惯。
+    /// A new file: UTF-8, with the system's usual line endings.
     fn default() -> Self {
         Format { encoding: Encoding::Utf8, crlf: cfg!(windows) }
     }
 }
 
-/// 上次读写时文件的样子，用来判断后来有没有被改过。
+/// What the file looked like when last read or written, used to tell whether it was changed since.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stamp {
     len: u64,
     hash: u64,
-    /// 只是为了少读一次文件，不写进恢复文件。
+    /// Only saves reading the file once more, so it is not written to the recovery file.
     #[serde(skip)]
     modified: Option<SystemTime>,
 }
@@ -71,34 +72,35 @@ impl Stamp {
     }
 }
 
-/// 恢复文件里也会存这个值；换了 Rust 版本算法可能变，最坏的结果是多问用户一次，不会丢内容。
+/// This value is also stored in the recovery file; the algorithm may change with the Rust version, and the worst
+/// outcome is asking the user once more, never losing content.
 fn hash(bytes: &[u8]) -> u64 {
     let mut h = DefaultHasher::new();
     bytes.hash(&mut h);
     h.finish()
 }
 
-/// 读到的文件。
+/// A file that was read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Loaded {
-    /// 内容，`\n` 换行。
+    /// The content, with `\n` line endings.
     pub text: String,
-    /// 原来的编码和换行。
+    /// The original encoding and line endings.
     pub format: Format,
-    /// 读的时候文件的样子。
+    /// What the file looked like when it was read.
     pub stamp: Stamp,
-    /// 两种换行混用。保存时会统一成较多的那种，应该告诉用户。
+    /// Both kinds of line endings are mixed. Saving unifies them to the more common one, so the user should be told.
     pub mixed_newlines: bool,
 }
 
-/// 文件为什么打不开。
+/// Why a file can't be opened.
 #[derive(Debug)]
 pub enum LoadError {
-    /// 读不了。
+    /// Can't be read.
     Io(io::Error),
-    /// 超过 [`MAX_BYTES`]。
+    /// Larger than [`MAX_BYTES`].
     TooLarge,
-    /// 不是文本，或者编码不认识。硬要打开的话，保存时会弄坏文件。
+    /// Not text, or an unknown encoding. If it were opened anyway, saving would damage the file.
     NotText,
 }
 
@@ -114,9 +116,9 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-/// 读一个文件。
+/// Reads a file.
 pub fn load(path: &Path) -> Result<Loaded, LoadError> {
-    // 先记时间再读：读的途中被改的话，下次检查会发现时间不同。
+    // Record the time before reading: if the file is changed during the read, the next check notices a different time.
     let meta = std::fs::metadata(path).map_err(LoadError::Io)?;
     if meta.len() > MAX_BYTES {
         return Err(LoadError::TooLarge);
@@ -135,7 +137,7 @@ pub fn load(path: &Path) -> Result<Loaded, LoadError> {
     })
 }
 
-/// 不在磁盘上的内容，例如以前的版本。换行统一成 `\n`；不是文本时是 `None`。
+/// Content that is not on disk, such as an earlier version. Line endings become `\n`; `None` when it is not text.
 pub fn text(bytes: &[u8]) -> Option<String> {
     (bytes.len() as u64 <= MAX_BYTES).then(|| decode(bytes))?.map(|(text, _)| text.replace("\r\n", "\n"))
 }
@@ -150,7 +152,8 @@ fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
     if let Ok(text) = std::str::from_utf8(bytes) {
         return Some((text.to_owned(), Encoding::Utf8));
     }
-    // 很多别的编码也能“解码”成一串乱字，所以还要求写回去和原来一个字节都不差。
+    // Many other encodings can also be "decoded" into garbage, so writing it back must also give exactly the same
+    // bytes.
     let (text, bad) = GB18030.decode_without_bom_handling(bytes);
     (!bad && *GB18030.encode(&text).0 == *bytes).then(|| (text.into_owned(), Encoding::Gbk))
 }
@@ -164,7 +167,7 @@ fn encode(text: &str, format: Format) -> Vec<u8> {
     }
 }
 
-/// 保存。中途失败时原来的文件不受影响。
+/// Saves. If it fails midway, the original file is not affected.
 pub fn save(path: &Path, text: &str, format: Format) -> io::Result<Stamp> {
     let bytes = encode(text, format);
     host::files::write_atomic(path, &bytes)?;
@@ -172,18 +175,18 @@ pub fn save(path: &Path, text: &str, format: Format) -> io::Result<Stamp> {
     Ok(Stamp::new(&bytes, modified))
 }
 
-/// 文件和上次读写时相比。
+/// The file compared with when it was last read or written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
-    /// 没有变。
+    /// Unchanged.
     Same,
-    /// 内容变了。
+    /// The content changed.
     Modified,
-    /// 文件不在了。
+    /// The file is gone.
     Deleted,
 }
 
-/// 文件有没有被别的程序改过。只改了时间、内容没变，算没有变。
+/// Whether another program changed the file. If only the time changed and not the content, it counts as unchanged.
 pub fn changed(path: &Path, stamp: &Stamp) -> io::Result<Change> {
     let meta = match std::fs::metadata(path) {
         Ok(m) => m,
@@ -269,7 +272,7 @@ mod tests {
         let stamp = save(&path, "one", Format::default()).unwrap();
         assert_eq!(changed(&path, &stamp).unwrap(), Change::Same);
 
-        // 恢复文件里没有时间，要靠内容判断
+        // The recovery file has no time, so the content has to decide
         let old = Stamp { modified: None, ..stamp };
         assert_eq!(changed(&path, &old).unwrap(), Change::Same);
         std::fs::write(&path, "two").unwrap();

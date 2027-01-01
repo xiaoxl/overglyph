@@ -1,4 +1,4 @@
-//! 语法高亮：界面库自带的语法之外，加上 LaTeX 和 Quarto，并给 Markdown 的公式上色。
+//! Syntax highlighting: adds LaTeX and Quarto to the UI library's built-in grammars, and colors the math in Markdown.
 
 use gpui_kit::component::highlighter::{LanguageConfig, LanguageRegistry};
 use gpui_kit::component::input::language_config::LanguageConfig as Rules;
@@ -24,8 +24,9 @@ const LATEX: &str = r#"
 [(path) (uri)] @link_uri
 "#;
 
-/// Quarto 代码块写成 ```` ```{python} ````，语法树里连花括号一起当作语言名，所以按这个名字再登记一次。
-/// 带选项时（`{python echo=false}`）名字在空格处断开，没有右括号。
+/// Quarto code chunks are written ```` ```{python} ````, and the syntax tree takes the language name with the braces
+/// included, so the languages are registered again under those names. With options (`{python echo=false}`) the name
+/// breaks off at the space, without a closing brace.
 const CHUNKS: [(&str, &str); 10] = [
     ("{python}", "python"),
     ("{python", "python"),
@@ -39,7 +40,8 @@ const CHUNKS: [(&str, &str); 10] = [
     ("{ojs}", "javascript"),
 ];
 
-/// 写 LaTeX 时自动补上的右边。长的在前面，`\left(` 才不会只当成 `(`。
+/// Closing halves added automatically when writing LaTeX. Longer ones come first, so that `\left(` is not treated as
+/// just `(`.
 const PAIRS: [(&str, &str); 11] = [
     ("\\left(", "\\right)"),
     ("\\left[", "\\right]"),
@@ -54,15 +56,15 @@ const PAIRS: [(&str, &str); 11] = [
     ("$", "$"),
 ];
 
-/// 自动补右边的规则，启动时调用一次。
+/// The rules for auto-closing pairs; call once at startup.
 pub fn register_pairs(cx: &mut App) {
     let pairs = PAIRS.map(|(open, close)| AutoClosingPair::new(open, close));
-    // 在 `$|$` 里面也要能补
+    // Closing should also work inside `$|$`
     let rules = Rules::default().auto_closing_pairs(pairs).auto_close_before(";:.,=}])>$\\");
     set_language_config("latex", rules, cx);
 }
 
-/// 登记我们自己的语法，启动时调用一次。
+/// Registers our own grammars; call once at startup.
 pub fn register() {
     let registry = LanguageRegistry::singleton();
     let latex = LanguageConfig::new("latex", codebook_tree_sitter_latex::LANGUAGE.into(), vec![], LATEX, "", "");
@@ -104,7 +106,7 @@ mod tests {
         }
     }
 
-    /// `needle` 这段文字用了哪种样式的颜色；和正文一样时是 `None`。
+    /// Whether any part of `needle` has a color of its own.
     fn styled(text: &str, language: Language, needle: &str) -> bool {
         register();
         let rope = Rope::from(text);

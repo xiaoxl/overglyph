@@ -1,4 +1,4 @@
-//! 依次测量各个项目，写成 `phase0-report/report.md`。
+//! Measures each item in turn and writes `phase0-report/report.md`.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::time::Duration;
 pub const WEB_ENV: &str = "GPUI_DISABLE_DIRECT_COMPOSITION";
 const MARK: &str = "@@";
 
-/// 一个有数字的结果。`limit` 是通过条件（不超过）。
+/// A result with a number. `limit` is the condition for passing (not exceeding it).
 pub fn row(name: &str, value: f64, unit: &str, limit: Option<f64>) {
     let verdict = match limit {
         Some(l) if value <= l => format!("≤ {l} {unit} | 通过"),
@@ -81,7 +81,7 @@ fn tail(s: &str) -> String {
     lines[lines.len().saturating_sub(20)..].join("\n")
 }
 
-/// 运行一个程序，超时就结束它。
+/// Runs a program and kills it on timeout.
 fn exec(c: &mut Command, limit: Duration) -> Result<Output, String> {
     use std::io::Read;
     let mut child = c
@@ -164,7 +164,7 @@ $$
 - 汉字正常显示
 "#;
 
-/// 用本机的 TeX 编译中文样例：优先 LuaLaTeX，没有或者失败再试 XeLaTeX。
+/// Builds the Chinese sample with the local TeX: LuaLaTeX first, then XeLaTeX if it is missing or fails.
 fn chinese_pdf(r: &mut Report) -> Option<PathBuf> {
     r.section("本机 TeX 编译中文论文");
     let body: String = (1..=10).map(|n| TEX_PAGE.replace("NUM", &n.to_string())).collect();
@@ -177,16 +177,17 @@ fn chinese_pdf(r: &mut Report) -> Option<PathBuf> {
     None
 }
 
-/// 编译两次（目录要两次才对），报告每次的时间。
+/// Builds twice (the table of contents needs two passes to be right) and reports the time of each.
 fn compile(r: &mut Report, engine: &str) -> bool {
-    // 上次留下的辅助文件会影响结果，换引擎时还可能出错。
+    // Auxiliary files left from last time affect the result, and can even cause errors when switching engines.
     for ext in ["aux", "out", "toc", "pdf"] {
         let _ = std::fs::remove_file(r.dir.join("paper").with_extension(ext));
     }
     let args = ["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", "paper.tex"];
     for round in 1..=2 {
         let t = std::time::Instant::now();
-        // 第一次可能要建字体缓存，MiKTeX 还可能要下载宏包，多等一会。
+        // The first run may have to build the font cache, and MiKTeX may also have to download packages, so wait a bit
+        // longer.
         match exec(Command::new(engine).args(args).current_dir(&r.dir), Duration::from_secs(900)) {
             Ok(o) if o.ok => r.line(&format!("- {engine} 第 {round} 次：{:.1} 秒", t.elapsed().as_secs_f64())),
             Ok(o) => {
@@ -202,7 +203,7 @@ fn compile(r: &mut Report, engine: &str) -> bool {
     true
 }
 
-/// 用 q2 渲染幻灯片和 PDF，返回幻灯片。
+/// Renders slides and a PDF with q2, and returns the slides.
 fn quarto(r: &mut Report) -> Option<PathBuf> {
     r.section("q2");
     match exec(Command::new("pandoc").arg("--version"), Duration::from_secs(30)) {

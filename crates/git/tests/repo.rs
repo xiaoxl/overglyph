@@ -1,4 +1,4 @@
-//! 用本机的 Git 走一遍：新建、提交、推送、拉取、合并。没有装 Git 时跳过。
+//! Runs through everything with the installed Git: init, commit, push, pull and merge. Skipped if Git is not installed.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,7 +16,7 @@ fn has_git() -> bool {
     found
 }
 
-/// git 会当成通配符的名字；Windows 的文件名里不能有星号。
+/// A name Git would treat as a wildcard; file names on Windows cannot contain an asterisk.
 const ODD: &str = if cfg!(windows) { "[x] [ab].txt" } else { "[x]*.txt" };
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -25,7 +25,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-/// 只在这个仓库里设好名字，不受本机设置的影响。
+/// Sets the name in this repository only, so that the machine's settings don't matter.
 fn prepare(repo: &Repo) {
     for (name, value) in [
         ("user.name", "测试"),
@@ -90,7 +90,7 @@ fn commits_only_what_is_chosen() {
     assert_eq!(changes(&repo), [(ODD.into(), Change::Added)]);
     commit_all(&repo, "二");
 
-    // 改、删、改名，以及别人在终端里暂存过的
+    // Modify, delete, rename, and something someone staged in a terminal
     write(&repo, "main.tex", "\\documentclass{book}\n");
     std::fs::remove_file(repo.root.join("图 1.txt")).unwrap();
     git(&repo.root, &["mv", ODD, "y.txt"]);
@@ -161,7 +161,7 @@ fn shares_with_a_remote() {
     a.push(&status(&a), &cancel).unwrap();
     assert_eq!(status(&a).upstream.as_deref(), Some("origin/main"));
 
-    // 各自新建的仓库，没有共同的历史
+    // Repositories created separately, with no history in common
     write(&b, "b.txt", "b\n");
     commit_all(&b, "b1");
     b.connect(bare.to_str().unwrap(), &cancel).unwrap();
@@ -171,12 +171,12 @@ fn shares_with_a_remote() {
     assert_eq!((read(&b, "x.txt"), status(&b).ahead), ("一\n".into(), 2));
     b.push(&status(&b), &cancel).unwrap();
 
-    // 只有远程有新的
+    // Only the remote has something new
     assert!(pull(&a, false).unwrap());
     assert!(!pull(&a, false).unwrap());
     assert_eq!(read(&a, "b.txt"), "b\n");
 
-    // 空的仓库直接拿到远程的内容
+    // An empty repository simply takes the remote's contents
     let c = dir.path().join("c");
     std::fs::create_dir(&c).unwrap();
     let c = init(&c, Kind::Folder, &cancel).unwrap();
@@ -186,7 +186,7 @@ fn shares_with_a_remote() {
     assert!(pull(&c, false).unwrap());
     assert!(c.root.join("x.txt").exists() && status(&c).files.is_empty());
 
-    // 两边改了同一行
+    // Both sides changed the same line
     write(&a, "x.txt", "甲\n");
     commit_all(&a, "a2");
     a.push(&status(&a), &cancel).unwrap();

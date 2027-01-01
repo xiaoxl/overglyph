@@ -1,4 +1,5 @@
-//! 编译的错误标在正文的哪里。编译以后正文还会改，标记要跟着走；那一行自己改了，就当作在修，不再标。
+//! Where build errors are marked in the text. The text keeps changing after the build, and the marks have to follow;
+//! once the line itself changes, it counts as being fixed and is no longer marked.
 
 use std::ops::Range;
 
@@ -6,12 +7,12 @@ use gpui_kit::component::RopeExt as _;
 use gpui_kit::component::highlighter::{Diagnostic, DiagnosticSeverity};
 use gpui_kit::component::input::Rope;
 
-/// 正文里的一个错误。
+/// An error in the text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fault {
-    /// 第几行，从 0 开始。
+    /// The line number, from 0.
     line: usize,
-    /// 那一行当时写着什么。
+    /// What the line said at the time.
     text: String,
     message: String,
 }
@@ -21,7 +22,8 @@ fn line_text(text: &Rope, line: usize) -> Option<String> {
 }
 
 impl Fault {
-    /// 日志说错误在第 `line` 行（从 1 开始）。公式没有封口时说的常常是后面的空行，那就往上找。
+    /// The log says the error is on line `line` (from 1). For an unclosed formula that is often the blank line after
+    /// it, so search upwards.
     pub fn new(text: &Rope, line: usize, message: String) -> Option<Fault> {
         let last = line.checked_sub(1)?.min(text.lines_len().checked_sub(1)?);
         let found = (0..=last).rev().filter_map(|line| Some((line, line_text(text, line)?)));
@@ -29,7 +31,7 @@ impl Fault {
         Some(Fault { line, text, message })
     }
 
-    /// 正文改了，多了 `more` 行。还找得到就跟过去。
+    /// The text changed and has `more` more lines. Follows the line if it can still be found.
     pub fn follow(&mut self, text: &Rope, more: isize) -> bool {
         let moved = self.line.saturating_add_signed(more);
         let found = [self.line, moved].into_iter().find(|line| line_text(text, *line).as_ref() == Some(&self.text));
@@ -37,7 +39,8 @@ impl Fault {
         found.is_some()
     }
 
-    /// 标这一行里的哪些字节。日志在最后抄了出错的那几个字，找得到就只标它。
+    /// Which bytes of the line to mark. The log ends with a copy of the text that caused the error; if it can be found,
+    /// only that is marked.
     fn part(&self) -> Range<usize> {
         let quoted = match self.message.starts_with("Undefined control sequence") {
             true => self.message.rfind('\\').map(|at| self.message[at..].trim()),
@@ -51,13 +54,13 @@ impl Fault {
     }
 }
 
-/// 说明会当成 Markdown 显示，里面的符号要照原样。
+/// The message is displayed as Markdown, but symbols in it have to appear as they are.
 fn plain(message: &str) -> String {
     let escape = |c: char| c.is_ascii_punctuation().then_some('\\').into_iter().chain([c]);
     message.chars().flat_map(escape).collect()
 }
 
-/// 画在编辑器里的样子，一行一处。
+/// How they look in the editor, one mark per line.
 pub fn marks<'a>(faults: impl Iterator<Item = &'a Fault>, text: &Rope) -> Vec<Diagnostic> {
     let mut faults: Vec<_> = faults.collect();
     faults.sort_by_key(|fault| fault.line);

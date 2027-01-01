@@ -1,7 +1,8 @@
-//! 界面文字：中文和英文。
+//! UI texts in Chinese and English.
 //!
-//! 文字写在 `lang/zh.toml` 和 `lang/en.toml`，编译时生成枚举 [`Msg`]。ID 写错、漏翻译、占位符对不上都编译不过，
-//! 所以运行时没有“缺文字”这种情况，取一条文字就是取一次数组下标。
+//! The texts are in `lang/zh.toml` and `lang/en.toml`, and the enum [`Msg`] is generated at compile time. A mistyped
+//! id, a missing translation or a mismatched placeholder does not compile, so a text can never be missing at run time,
+//! and getting one is a single array lookup.
 //!
 //! ```
 //! use i18n::{Lang, Msg, fill, set_lang, t};
@@ -11,28 +12,28 @@
 //! assert_eq!(fill(t(Msg::StatusPosition), &[("line", &3), ("column", &7)]), "Ln 3, Col 7");
 //! ```
 //!
-//! 改自 bg-kit 的 `bg_i18n`（xiaoxl/bg-kit 2d7a6c8）；只留下我们需要的部分。
+//! Adapted from `bg_i18n` in bg-kit (xiaoxl/bg-kit 2d7a6c8); only the parts we need are kept.
 
 use std::fmt::{Display, Write as _};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 include!(concat!(env!("OUT_DIR"), "/msg.rs"));
 
-/// 界面语言。
+/// The UI language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Lang {
-    /// 简体中文。
+    /// Simplified Chinese.
     Zh = 0,
-    /// 英文。
+    /// English.
     En = 1,
 }
 
 impl Lang {
-    /// 全部语言，按语言菜单里的顺序。
+    /// All languages, in the order of the language menu.
     pub const ALL: [Lang; 2] = [Lang::Zh, Lang::En];
 
-    /// 记在设置里的代码。
+    /// The code stored in the settings.
     pub const fn code(self) -> &'static str {
         match self {
             Lang::Zh => "zh",
@@ -40,7 +41,7 @@ impl Lang {
         }
     }
 
-    /// 语言菜单里显示的名字，用这种语言自己写。
+    /// The name shown in the language menu, written in the language itself.
     pub const fn name(self) -> &'static str {
         match self {
             Lang::Zh => "简体中文",
@@ -48,7 +49,8 @@ impl Lang {
         }
     }
 
-    /// 从设置或系统的语言代码认出语言。只看第一段：`zh-CN`、`zh_Hant` 都是中文；不支持的语言用英文。
+    /// Recognizes a language from a code in the settings or from the system. Only the first part counts: `zh-CN` and
+    /// `zh_Hant` are both Chinese; unsupported languages become English.
     pub fn from_code(code: &str) -> Lang {
         let family = code.split(['-', '_', '.']).next().unwrap_or_default();
         if family.eq_ignore_ascii_case("zh") { Lang::Zh } else { Lang::En }
@@ -57,23 +59,23 @@ impl Lang {
 
 static CURRENT: AtomicU8 = AtomicU8::new(Lang::Zh as u8);
 
-/// 当前的界面语言。
+/// Returns the current UI language.
 pub fn lang() -> Lang {
     if CURRENT.load(Ordering::Relaxed) == Lang::En as u8 { Lang::En } else { Lang::Zh }
 }
 
-/// 切换界面语言。调用方负责重画窗口。
+/// Switches the UI language. The caller has to redraw the windows.
 pub fn set_lang(lang: Lang) {
     CURRENT.store(lang as u8, Ordering::Relaxed);
 }
 
-/// 一条文字，用当前语言。
+/// Returns a text in the current language.
 pub fn t(msg: Msg) -> &'static str {
     msg.text(lang())
 }
 
 impl Msg {
-    /// 这条文字在某种语言里的写法。
+    /// Returns this text in the given language.
     pub fn text(self, lang: Lang) -> &'static str {
         match lang {
             Lang::Zh => ZH[self as usize],
@@ -82,7 +84,8 @@ impl Msg {
     }
 }
 
-/// 把 `{名字}` 换成参数；没有给的参数原样留着，方便发现漏传。
+/// Replaces `{name}` with the arguments; placeholders without an argument stay as they are, so a forgotten one is easy
+/// to notice.
 pub fn fill(template: &str, args: &[(&str, &dyn Display)]) -> String {
     let mut out = String::with_capacity(template.len() + 16);
     let mut rest = template;

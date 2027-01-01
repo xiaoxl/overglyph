@@ -1,6 +1,6 @@
 [package]
 name = "overglyph-terminal"
-description = "找到本机的 R、Python 和命令行，在终端里运行，不依赖界面"
+description = "Finds the installed R, Python and shells and runs them in a terminal, independent of the UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

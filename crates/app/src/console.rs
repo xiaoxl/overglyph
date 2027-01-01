@@ -1,4 +1,4 @@
-//! 终端面板：R、Python 和命令行。
+//! The terminal panel: R, Python and the shell.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -17,64 +17,65 @@ use overglyph_terminal::{Color, CursorShape, Look, Note, Pick, Piece, Screen, Si
 
 use crate::dock::{Panel, Zone};
 
-/// 多久没有动静，就当程序在等输入。刚启动时可能停顿久一点。
+/// How long it has to be quiet before the program counts as waiting for input. It may pause a bit longer right after
+/// starting.
 const QUIET: Duration = Duration::from_millis(300);
 const FIRST_QUIET: Duration = Duration::from_millis(1500);
 
-/// 有输出以后，过多久去看有没有新的图。
+/// How long after output to check for new plots.
 const LOOK: Duration = Duration::from_millis(50);
 
-/// 边上留的空。
+/// Space left at the edges.
 const PADDING: Pixels = px(6.);
 
-/// 面板要窗口做的事。
+/// What the panel asks the window to do.
 pub enum ConsoleEvent {
-    /// 关掉了。
+    /// It was closed.
     Closed,
-    /// 程序正常结束，不用留着了。
+    /// The program ended normally; no need to keep it.
     Done,
-    /// 用户在用它。
+    /// The user is using it.
     Focused,
-    /// 画了新的图，或者改了刚才的。
+    /// New plots were drawn, or the last one was changed.
     Plotted(Vec<Plot>),
 }
 
 enum State {
-    /// 还不知道有多大，或者正在启动。
+    /// The size isn't known yet, or it is starting.
     Starting,
     Running(Terminal),
-    /// 没有启动起来，这是原因。
+    /// It didn't start; this is the reason.
     Failed(String),
-    /// 程序出错结束了；屏幕留着给用户看。
+    /// The program ended with an error; the screen is kept for the user to see.
     Ended(Terminal),
 }
 
-/// 画出来的格子。
+/// The cells as drawn.
 #[derive(Clone, Copy)]
 struct Grid {
     origin: Point<Pixels>,
     cell: Size<Pixels>,
 }
 
-/// 一个终端标签。
+/// A terminal tab.
 pub struct Console {
     focus: FocusHandle,
     program: Program,
     folder: PathBuf,
     state: State,
-    /// 启动以前就要运行的代码。
+    /// Code to run that came in before the start.
     early: Vec<String>,
-    /// 项目换了环境，重新启动以后用这个。
+    /// The project switched environments; use this one after a restart.
     next: Option<Program>,
     cells: Option<Cells>,
     grid: Option<Grid>,
-    /// 输入法正在拼的字。
+    /// The text being composed by the input method.
     marked: String,
     selecting: bool,
-    /// 触摸板一次滚不到一行，攒着。
+    /// A touchpad scrolls less than a line at a time; this adds it up.
     scrolled: f32,
     settled: bool,
-    /// 程序画的图放在哪里。
+    /// Where the program's plots go.
     plots: Option<Plots>,
     looking: Option<Task<()>>,
     waiting: Task<()>,
@@ -84,7 +85,7 @@ pub struct Console {
 
 impl EventEmitter<ConsoleEvent> for Console {}
 
-/// 256 色里的前 16 个。和 VS Code 一样。
+/// The first 16 of the 256 colors. Same as VS Code.
 const DARK: [u32; 16] = [
     0x000000, 0xcd3131, 0x0dbc79, 0xe5e510, 0x2472c8, 0xbc3fbc, 0x11a8cd, 0xe5e5e5, 0x666666, 0xf14c4c, 0x23d18b,
     0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xe5e5e5,
@@ -94,7 +95,7 @@ const LIGHT: [u32; 16] = [
     0xb5ba00, 0x0451a5, 0xbc05bc, 0x0598bc, 0xa5a5a5,
 ];
 
-/// 环境换了以后，哪些不一样才算换了：R 的控制台不管 Python 换成了什么。
+/// What has to differ for an environment change to count: an R console doesn't care which Python is used now.
 fn identity(program: &Program) -> (Option<&std::path::Path>, Option<&String>, Option<&String>) {
     let var = |name| program.env.get(name);
     match program.kind {
@@ -129,12 +130,13 @@ fn look(cx: &App) -> Look {
 }
 
 impl Console {
-    /// 建一个标签；画出来、知道有多大以后才启动程序。
+    /// Creates a tab; the program only starts once it has been drawn and its size is known.
     pub fn new(program: Program, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         let this = cx.weak_entity();
         let subscriptions = vec![
-            // 比程序的快捷键先看到，因为 Ctrl+W 这些在终端里有自己的意思
+            // Sees keys before the app's shortcuts do, because Ctrl+W and the like have their own meaning in a
+            // terminal.
             cx.intercept_keystrokes(move |event, window, cx| {
                 let used = this.update(cx, |this, cx| {
                     this.focus.is_focused(window) && this.marked.is_empty() && this.key(&event.keystroke, cx)
@@ -170,27 +172,27 @@ impl Console {
         }
     }
 
-    /// 是哪一种程序。
+    /// Which kind of program it is.
     pub fn kind(&self) -> Kind {
         self.program.kind
     }
 
-    /// 在哪个文件夹里。
+    /// Which folder it is in.
     pub fn folder(&self) -> &std::path::Path {
         &self.folder
     }
 
-    /// 还能用，没有结束也没有启动失败。
+    /// Still usable: it has neither ended nor failed to start.
     pub fn alive(&self) -> bool {
         matches!(self.state, State::Starting | State::Running(_))
     }
 
-    /// 项目换了环境，这里还在用旧的。
+    /// The project switched environments and this one still uses the old one.
     pub fn stale(&self) -> bool {
         self.next.is_some()
     }
 
-    /// 屏幕上的文字。
+    /// The text on the screen.
     pub fn text(&self) -> String {
         self.terminal().map(|terminal| terminal.screen().all_text()).unwrap_or_default()
     }
@@ -207,7 +209,7 @@ impl Console {
         let (to, notes) = async_channel::unbounded();
         let start = cx.background_spawn(async move {
             let program = program::prepare(program);
-            // 图存不了的话，控制台照样能用
+            // The console works even if plots can't be saved.
             let mut with_plots = program.clone();
             let plots = Plots::attach(&mut with_plots).ok().flatten();
             let start = Start { program: &with_plots, folder: &folder, size, look };
@@ -224,7 +226,7 @@ impl Console {
                 cx.notify();
                 match started {
                     Ok(mut terminal) => {
-                        // 启动的时候可能又变了大小
+                        // The size may have changed again during the start.
                         this.cells.inspect(|cells| terminal.resize(*cells));
                         this.early.drain(..).for_each(|code| terminal.run(&code));
                         this.state = State::Running(terminal);
@@ -266,12 +268,13 @@ impl Console {
         }
     }
 
-    /// 程序写完图才会显示下一个提示符，所以有输出时看一看就够了，不用一直盯着。
+    /// The program only shows the next prompt after it has written the plot, so checking when there is output is
+    /// enough; no need to keep watching.
     fn look_for_plots(&mut self, cx: &mut Context<Self>) {
         let Some(folder) = self.plots.as_ref().map(Plots::folder).filter(|_| self.looking.is_none()) else { return };
         self.looking = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(LOOK).await;
-            // 从这里开始，再有输出就要再看一次
+            // From here on, new output needs another check.
             let _ = this.update(cx, |this, _| this.looking.take().map(Task::detach));
             let found = cx.background_spawn(async move { plots::take(&folder) }).await;
             if !found.is_empty() {
@@ -280,7 +283,7 @@ impl Console {
         }));
     }
 
-    /// 安静一会儿以后，再试着送排着的代码。
+    /// After a quiet moment, tries again to send the queued code.
     fn wait(&mut self, cx: &mut Context<Self>) {
         let quiet = if self.settled { QUIET } else { FIRST_QUIET };
         self.waiting = cx.spawn(async move |this, cx| {
@@ -298,7 +301,7 @@ impl Console {
         });
     }
 
-    /// 运行一段代码；程序还没有准备好时先排着，已经结束了就重新启动。
+    /// Runs a piece of code; queues it if the program isn't ready yet, and restarts the program if it has ended.
     pub fn run(&mut self, code: &str, cx: &mut Context<Self>) {
         match &mut self.state {
             State::Starting => self.early.push(code.to_owned()),
@@ -330,14 +333,14 @@ impl Console {
         }
     }
 
-    /// 返回这个键有没有用上。没有用上的，是普通的字或者界面的快捷键。
+    /// Returns whether the key was used. Keys that weren't are ordinary text or UI shortcuts.
     fn key(&mut self, stroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         let Modifiers { control, alt, shift, platform, function } = stroke.modifiers;
         let _ = function;
         let key = stroke.key.as_str();
         let primary = if cfg!(target_os = "macos") { platform } else { control };
         match (key, primary && !alt, shift) {
-            // 没有选中时，Ctrl+C 还是停止
+            // Without a selection, Ctrl+C still interrupts.
             ("c", true, _) if self.copy(cx) => return true,
             ("c", true, true) => return true,
             ("v", true, _) => {
@@ -348,8 +351,8 @@ impl Console {
                 self.paste(cx);
                 return true;
             }
-            // 界面的：缩放、设置、切换标签，和所有的 Ctrl+Shift
             ("enter", true, _) => {}
+            // Left to the UI: zoom, settings, switching tabs, and everything with Ctrl+Shift.
             ("`" | "~" | "," | "=" | "+" | "-" | "0" | "tab" | "pageup" | "pagedown", true, _) | (_, true, true) => {
                 return false;
             }
@@ -371,7 +374,7 @@ impl Console {
         used
     }
 
-    /// 画的时候知道了有多大。
+    /// Called while drawing, when the size is known.
     fn measured(&mut self, bounds: Bounds<Pixels>, cell: Size<Pixels>, cx: &mut Context<Self>) {
         let origin = bounds.origin + point(PADDING, px(2.));
         self.grid = Some(Grid { origin, cell });
@@ -391,7 +394,7 @@ impl Console {
         }
     }
 
-    /// 鼠标在第几行、第几格，是不是在右半边。
+    /// The line and cell under the mouse, and whether it is in the right half of the cell.
     fn at(&self, place: Point<Pixels>) -> Option<(usize, usize, bool)> {
         let Grid { origin, cell } = self.grid?;
         let x = ((place.x - origin.x) / cell.width).max(0.);
@@ -438,7 +441,8 @@ impl Console {
         }
     }
 
-    /// 项目的环境可能换了，`programs` 是现在应该用的。不打断正在运行的，等用户重新启动。
+    /// The project's environment may have changed; `programs` are the ones to use now. What is running isn't
+    /// interrupted; it waits until the user restarts it.
     pub fn offer(&mut self, programs: &[Program], cx: &mut Context<Self>) {
         let own = &self.program;
         let same = |other: &&Program| other.kind == own.kind && (own.kind != Kind::Shell || other.path == own.path);
@@ -459,7 +463,7 @@ impl Console {
     }
 }
 
-/// 一段字的样子。
+/// How a piece of text looks.
 fn style(piece: &Piece, font: &Font, cx: &App) -> (TextRun, Option<Hsla>) {
     let mut font = font.clone();
     if piece.bold {
@@ -552,7 +556,7 @@ impl Paint {
             }
             CursorShape::Block => {
                 window.paint_quad(fill(whole, color));
-                // 盖住的字用背景的颜色再写一遍
+                // Draw the covered character again in the background color.
                 let under = self.screen.lines.get(cursor.line).into_iter().flatten().find_map(|piece| {
                     let n = cursor.column.checked_sub(piece.column).filter(|n| *n < piece.width)?;
                     if piece.text.is_ascii() {

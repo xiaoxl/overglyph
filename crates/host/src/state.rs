@@ -1,7 +1,8 @@
-//! 程序自己记的状态（窗口大小、最近打开的文件、界面语言），一个 JSON 对象。用户手写的设置不在这里，那是 TOML。
+//! State the app records itself (window size, recently opened files, UI language), as one JSON object. Settings written
+//! by the user are not here; those are in TOML.
 //!
-//! 改自 bg-kit 的 `storage.rs` 里的 `setting`、`set_setting`。原版忽略写入错误，文件坏了就当成空的重写；
-//! 这里写入错误交给调用方，坏文件先改名留下。
+//! Adapted from `setting` and `set_setting` in bg-kit's `storage.rs`. The original ignored write errors and rewrote a
+//! damaged file as if it were empty; here write errors go to the caller, and a damaged file is first renamed and kept.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,24 +11,25 @@ use serde_json::{Map, Value};
 
 use crate::files::write_atomic;
 
-/// 程序状态。读一次放在内存里，改了马上写回文件。
+/// The app state. Read once and kept in memory; changes are written back to the file at once.
 #[derive(Debug)]
 pub struct State {
     path: PathBuf,
     values: Map<String, Value>,
 }
 
-/// [`State::load`] 的结果。
+/// The result of [`State::load`].
 #[derive(Debug)]
 pub struct Loaded {
-    /// 读到的状态；文件不存在或内容坏了时是空的。
+    /// The state that was read; empty if the file does not exist or is damaged.
     pub state: State,
-    /// 文件内容坏了：原文件改名后放在这里，应该告诉用户。
+    /// The file was damaged: the original has been renamed to this, and the user should be told.
     pub damaged: Option<PathBuf>,
 }
 
 impl State {
-    /// 读状态文件。文件不存在不算错；读不了（例如没有权限）返回错误，这时不能当成空的，否则下次写会丢掉原来的内容。
+    /// Reads the state file. A missing file is not an error. A file that cannot be read (for example, no permission)
+    /// returns an error and must not be treated as empty, or the next write would lose its contents.
     pub fn load(path: impl Into<PathBuf>) -> io::Result<Loaded> {
         let path = path.into();
         let bytes = match std::fs::read(&path) {
@@ -47,12 +49,13 @@ impl State {
         }
     }
 
-    /// 一项的值。
+    /// The value of an entry.
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.values.get(key)
     }
 
-    /// 改一项并写回文件。值没有变就不写。写不进去时返回错误，内存里仍然是新的值。
+    /// Changes an entry and writes the file. Nothing is written if the value is the same. If writing fails, returns the
+    /// error, and memory still holds the new value.
     pub fn set(&mut self, key: &str, value: Value) -> io::Result<()> {
         if self.values.get(key) == Some(&value) {
             return Ok(());
@@ -62,9 +65,12 @@ impl State {
     }
 }
 
-/// 坏文件改成什么名字：不覆盖以前留下的。
+/// Picks the new name for a damaged file, without overwriting ones kept earlier.
 fn backup_path(path: &Path) -> PathBuf {
-    (1u32..).map(|n| path.with_extension(format!("damaged-{n}.json"))).find(|p| !p.exists()).expect("总有没用过的编号")
+    (1u32..)
+        .map(|n| path.with_extension(format!("damaged-{n}.json")))
+        .find(|p| !p.exists())
+        .expect("there is always an unused number")
 }
 
 #[cfg(test)]

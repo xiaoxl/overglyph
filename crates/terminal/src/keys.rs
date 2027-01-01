@@ -1,21 +1,21 @@
-//! 按键变成发给程序的字节，按 xterm 的惯例。
+//! Turns key presses into the bytes sent to the program, following xterm conventions.
 
-/// 按着哪些修饰键。
+/// Which modifier keys are held down.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Mods {
-    /// Ctrl。
+    /// Ctrl.
     pub control: bool,
-    /// Alt。
+    /// Alt.
     pub alt: bool,
-    /// Shift。
+    /// Shift.
     pub shift: bool,
 }
 
-/// `key` 是键的名字，例如 `a`、`enter`、`up`；`typed` 是它打出来的字。
-/// `application`：程序要求方向键用另一种写法。返回 `None` 的是普通的字，由输入法那边送来。
+/// `key` is the name of the key, such as `a`, `enter` or `up`; `typed` is the text it types. `application`: the program
+/// asked for the other encoding of the arrow keys. `None` means ordinary text, which arrives through the input method.
 pub fn bytes(key: &str, typed: Option<&str>, mods: Mods, application: bool) -> Option<Vec<u8>> {
     let Mods { control, alt, shift } = mods;
-    // 有的键盘用 Ctrl+Alt（AltGr）打出别的字
+    // Some keyboards type other characters with Ctrl+Alt (AltGr)
     if control && alt && typed.is_some_and(|typed| typed != key) {
         return None;
     }
@@ -88,9 +88,9 @@ pub fn bytes(key: &str, typed: Option<&str>, mods: Mods, application: bool) -> O
     if alt { escape(&if shift { key.to_uppercase() } else { key.to_owned() }) } else { None }
 }
 
-/// 贴一段文字。`bracketed`：程序认得“这是贴进来的”，就不会一行一行地执行。
+/// Pastes text. `bracketed`: the program can recognize pasted text, so it won't execute it line by line.
 pub fn paste(text: &str, bracketed: bool) -> Vec<u8> {
-    // 贴进来的东西里不能藏着控制字符
+    // Pasted text must not hide control characters
     let text = text.replace("\r\n", "\n").replace(|c: char| c.is_control() && c != '\n' && c != '\t', "");
     let text = text.replace('\n', "\r");
     if bracketed { format!("\x1b[200~{text}\x1b[201~").into_bytes() } else { text.into_bytes() }

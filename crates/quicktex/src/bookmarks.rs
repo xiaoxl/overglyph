@@ -1,11 +1,12 @@
-//! `hyperref` 的书签：事先算好 `.out`。
+//! `hyperref` bookmarks: computes the `.out` in advance.
 //!
-//! 每一行是 `\BOOKMARK [层级][-]{位置}{标题}{上一级的位置}% 序号`，标题写成八进制的 UTF-16。
+//! Each line is `\BOOKMARK [level][-]{destination}{title}{parent destination}% index`, with the title written as UTF-16
+//! in octal.
 
 use crate::numbers::braced;
 use crate::scan::{Heading, LEVELS};
 
-/// 标题在书签里的写法。里面有命令、公式或者连字的不会算。
+/// How a title is written in the bookmarks. Titles with commands, math or ligatures are not handled.
 fn encode(title: &str) -> Option<String> {
     let odd = title.contains(['\\', '{', '}', '$', '~', '#', '%', '^', '_', '&', '"', '`', '\n']);
     if odd || title != title.trim() || ["--", "''", "  "].iter().any(|two| title.contains(two)) {
@@ -24,7 +25,7 @@ fn encode(title: &str) -> Option<String> {
 const START: &str = "\\376\\377";
 
 struct Row<'a> {
-    /// 层级和要不要展开，照抄。
+    /// The level and whether it is expanded, copied as is.
     open: &'a str,
     title: &'a str,
 }
@@ -33,12 +34,13 @@ fn place(heading: &Heading) -> String {
     format!("{}.{}", LEVELS[heading.level], heading.number.join("."))
 }
 
-/// 上一级是哪个。
+/// Which one is the parent.
 fn parent(headings: &[Heading], at: usize) -> String {
     headings[..at].iter().rev().find(|other| other.level < headings[at].level).map(place).unwrap_or_default()
 }
 
-/// 源码里的标题从 `old` 变成 `new` 以后的 `.out`。旧的每一行都要和旧的标题对得上，不然就不算。
+/// The `.out` after the headings in the source change from `old` to `new`. Every old line must match an old heading,
+/// otherwise nothing is computed.
 pub(crate) fn follow(text: &str, old: &[Heading], new: &[Heading]) -> Option<String> {
     let mut rows = vec![];
     for line in text.lines() {
@@ -52,7 +54,7 @@ pub(crate) fn follow(text: &str, old: &[Heading], new: &[Heading]) -> Option<Str
     let level = |open: &str| open.strip_prefix('[')?.split_once(']')?.0.parse::<i32>().ok();
     let levels: Vec<_> = rows.iter().map(|(row, ..)| level(row.open)).collect::<Option<_>>()?;
     let deepest = levels.iter().max()?;
-    // LEVELS 从 part 开始，它在书签里是 -1 或 0；章是 0，节是 1
+    // LEVELS starts at part, which is -1 or 0 in bookmarks; chapter is 0, section is 1
     let depth = |heading: &Heading| if heading.level == 0 { -1 } else { heading.level as i32 - 1 };
     let shown = |all: &[Heading]| -> Vec<Heading> { all.iter().filter(|h| depth(h) <= *deepest).cloned().collect() };
     let (old, new) = (shown(old), shown(new));
@@ -69,7 +71,7 @@ pub(crate) fn follow(text: &str, old: &[Heading], new: &[Heading]) -> Option<Str
     if !(0..old.len()).all(fits) {
         return None;
     }
-    // 标题前面可以带编号
+    // Titles may be preceded by their number
     let number =
         |heading: &Heading| encode(&format!("{} x", heading.number.join("."))).map(|s| s[..s.len() - 5].to_owned());
     let numbered = [false, true].into_iter().find(|numbered| {

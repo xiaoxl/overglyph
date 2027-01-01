@@ -1,10 +1,12 @@
-//! 没存盘的 `.qmd` 也排成 PDF。
+//! Typesets an unsaved `.qmd` to PDF too.
 //!
-//! 仍然由 q2 转换：它照常读磁盘上的文档和项目，我们的过滤器在它刚读完时把文字换成编辑器里的，
-//! 代码的输出用记下来的。得到 `.tex` 就停下，由等着的引擎来排。磁盘上的 `.qmd` 和 PDF 都不动，
-//! 直到真的排好了才换掉 PDF。
+//! The conversion is still done by q2: it reads the document and project on disk as usual, and our filter replaces the
+//! text with the editor's right after it has been read, using the recorded output for the code. It stops once there is
+//! a `.tex`, which the standby engine typesets. The `.qmd` and PDF on disk are left alone, and the PDF is replaced only
+//! once typesetting has really succeeded.
 //!
-//! 换文字的办法是不是可靠，第一次先拿磁盘上的样子试：换和不换，得到的 `.tex` 要一字不差。
+//! Whether replacing the text is reliable is first tested with the version on disk: the `.tex` must be identical to the
+//! letter with and without the replacement.
 
 use std::collections::HashMap;
 use std::fs;
@@ -19,34 +21,34 @@ use overglyph_tex::synctex::{Origin, SyncTex};
 use crate::cells::{self, Draft, Record};
 use crate::{Failure, Hook, Order, Tool, Typesetter, Vars, engine, pdf, render};
 
-/// 为什么现在排不了没存盘的。
+/// Why unsaved content cannot be typeset now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Later {
-    /// 代码或设置改了，要存盘以后才能更新。
+    /// Code or settings changed, so it can only update after a save.
     Save,
-    /// 还没有存盘以后排好的结果。
+    /// There is no result from a saved version yet.
     First,
-    /// 这份文档不行，例如只能用 Quarto 1，或者引擎用不了。
+    /// This document cannot do it, for example because it only works with Quarto 1 or the engine cannot be used.
     Never,
 }
 
-/// 没存盘的排得怎么样。
+/// How typesetting the unsaved content went.
 #[derive(Debug)]
 pub enum Live {
-    /// 排好了，PDF 已经换成新的。
+    /// Done; the PDF has been replaced with the new one.
     Made {
-        /// 和编辑器里的样子的对应关系。
+        /// The mapping to the text in the editor.
         sync: Option<SyncTex>,
-        /// 排版时的问题，能找到行的换成了 `.qmd` 的行。
+        /// Problems from typesetting, with lines converted to `.qmd` lines where they could be found.
         problems: Vec<Problem>,
     },
-    /// 和上次一样。
+    /// Same as last time.
     Same,
-    /// 写到一半，留着上一份。
+    /// Half-written; the previous version is kept.
     Held(Option<Held>),
-    /// 现在不行。
+    /// Not possible now.
     Later(Later),
-    /// 被取消了。
+    /// Cancelled.
     Cancelled,
 }
 
@@ -55,18 +57,18 @@ enum Stop {
     Cancelled,
 }
 
-/// 没有得到 `.tex`。
+/// No `.tex` was produced.
 pub(crate) enum Unmade {
-    /// 写到一半，读不懂。知道在哪一行就写上。
+    /// Half-written and cannot be parsed. Includes the line if it is known.
     Unfinished(String, Option<usize>),
-    /// 代码和记录的对不上。
+    /// The code does not match the record.
     Stale,
     Cancelled,
     Unable,
 }
 
 impl Typesetter {
-    /// 把编辑器里的样子 `text` 排成 `made`。
+    /// Typesets `text`, the document as it is in the editor, into `made`.
     pub fn live(&mut self, input: &Path, to: &str, text: &str, made: &Path, vars: &Vars, cancel: &Cancel) -> Live {
         let live = self.pass_live(input, to, text, made, vars, cancel).unwrap_or_else(|stop| match stop {
             Stop::Later(why) => Live::Later(why),
@@ -107,7 +109,7 @@ impl Typesetter {
             let record = Record::load(&engine::job(&tex, None)?.folder())?;
             record.fits(&cells::key(input, text, to, vars)?).then_some(record)
         });
-        // 有代码，但是没有它的输出
+        // There is code but no output for it
         let record = record.map(|record| record.ok_or(SAVE)).transpose()?;
         if let Some(record) = &record {
             let out = engine::job(&tex, None).ok_or(NEVER)?.folder();
@@ -116,7 +118,7 @@ impl Typesetter {
 
         let id = (input.to_owned(), to.to_owned(), draft.settings.clone());
         if self.proven.as_ref().is_none_or(|(known, _)| *known != id) {
-            // 存盘的样子用的代码不一样时，没有它的输出，没法比
+            // If the saved version uses different code, there is no output for it and nothing to compare with
             let same = !old.runs
                 || Record::load(&engine::job(&tex, None).ok_or(NEVER)?.folder())
                     .zip(cells::key(input, &saved, to, vars))
@@ -127,7 +129,7 @@ impl Typesetter {
             let mut convert = |text| self.convert(input, to, vars, record.as_ref(), text, cancel);
             let right = convert(None).map_err(|unmade| match unmade {
                 Unmade::Cancelled => Stop::Cancelled,
-                // 存盘的样子就有错
+                // The saved version already has errors
                 Unmade::Unfinished(..) | Unmade::Stale => SAVE,
                 Unmade::Unable => NEVER,
             })?;
@@ -199,7 +201,8 @@ impl Typesetter {
         Ok(Live::Made { sync, problems })
     }
 
-    /// 让 q2 做出 `.tex`，不排，也不动别的文件。`record` 代替代码，`text` 代替磁盘上的文字。
+    /// Has q2 produce the `.tex` without typesetting it or touching other files. `record` stands in for the code, and
+    /// `text` for the text on disk.
     pub(crate) fn convert(
         &mut self,
         input: &Path,
@@ -211,7 +214,7 @@ impl Typesetter {
     ) -> Result<(Engine, Vec<u8>), Unmade> {
         let unable = |_| Unmade::Unable;
         let tex = pdf::tex_file(input, to);
-        // Quarto 会在文档旁边写 `.tex`；用户要留着的那一份，做完放回去
+        // Quarto writes a `.tex` next to the document; if the user is keeping one there, put it back afterwards
         let kept = tex.exists().then(|| fs::read(&tex)).transpose().map_err(unable)?;
         if kept.is_some() && !pdf::generated(&tex) {
             return Err(Unmade::Unable);
@@ -248,7 +251,8 @@ impl Typesetter {
         }
     }
 
-    /// 存盘以后真的排过了。没存盘时排过同样的文字，结果却不一样，以后就不再用那个办法。
+    /// The document has now really been typeset after a save. If the same text was typeset unsaved with a different
+    /// result, that method is not used again.
     pub(crate) fn compare(&mut self, text: &str) {
         let Some((_, tex)) = &self.last else { return };
         if let Some((before, ours)) = self.written.take()
@@ -262,7 +266,8 @@ impl Typesetter {
     }
 }
 
-/// q2 为什么没有做出来。自动保存会把写到一半的也存盘，所以磁盘上的有错也算没写完。
+/// Why q2 did not produce it. Auto-save also saves half-written text, so errors in the version on disk count as
+/// unfinished too.
 fn unmade(problems: &[Problem], console: &str) -> Unmade {
     if let Some((_, message)) = console.split_once("overglyph: unfinished: ") {
         return Unmade::Unfinished(message.lines().next().unwrap_or_default().trim().to_owned(), None);
@@ -277,13 +282,13 @@ fn unmade(problems: &[Problem], console: &str) -> Unmade {
     }
 }
 
-/// `.tex` 的这一行来自 `.qmd` 的哪一行。
+/// Returns which line of the `.qmd` this line of the `.tex` came from.
 fn place(lines: &[Origin], line: usize) -> Option<usize> {
     let origin = lines.get(line)?;
     origin.lines.first().copied().or(origin.near).map(|line| line as usize)
 }
 
-/// 改的最后一行，从 1 开始。读不懂的多半就在那里。
+/// Returns the last changed line, counted from 1. Whatever cannot be parsed is most likely there.
 fn changed_line(old: &str, new: &str) -> usize {
     let count = new.lines().count().max(1);
     let same = new.lines().rev().zip(old.lines().rev()).take_while(|(new, old)| new == old).count();

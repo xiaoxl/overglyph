@@ -1,6 +1,6 @@
 [package]
 name = "quicktex"
-description = "加在 LaTeX 外面的一层：引擎提前读好宏包等着，保存以后只排正文"
+description = "A layer around LaTeX: engines wait with the packages loaded, so a save only typesets the body"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

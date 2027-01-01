@@ -1,15 +1,15 @@
-//! 窗口里和设置有关的操作。
+//! Operations in the window that concern settings.
 
 use overglyph_core::settings::{Key, MAX_FONT, MIN_FONT, Problem, Settings};
 
 use super::*;
 use crate::settings;
 
-/// 设置文件有问题的提示，新的换掉旧的。
+/// The notice about problems in the settings file; a new one replaces the old one.
 struct SettingsProblems;
 
 impl Workspace {
-    /// 改几项设置，存进文件，并让所有窗口跟上。
+    /// Changes some settings, saves them to the file, and makes all windows follow.
     pub(super) fn change_settings(
         &mut self,
         keys: &[Key],
@@ -24,11 +24,11 @@ impl Workspace {
             self.notify_user(NotificationType::Warning, text, window, cx);
         }
         settings::changed(old, cx);
-        // 设置文件可能正打开着
+        // The settings file may be open right now
         self.check_disk(false, window, cx);
     }
 
-    /// 用户可能改过设置文件，重新读。
+    /// The user may have edited the settings file; reads it again.
     pub(super) fn reload_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let old = cx.global::<Session>().settings().clone();
         let Some(problems) = cx.global_mut::<Session>().load_settings() else { return };
@@ -36,7 +36,7 @@ impl Workspace {
         self.report_settings(&problems, window, cx);
     }
 
-    /// 告诉用户设置文件哪里不对；都对了就收起以前的提示。
+    /// Tells the user what is wrong in the settings file; if everything is right, dismisses the earlier notice.
     pub fn report_settings(&mut self, problems: &[Problem], window: &mut Window, cx: &mut Context<Self>) {
         window.remove_notification::<SettingsProblems>(cx);
         if !problems.is_empty() {
@@ -45,7 +45,7 @@ impl Workspace {
         }
     }
 
-    /// 打开设置文件；还没有就先建一个，列出所有设置。
+    /// Opens the settings file; if there is none yet, creates one that lists all settings.
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = cx.global::<Session>().settings_file().map(Path::to_owned) else { return };
         self.change_settings(&[], |_| {}, window, cx);
@@ -54,7 +54,7 @@ impl Workspace {
         }
     }
 
-    /// 正文的字号加减；`None` 回到默认。
+    /// Increases or decreases the editor font size; `None` goes back to the default.
     pub(super) fn zoom(&mut self, by: Option<f64>, window: &mut Window, cx: &mut Context<Self>) {
         let change = |settings: &mut Settings| {
             settings.editor_font_size = match by {
@@ -65,7 +65,7 @@ impl Workspace {
         self.change_settings(&[Key::EditorFontSize], change, window, cx);
     }
 
-    /// 设置变了，让这个窗口跟上。
+    /// The settings changed; makes this window follow.
     pub(crate) fn follow_settings(&mut self, old: &Settings, window: &mut Window, cx: &mut Context<Self>) {
         let new = cx.global::<Session>().settings().clone();
         for tab in &self.tabs {
@@ -91,7 +91,7 @@ impl Workspace {
             }
         }
         if !Self::speeds_latex(cx) {
-            // 里面等着的引擎也就结束了
+            // This also ends the standby engines inside
             self.latex = None;
             self.typesetter = None;
         }

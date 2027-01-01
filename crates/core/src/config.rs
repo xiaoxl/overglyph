@@ -1,28 +1,29 @@
-//! 项目自己的设置：项目文件夹里的 `.overglyph.toml`。可以和项目一起分享，所以只放和电脑无关的选择。
+//! The project's own settings: `.overglyph.toml` in the project folder. It can be shared with the project, so it only
+//! holds choices that don't depend on the computer.
 
 use std::io;
 use std::path::Path;
 
 use toml_edit::{DocumentMut, Item, value};
 
-/// 文件名。
+/// The file name.
 pub const NAME: &str = ".overglyph.toml";
 
-/// 项目用哪一套 Python 和 R；空的是自动找。
+/// Which Python and R the project uses; empty means find them automatically.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Config {
-    /// 环境的文件夹，或者 `conda:名字`。
+    /// The environment's folder, or `conda:name`.
     pub python: String,
-    /// R 的版本、安装文件夹或程序。
+    /// The R version, installation folder or program.
     pub r: String,
 }
 
-/// 可以改的一项。
+/// An entry that can be changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
-    /// 见 [`Config::python`]。
+    /// See [`Config::python`].
     Python,
-    /// 见 [`Config::r`]。
+    /// See [`Config::r`].
     R,
 }
 
@@ -38,7 +39,7 @@ impl Key {
 fn text(folder: &Path) -> io::Result<String> {
     match std::fs::read_to_string(folder.join(NAME)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        // Windows 的记事本会在开头加这个
+        // Windows Notepad adds this at the start
         text => text.map(|text| text.trim_start_matches('\u{feff}').to_owned()),
     }
 }
@@ -47,7 +48,7 @@ fn parse(text: &str) -> io::Result<DocumentMut> {
     text.parse().map_err(|e: toml_edit::TomlError| io::Error::new(io::ErrorKind::InvalidData, e.message().to_owned()))
 }
 
-/// 读项目的设置；没有这个文件就全是自动。
+/// Reads the project's settings; without the file everything is automatic.
 pub fn read(folder: &Path) -> io::Result<Config> {
     let document = parse(&text(folder)?)?;
     let get = |key: Key| match document.get(key.name()) {
@@ -60,7 +61,8 @@ pub fn read(folder: &Path) -> io::Result<Config> {
     Ok(Config { python: get(Key::Python)?, r: get(Key::R)? })
 }
 
-/// 改一项，别的内容和注释不动；空的是去掉它。文件里没有别的了就删掉文件。
+/// Changes one entry and leaves other content and comments alone; empty removes the entry. Deletes the file when
+/// nothing else is left in it.
 pub fn set(folder: &Path, key: Key, chosen: &str) -> io::Result<()> {
     let mut document = parse(&text(folder)?)?;
     let path = folder.join(NAME);

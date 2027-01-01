@@ -1,6 +1,6 @@
-"""收集程序里用到的所有第三方代码的许可证，写成一个文件，和程序一起分发。
+"""Collects the licenses of all third-party code in the program into one file that ships with it.
 
-用法：python .github/licenses.py <输出文件> [平台]
+Usage: python .github/licenses.py <output file> [platform]
 """
 import json
 import pathlib
@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-sys.stdout.reconfigure(encoding="utf-8")  # 英文 Windows 上默认写不出中文
+sys.stdout.reconfigure(encoding="utf-8")  # The default encoding on Windows can't print every name.
 out, *rest = sys.argv[1:]
 target = rest[0] if rest else "x86_64-pc-windows-msvc"
 run = ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target]
@@ -16,7 +16,7 @@ meta = json.loads(subprocess.run(run, check=True, capture_output=True).stdout)
 packages = {p["id"]: p for p in meta["packages"]}
 nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
 
-# 只要编进程序的：测试和构建时用的不算
+# Only what goes into the program; test and build dependencies don't count.
 used, todo = set(), [i for i in meta["workspace_members"] if packages[i]["name"] == "overglyph"]
 while todo:
     this = todo.pop()
@@ -32,7 +32,7 @@ for package in sorted((packages[i] for i in used), key=lambda p: (p["name"], p["
         continue
     label = f'{package["name"]} {package["version"]} ({package["license"] or package["license_file"]})'
     root = pathlib.Path(package["manifest_path"]).parent
-    # 字体之类带来的许可证在下一层文件夹里
+    # Licenses that come with fonts and the like are one folder down.
     files = sorted(f for f in [*root.glob("*"), *root.glob("*/*")] if f.is_file() and NAMES.match(f.name))
     files = [f for f in files if f.suffix.lower() in ("", ".txt", ".md") or "-" in f.suffix]
     if not files:
@@ -41,7 +41,8 @@ for package in sorted((packages[i] for i in used), key=lambda p: (p["name"], p["
         text = file.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").strip()
         texts.setdefault(text, []).append(label)
 
-# 只写了许可证名字的，附上通用的全文；Apache-2.0 的全文就在 LICENSE 里
+# For packages that only name their license, append the standard full text; the full text of Apache-2.0 is already in
+# LICENSE.
 MIT = """Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
@@ -85,10 +86,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."""
 line = "=" * 78
 with open(out, "w", encoding="utf-8", newline="\n") as f:
     f.write("Overglyph includes the following third-party software.\n")
-    f.write("Overglyph 包含下面这些第三方软件。\n")
     for text, labels in sorted(texts.items(), key=lambda t: t[1][0]):
         f.write(f"\n{line}\n" + "\n".join(dict.fromkeys(labels)) + f"\n{line}\n\n{text}\n")
     f.write(f"\n{line}\nThese packages ship no license file; the license named in brackets applies.\n")
-    f.write("下面这些没有附许可证文件，适用括号里写的许可证。\n" + f"{line}\n\n" + "\n".join(missing) + "\n")
+    f.write(f"{line}\n\n" + "\n".join(missing) + "\n")
     f.write(f"\nMIT:\n\n{MIT}\n\nBSD-3-Clause:\n\n{BSD}\n")
-print(f"{len(used)} 个软件包，{len(texts)} 份不同的许可证，{len(missing)} 个没有附文件")
+print(f"{len(used)} packages, {len(texts)} different licenses, {len(missing)} without a license file")

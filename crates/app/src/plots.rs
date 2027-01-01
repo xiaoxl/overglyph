@@ -1,4 +1,4 @@
-//! 图的面板：控制台里画的图，一次看一张，可以翻回去看以前的。
+//! The plots panel: plots drawn in the consoles, one at a time, with a way back to earlier ones.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,33 +12,33 @@ use overglyph_terminal::plots::Plot;
 use crate::dock::{Panel, Zone};
 use crate::photos::shrink;
 
-/// 最多留多少张，再多就忘掉最早的。
+/// How many to keep at most; beyond that the oldest are forgotten.
 const KEEP: usize = 200;
-/// 四周留的空。
+/// Space left on all sides.
 const GAP: f32 = 12.;
 
-/// 面板要窗口做的事。
+/// What the panel asks the window to do.
 pub enum PlotsEvent {
-    /// 用户关掉了面板。
+    /// The user closed the panel.
     Closed,
-    /// 把图存到用户选的地方。
+    /// Save the plot where the user chooses.
     Save(Arc<[u8]>),
 }
 
 struct Item {
-    /// 哪个控制台的第几张。
+    /// Which console it is from, and its number there.
     from: (EntityId, u32),
     png: Arc<[u8]>,
 }
 
-/// 控制台里画的图。
+/// Plots drawn in the consoles.
 pub struct PlotsView {
     focus: FocusHandle,
     items: Vec<Item>,
     now: usize,
-    /// 准备好的画面；换了图，新的做好以前先留着旧的。
+    /// The prepared picture; after switching plots, the old one stays until the new one is ready.
     drawn: Option<Arc<RenderImage>>,
-    /// 画面是按多大的地方做的，或者正在做；空的表示要重做。
+    /// The space the picture was made for, or is being made for; empty means it has to be made again.
     space: Option<(u32, u32)>,
     drawing: Option<Task<()>>,
 }
@@ -51,7 +51,7 @@ fn draw(png: &[u8], space: (u32, u32)) -> Result<RenderImage, String> {
 }
 
 impl PlotsView {
-    /// 空的面板。
+    /// An empty panel.
     pub fn new(cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| {
             if let Some(image) = this.drawn.take() {
@@ -62,7 +62,7 @@ impl PlotsView {
         PlotsView { focus: cx.focus_handle(), items: vec![], now: 0, drawn: None, space: None, drawing: None }
     }
 
-    /// 收下控制台送来的图，显示最后一张。
+    /// Takes the plots sent by a console and shows the last one.
     pub fn add(&mut self, console: EntityId, plots: Vec<Plot>, cx: &mut Context<Self>) {
         for plot in plots {
             let from = (console, plot.number);
@@ -85,12 +85,12 @@ impl PlotsView {
         cx.notify();
     }
 
-    /// 正在看第几张（从 0 开始），一共几张。
+    /// Which one is being viewed (from 0), and how many there are.
     pub fn position(&self) -> (usize, usize) {
         (self.now, self.items.len())
     }
 
-    /// 画出来的有多大；还没有画好时没有。
+    /// How large it is as drawn; none until it is drawn.
     pub fn drawn(&self) -> Option<(i32, i32)> {
         let size = self.drawn.as_ref().filter(|_| self.space.is_some() && self.drawing.is_none())?.size(0);
         Some((size.width.0, size.height.0))
@@ -114,7 +114,7 @@ impl PlotsView {
         }
     }
 
-    /// 把正在看的图放进剪贴板。
+    /// Puts the plot being viewed on the clipboard.
     pub fn copy(&self, cx: &mut Context<Self>) {
         if let Some(item) = self.items.get(self.now) {
             let image = Image::from_bytes(ImageFormat::Png, item.png.to_vec());
@@ -122,7 +122,7 @@ impl PlotsView {
         }
     }
 
-    /// 按现在的大小准备画面。
+    /// Prepares the picture for the current size.
     fn prepare(&mut self, space: (u32, u32), cx: &mut Context<Self>) {
         let Some(item) = self.items.get(self.now) else {
             if let Some(old) = self.drawn.take() {
@@ -201,7 +201,7 @@ impl PlotsView {
     }
 }
 
-/// 存成文件；用户没有写扩展名时补上。
+/// Saves it to a file; adds the extension if the user didn't type one.
 pub fn save(path: PathBuf, png: &[u8]) -> std::io::Result<()> {
     let path = if path.extension().is_none() { path.with_extension("png") } else { path };
     std::fs::write(path, png)
@@ -235,7 +235,7 @@ impl Render for PlotsView {
                 let scale = window.scale_factor();
                 let fit = |side: Pixels| ((f32::from(side) - 2. * GAP).max(1.) * scale).round() as u32;
                 let space = (fit(bounds.size.width), fit(bounds.size.height));
-                // 改了大小要等下一帧，不能在画的时候改
+                // A new size has to wait for the next frame; it can't be changed while drawing.
                 cx.defer(move |cx| {
                     let _ = this.update(cx, |this, cx| this.prepare(space, cx));
                 });
@@ -261,7 +261,7 @@ impl Render for PlotsView {
                     .on_click(cx.listener(|this, _, window, cx| this.focus.focus(window, cx)))
                     .child(measure.absolute().size_full())
                     .children(picture.map(|(image, size)| {
-                        // 正在拖边框时先用旧的画面顶着
+                        // While a border is being dragged, make do with the old picture.
                         let side = |length: DevicePixels| px(length.0 as f32 / scale);
                         let picture = img(image).object_fit(ObjectFit::ScaleDown).w(side(size.width));
                         let picture = picture.h(side(size.height)).max_w_full().max_h_full();

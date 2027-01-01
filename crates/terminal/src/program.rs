@@ -1,4 +1,5 @@
-//! 本机有哪些能在终端里用的程序。只找，不安装；没有的就不列出来。
+//! The local programs that can be used in the terminal. It only finds them and installs nothing; missing ones are not
+//! listed.
 
 use std::collections::HashMap;
 use std::env;
@@ -10,38 +11,38 @@ use host::process::{Cancel, output};
 
 use crate::environment::Environment;
 
-/// 终端里是哪一种程序。
+/// The kind of program in a terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
-    /// R 的控制台。
+    /// An R console.
     R,
-    /// Python 的控制台。
+    /// A Python console.
     Python,
-    /// 命令行。
+    /// A shell.
     Shell,
 }
 
-/// 能在终端里运行的程序。
+/// A program that can run in the terminal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
-    /// 是哪一种。
+    /// Which kind it is.
     pub kind: Kind,
-    /// 显示给用户的名字。
+    /// The name shown to the user.
     pub name: String,
-    /// 程序在哪里。
+    /// Where the program is.
     pub path: PathBuf,
-    /// 参数。
+    /// The arguments.
     pub args: Vec<String>,
-    /// 要另外设置的环境变量。
+    /// Additional environment variables to set.
     pub env: HashMap<String, String>,
 }
 
-/// 用户在设置里指定的程序；空的是自动找。
+/// Programs the user chose in the settings; empty means find one automatically.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Wanted {
-    /// R 的控制台。
+    /// The R console.
     pub r: String,
-    /// 项目没有自己的环境时用的 Python。
+    /// The Python to use when the project has no environment of its own.
     pub python: String,
 }
 
@@ -52,9 +53,9 @@ impl Program {
     }
 }
 
-/// 去哪些地方找。
+/// Where to look.
 pub(crate) struct Places {
-    /// `PATH` 里的，和常见的安装位置。
+    /// The folders on `PATH` and the usual installation places.
     pub(crate) folders: Vec<PathBuf>,
 }
 
@@ -62,7 +63,7 @@ pub(crate) fn home() -> Option<PathBuf> {
     env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).filter(|home| home.is_absolute())
 }
 
-/// 这个文件夹里名字符合的子文件夹，新的版本在前。
+/// Subfolders of this folder with a matching name, newest version first.
 pub(crate) fn versions(folder: &Path, prefix: &str) -> Vec<PathBuf> {
     let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let mut found: Vec<_> = entries
@@ -82,7 +83,8 @@ impl Places {
         Places::of(host::tools::path().or_else(|| env::var_os("PATH")).unwrap_or_default())
     }
 
-    /// 不看以前记下的，找工具时用。激活了的环境只跟现在有关，也不看。
+    /// Ignores what was recorded earlier; used when looking for tools. An activated environment only matters right now,
+    /// so it is ignored too.
     pub(crate) fn plain() -> Places {
         let mut places = Places::of(env::var_os("PATH").unwrap_or_default());
         for active in ["VIRTUAL_ENV", "CONDA_PREFIX"].into_iter().filter_map(env::var_os) {
@@ -93,7 +95,7 @@ impl Places {
 
     fn of(path: OsString) -> Places {
         let mut folders: Vec<_> = env::split_paths(&path).filter(|folder| folder.is_absolute()).collect();
-        // 从图标启动的程序，`PATH` 常常比命令行里的少
+        // Programs started from an icon often have a shorter `PATH` than on the command line
         folders.extend(home().into_iter().flat_map(|home| [home.join(".cargo/bin"), home.join(".local/bin")]));
         if cfg!(target_os = "macos") {
             folders.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
@@ -118,14 +120,15 @@ fn runs(path: &Path) -> bool {
     }
 }
 
-/// 文件夹里叫这个名字的程序。
+/// The program with this name in the folder.
 pub(crate) fn program_in(folder: &Path, name: &str) -> Option<PathBuf> {
     let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
     let path = endings.iter().map(|ending| folder.join(format!("{name}{ending}"))).find(|path| runs(path))?;
     (!is_store_link(&path)).then_some(path)
 }
 
-/// Windows 自带的 `python.exe` 只会打开应用商店；真的从商店装过 Python 时，旁边有它的文件夹。
+/// The `python.exe` that comes with Windows only opens the app store; if Python really was installed from the store,
+/// its folder is next to it.
 fn is_store_link(path: &Path) -> bool {
     let Some(folder) = path.parent().filter(|folder| cfg!(windows) && folder.ends_with("Microsoft/WindowsApps")) else {
         return false;
@@ -135,7 +138,7 @@ fn is_store_link(path: &Path) -> bool {
     python && !entries.any(|entry| entry.file_name().to_string_lossy().starts_with("PythonSoftwareFoundation."))
 }
 
-/// 用户写的可能是路径，也可能只是名字。
+/// The user may have written a path or just a name.
 pub(crate) fn named(places: &Places, wanted: &str) -> Option<PathBuf> {
     let path = Path::new(wanted);
     if path.components().count() > 1 { runs(path).then(|| path.to_owned()) } else { places.find(wanted) }
@@ -149,7 +152,7 @@ fn r_from(path: PathBuf) -> Program {
     match stem(&path).as_str() {
         "arf" => Program::new(Kind::R, "R (arf)", path, &[]),
         "radian" => Program::new(Kind::R, "R (radian)", path, &[]),
-        // 不然每次退出都问要不要保存
+        // Otherwise it asks whether to save on every exit
         "r" | "rterm" => Program::new(Kind::R, "R", path, &["--no-save"]),
         _ => Program::new(Kind::R, "R", path, &[]),
     }
@@ -168,7 +171,8 @@ fn find_r(places: &Places, wanted: &str, environment: &Environment) -> Option<Pr
     path.map(r_from)
 }
 
-/// 装在常见位置的 R，新的在前。Windows 上的默认不在 `PATH` 里；`/opt/R` 是 rig 和 Posit 用的。
+/// R installations in the usual places, newest first. On Windows it is not on `PATH` by default; `/opt/R` is used by
+/// rig and Posit.
 pub(crate) fn installed_r() -> Vec<PathBuf> {
     let folder = |name, inside| env::var_os(name).map(|folder| PathBuf::from(folder).join(inside));
     let folders = [folder("ProgramFiles", "R"), folder("LOCALAPPDATA", "Programs/R")];
@@ -200,7 +204,8 @@ fn shells(places: &Places) -> Vec<Program> {
     found
 }
 
-/// 能在终端里用的程序：R、Python，然后是各种命令行，常用的在前。都用 `environment` 这一套。
+/// Programs that can be used in the terminal: R, Python, then the various shells, with common ones first. All of them
+/// use `environment`.
 pub fn find(environment: &Environment, wanted: &Wanted) -> Vec<Program> {
     let places = Places::new();
     let python = environment.python.as_ref().map(|own| Program::new(Kind::Python, "Python", own.path.clone(), &[]));
@@ -212,12 +217,13 @@ pub fn find(environment: &Environment, wanted: &Wanted) -> Vec<Program> {
     found
 }
 
-/// 启动以前再准备一下：装了 IPython 的 Python 用 IPython。要运行一次 Python，所以打开终端时才做。
+/// Final preparation before starting: Python uses IPython if it is installed. This has to run Python once, so it is
+/// only done when opening a terminal.
 pub fn prepare(mut program: Program) -> Program {
     if program.kind != Kind::Python || !program.args.is_empty() {
         return program;
     }
-    // 每次都确认太麻烦，关掉标签本来就会结束它
+    // Confirming every time is annoying, and closing the tab ends it anyway
     const QUIET: &str = "--no-confirm-exit";
     if stem(&program.path) == "ipython" {
         program.name = "IPython".into();

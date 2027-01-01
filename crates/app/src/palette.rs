@@ -1,4 +1,4 @@
-//! 命令面板：打几个字，找到菜单里的任何一条命令。
+//! The command palette: type a few letters to find any command in the menus.
 
 use std::rc::Rc;
 
@@ -11,17 +11,17 @@ use i18n::{Msg, t};
 
 use crate::actions::{ShowCommands, keys_of};
 
-/// 一条命令。
+/// A command.
 struct Entry {
     label: SharedString,
-    /// 界面是中文时，打英文也找得到。
+    /// Lets English input find it when the UI is in Chinese.
     english: String,
     keys: Option<SharedString>,
     checked: bool,
     action: Box<dyn Action>,
 }
 
-/// `overglyph::SplitRight` 写成 `split right`。
+/// Turns `overglyph::SplitRight` into `split right`.
 fn words(name: &str) -> String {
     let name = name.rsplit("::").next().unwrap_or(name);
     let mut out = String::new();
@@ -34,7 +34,7 @@ fn words(name: &str) -> String {
     out
 }
 
-/// 菜单里能点的，按菜单分组。菜单里有的这里就有，不用另外列一遍。
+/// Everything clickable in the menus, grouped by menu. Whatever is in the menus is here too, without a separate list.
 fn groups(cx: &App) -> Vec<(SharedString, Vec<Entry>)> {
     fn add(items: &[OwnedMenuItem], before: &str, out: &mut Vec<Entry>, cx: &App) {
         for item in items {
@@ -79,7 +79,7 @@ fn item(entry: &Entry) -> CommandItem {
     })
 }
 
-/// 打开命令面板。选了一条就关上，交给原来有焦点的地方去做。
+/// Opens the command palette. Choosing a command closes it and hands the command to whatever had the focus before.
 pub fn open(window: &mut Window, cx: &mut App) -> (DialogId, Entity<CommandState>) {
     let state = cx.new(|cx| CommandState::new(window, cx));
     let groups = Rc::new(groups(cx));
@@ -98,7 +98,7 @@ pub fn open(window: &mut Window, cx: &mut App) -> (DialogId, Entity<CommandState
             .on_confirm(move |at, window, cx| {
                 let Some(entry) = run.get(at.section).and_then(|(_, entries)| entries.get(at.row)) else { return };
                 let action = entry.action.boxed_clone();
-                // 关上以后焦点回到原处，“撤销”这类才知道是对谁做的
+                // Closing returns the focus to where it was, so commands like "Undo" know what they apply to.
                 window.close_dialog(cx);
                 window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
             });

@@ -1,4 +1,5 @@
-//! 用本机的 TeX 真的排一遍，和正常编译的结果比较。没有装 TeX 时跳过。
+//! Typesets for real with the local TeX and compares with the result of a normal build. Skipped if TeX is not
+//! installed.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ fn session(main: &Path, engine: Engine) -> Session {
     Session::new(Job::new(main.to_owned(), Some(engine)))
 }
 
-/// 编译一次，返回每个结果是不是最后一个。
+/// Builds once and returns, for each result, whether it is the last one.
 fn build(session: &mut Session, mode: Mode) -> Vec<bool> {
     let mut results = vec![];
     let mut each = |output: quicktex::Output| {
@@ -33,7 +34,7 @@ fn build(session: &mut Session, mode: Mode) -> Vec<bool> {
     results
 }
 
-/// `latexmk` 编译过才有它；我们自己排的会删掉它。
+/// This only exists after a `latexmk` build; our own runs delete it.
 fn used_latexmk(main: &Path) -> bool {
     main.with_file_name("out").join(main.with_extension("fdb_latexmk").file_name().unwrap()).is_file()
 }
@@ -42,19 +43,19 @@ fn aux(main: &Path) -> String {
     std::fs::read_to_string(main.with_file_name("out").join("my paper.aux")).unwrap()
 }
 
-/// 排出来的文字和书签；没有装 Poppler 就只看文字以外的。
+/// The typeset text and bookmarks; without Poppler, only what is not text is checked.
 fn pages(main: &Path) -> Vec<u8> {
     let pdf = main.with_file_name("out").join("my paper.pdf");
     let run = |program: &str, args: &[&str]| {
         Command::new(program).args(args).arg(&pdf).arg("-").output().map(|o| o.stdout).unwrap_or_default()
     };
-    // 嵌入的字体每次的名字不一样
+    // Embedded fonts get a different name each time
     let html = run("pdftohtml", &["-xml", "-i", "-stdout"]);
     let html: Vec<_> = html.split(|b| *b == b'\n').filter(|l| !l.windows(9).any(|w| w == b"<fontspec")).collect();
     [run("pdftotext", &["-layout"]), html.concat()].concat()
 }
 
-/// 和从头编译的一样。
+/// Same as a build from scratch.
 fn same_as_latexmk(main: &Path, engine: Engine) {
     let out = main.with_file_name("out");
     let files = || {
@@ -79,7 +80,7 @@ fn text(pieces: &str) -> String {
     )
 }
 
-/// 编号变了，也只要一遍：事先算好的跟真的一样。
+/// One pass is enough even if numbers change: those computed in advance match the real ones.
 #[test]
 fn numbers_are_known_beforehand() {
     if !has("latexmk") || !has("pdflatex") {
@@ -107,7 +108,7 @@ fn numbers_are_known_beforehand() {
         let mut run = |first: &str, title: &str| {
             save(first, title);
             let results = build(&mut session, Mode::Quick);
-            // 先给了一份，才算是等着的引擎排的
+            // Only if it delivers one result right away was it typeset by the standby engine
             results == [true] && !used_latexmk(&main)
         };
         assert!(run("\\begin{equation}n\\label{new}\\end{equation}\n", ""), "{packages}：加公式");
@@ -125,7 +126,7 @@ fn check(engine: Engine, program: &str) {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    // 空格要能用
+    // Spaces must work
     let dir = dir.path().join("paper one");
     std::fs::create_dir_all(dir.join("ch")).unwrap();
     let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
@@ -140,19 +141,19 @@ fn check(engine: Engine, program: &str) {
     assert_eq!(build(&mut session, Mode::Quick), [true]);
     assert!(used_latexmk(main));
 
-    // 只改文字：一遍就好
+    // Only text changed: one pass is enough
     save("Hello again.\n\nMore words.");
     write("ch/one.tex", "Changed chapter with \\word{} and \\cite{knuth} in \\ref{last}.\n");
     assert_eq!(build(&mut session, Mode::Quick), [true]);
     assert!(!used_latexmk(main));
     assert!(dir.join("out/my paper.synctex.gz").is_file());
 
-    // 算不出来的编号要补一次
+    // Numbers that can't be computed need one more pass
     save("\\section{New}\\label{new} See \\ref{last}.\\begin{equation}\\label{odd}\\tag{x}y\\end{equation}");
     assert_eq!(build(&mut session, Mode::Quick), [false, true]);
     same_as_latexmk(main, engine);
 
-    // 索引、新的文献由别的程序处理，也不用 latexmk
+    // Indexes and new references are handled by other programs, still without latexmk
     let more = "@book{knuth, author={D. Knuth}, title={The TeXbook}, year=1984, publisher={A}}\n\
         @book{abel, author={Ann Abel}, title={First}, year=2001, publisher={A}}\n";
     for piece in ["Word\\index{other}.", "Word \\nocite{*}."] {
@@ -167,7 +168,8 @@ fn check(engine: Engine, program: &str) {
     assert!(!used_latexmk(main));
     same_as_latexmk(main, engine);
 
-    // 导言区、导言区读的文件变了，引擎要重新读一遍，结果和从头编译的一样
+    // When the preamble or a file it reads changes, the engine has to read it again; the result is the same as a build
+    // from scratch
     let again = |session: &mut Session, why: &str| {
         assert_eq!(build(session, Mode::Quick).last(), Some(&true), "{why}");
         assert!(!used_latexmk(main), "{why}");
@@ -181,7 +183,7 @@ fn check(engine: Engine, program: &str) {
     write("macros.tex", "\\newcommand{\\word}{second}\n");
     again(&mut session, "导言区读的文件");
 
-    // 出错时说清楚在哪里，改好了又能用
+    // On an error, say clearly where it is; once fixed, it works again
     save("\\oops");
     let mut problems = vec![];
     let mut each = |output: quicktex::Output| problems.push((output.ok, output.last, output.problems));
@@ -212,7 +214,8 @@ fn xelatex() {
     check(Engine::XeLatex, "xelatex");
 }
 
-/// 长的文档：停在正在写的地方前面，结果、行号和 SyncTeX 都要和从头排的一样。
+/// Long documents: stop just before the place being edited. The result, line numbers and SyncTeX must all match
+/// typesetting from the start.
 fn near(engine: Engine, program: &str) {
     if !has("latexmk") || !has(program) {
         return;
@@ -240,7 +243,8 @@ fn near(engine: Engine, program: &str) {
         session.settle();
     }
     assert!(session.is_near(), "{program}：停在后面的准备好了");
-    // 开头引用的编号变了，前面排好的不能用；结果还是要对
+    // A number referenced at the beginning changed, so the pages already typeset can't be used; the result must still
+    // be right
     chapter("\\section{New}");
     assert!(!session.is_near(), "{program}");
     assert_eq!(build(&mut session, Mode::Quick), [true], "{program}：编号事先算好");
@@ -249,7 +253,8 @@ fn near(engine: Engine, program: &str) {
     assert!(session.is_near(), "{program}");
     assert_eq!(build(&mut session, Mode::Quick), [true], "{program}");
     assert!(!used_latexmk(&main), "{program}");
-    // 后面的分页都变了，再排一遍，也不用 latexmk。改在后面和开头，用的引擎不一样
+    // All later page breaks changed, so run another pass, still without latexmk. Edits near the end and at the
+    // beginning use different engines
     let text = std::fs::read_to_string(&main).unwrap();
     let more = |at: &str| text.replace(at, &format!("{at}{}", "Several more words. ".repeat(150)));
     for at in ["see \\ref{s680}.\n", "see \\ref{s1}.\n"] {
@@ -258,7 +263,7 @@ fn near(engine: Engine, program: &str) {
         assert!(!used_latexmk(&main), "{program} {at}");
         session.settle();
     }
-    // 停在后面的也能加小节：书签等到唤醒以后才读
+    // An engine stopped near the end can take a new section too: bookmarks are only read after it wakes up
     let last = |words: &str| std::fs::write(&main, text.replace("The end.", words)).unwrap();
     for words in ["The end.", "The end. More."] {
         last(words);
@@ -277,7 +282,8 @@ fn near(engine: Engine, program: &str) {
             let line = text.lines().find(|l| l.starts_with(&format!("Input:{tag}:"))).unwrap();
             PathBuf::from(line.rsplit(':').next().unwrap()).file_name().unwrap().to_owned()
         };
-        // latexmk 让 XeLaTeX 先做 XDV，那时位置从版心算起，差多少写在文件头里
+        // latexmk has XeLaTeX produce XDV first. Positions are then relative to the text area, and the offset is in the
+        // file header
         let offset = |axis: &str| {
             let line = text.lines().find_map(|l| l.strip_prefix(axis)?.strip_prefix(" Offset:"));
             line.map_or(0, |l| l.trim().parse::<i64>().unwrap())
@@ -290,7 +296,7 @@ fn near(engine: Engine, program: &str) {
             let y = y.parse::<i64>().map_or(y.to_owned(), |y| (y + top).to_string());
             Some((name(tag), line.to_owned(), x.parse::<i64>().unwrap() + left, y, parts.next().map(str::to_owned)))
         });
-        // XeTeX 的书签放在页角的空盒子里，不影响找位置
+        // XeTeX puts bookmarks in empty boxes at the page corner, which doesn't affect finding positions
         places.filter(|(.., size)| size.as_deref() != Some("0,0,0")).collect::<Vec<_>>()
     };
     let made = dir.path().join("out/my paper.synctex.gz");
@@ -314,7 +320,7 @@ fn near_xelatex() {
     near(Engine::XeLatex, "xelatex");
 }
 
-/// 几种引用文献的宏包：加引用、改文献、出错。
+/// Several citation packages: adding citations, editing references, errors.
 #[test]
 fn citations() {
     if !has("latexmk") || !has("pdflatex") {
@@ -374,7 +380,8 @@ fn citations() {
     });
 }
 
-/// 没有存盘就排：看到的是编辑器里的，存盘以后不用再来，结果和从头编译的一样。
+/// Typesetting without saving: what you see is what is in the editor, nothing needs redoing after saving, and the
+/// result is the same as a build from scratch.
 fn unsaved(engine: Engine, program: &str) {
     if !has("latexmk") || !has(program) {
         return;
@@ -387,7 +394,7 @@ fn unsaved(engine: Engine, program: &str) {
     for i in 0..1000 {
         text += &format!("\\section{{S {i}}}\\label{{s{i}}}\nSome words $x^{{{i}}}$, see \\ref{{s{i}}}.\n\n");
     }
-    // Windows 上的换行
+    // Windows line breaks
     let crlf = |text: &str| text.replace('\n', "\r\n");
     std::fs::write(&main, crlf(&(text + "\\input{two}\n\n\\include{ch/one}\n\nThe end.\n\\end{document}\n"))).unwrap();
     std::fs::write(&two, "Short.\n").unwrap();
@@ -421,13 +428,13 @@ fn unsaved(engine: Engine, program: &str) {
     let output = made(live(&[(&one, chapter("Third."))]));
     assert!(output.last, "{program}");
     see("Third.");
-    // 写到一半：没有结果，以前的还在，改好了马上又能用
+    // Half-written: no result, the previous one stays, and once fixed it works again right away
     let broken = [(&*one, chapter("Broken $x"))];
     assert_eq!(held(live(&broken)), (true, 41, Some("$".to_owned())), "{program}");
     assert_eq!(held(live(&broken)), (true, 41, Some("$".to_owned())), "{program}：再问一次还是一样");
     assert_eq!(held(live(&[(&one, chapter("Broken $x^$."))])), (true, 41, None), "{program}");
     see("Third.");
-    // 两个文件都没有存；前面那个在停的地方以前
+    // Both files are unsaved; the first one is before the stop
     let output = made(live(&[(&one, chapter("Fourth.")), (&two, "Longer.\n".to_owned())]));
     assert!(output.last, "{program}");
     see("Fourth.");
@@ -436,7 +443,7 @@ fn unsaved(engine: Engine, program: &str) {
     made(live(&fifth));
     assert!(matches!(live(&fifth), Unsaved::Same), "{program}");
     see("Longer.");
-    // 不存了，回到磁盘上的。导言区改了也行
+    // No longer unsaved, back to what is on disk. Changing the preamble works too
     let text =
         std::fs::read_to_string(&main).unwrap().replace("\\begin{document}", "\\def\\new{Newer.}\\begin{document}");
     let text = text.replace("The end.", "\\new");
@@ -451,7 +458,7 @@ fn unsaved(engine: Engine, program: &str) {
     assert_eq!((missing.file.as_deref(), missing.line), (Some(one.as_path()), Some(42)), "{program}");
     assert_eq!(std::fs::read_to_string(&one).unwrap(), crlf(&chapter("Second.")), "不动用户的文件");
 
-    // 存盘
+    // Save
     let last = chapter("\\section{New}\nLast.");
     assert!(made(live(&[(&one, last.clone())])).last, "{program}");
     let time = || std::fs::metadata(dir.path().join("out/my paper.pdf")).unwrap().modified().unwrap();
@@ -477,7 +484,8 @@ fn unsaved_xelatex() {
     unsaved(Engine::XeLatex, "xelatex");
 }
 
-/// 改了导言区读的文件，存没存盘都一样：重新读一遍宏包就行，不用完整地编译。
+/// Changing a file that the preamble reads, saved or not: reading the packages again is enough, no full build is
+/// needed.
 fn preamble_files(engine: Engine, program: &str) {
     if !has("latexmk") || !has(program) {
         return;
@@ -511,13 +519,14 @@ fn preamble_files(engine: Engine, program: &str) {
     std::fs::write(&macros, define("macro", "Macro two.")).unwrap();
     assert_eq!(run(&mut session), (true, None), "{program}：存了导言区的 \\input");
     see("Macro two.");
-    // 时间比引擎启动早也算改了：从别处拷来的文件带着原来的时间
+    // A time earlier than the engine's start also counts as a change: files copied from elsewhere keep their original
+    // time
     std::fs::write(&style, sty("Style three.")).unwrap();
     let old = std::time::SystemTime::now() - Duration::from_secs(86400);
     std::fs::File::options().write(true).open(&style).unwrap().set_modified(old).unwrap();
     assert_eq!(run(&mut session), (true, None), "{program}：换成了旧的文件");
     see("Style three.");
-    // 没存盘的
+    // Unsaved
     let mut live = |words: &str| {
         let files = [(style.clone(), words.to_owned())].into_iter().collect();
         let result = session.build_unsaved(files, &Cancel::default()).unwrap();
@@ -527,7 +536,7 @@ fn preamble_files(engine: Engine, program: &str) {
     let four = live(&sty("Style four."));
     assert!(matches!(four, Unsaved::Made(_)), "{program}：{four:?}\n{:#?}", quicktex::notes::all());
     see("Style four.");
-    // 写到一半
+    // Half-written
     match live("\\ProvidesPackage{own}\n\\newcommand\\styled{Style\n") {
         Unsaved::Held(Some(held)) => assert_eq!((held.file, held.line), (style.clone(), 2), "{program}"),
         other => panic!("{program}：{other:?}"),
@@ -540,9 +549,9 @@ fn preamble_files(engine: Engine, program: &str) {
     session.settle();
     assert!(matches!(result, Unsaved::Made(_)), "{program}：{result:?}");
     see("Macro three.");
-    // 不存了，回到磁盘上的
+    // No longer unsaved, back to what is on disk
     see("Style three.");
-    // 写错了要说出来，改好了又快了
+    // Mistakes must be reported; once fixed, it is fast again
     std::fs::write(&style, "\\ProvidesPackage{own}\n\\oops\n").unwrap();
     assert!(!run(&mut session).0, "{program}");
     std::fs::write(&style, sty("Style six.")).unwrap();
@@ -568,7 +577,8 @@ fn preamble_files_xelatex() {
     preamble_files(Engine::XeLatex, "xelatex");
 }
 
-/// 文档里一直留着错误：编号和参考文献照样做完，以后也用等着的引擎；新的错误、改好了的都看得出来。
+/// The document keeps an error the whole time: numbering and references are still completed, and the standby engine is
+/// still used afterwards; new errors and fixed ones are both noticed.
 fn with_errors(engine: Engine, program: &str) {
     if !has("latexmk") || !has(program) {
         return;
@@ -598,18 +608,18 @@ fn with_errors(engine: Engine, program: &str) {
     assert_eq!(run(), (false, Some(Why::First), 1, false), "{program}");
     write("Two $x$.");
     assert_eq!(run(), (false, None, 1, false), "{program}");
-    // 错误的位置变了，还是同一个
+    // The error moved but is still the same one
     write("Three.\n\n\\section{More}");
     assert_eq!(run(), (false, None, 1, false), "{program}");
     assert!(aux(&main).contains("\\newlabel{late}{{2}"), "{program}");
-    // 多了一个，确认过一次就又快了
+    // One more error: after confirming it once, it is fast again
     write("Four. \\bad");
     assert_eq!(run(), (false, Some(Why::Error), 2, false), "{program}");
     write("Five. \\bad");
     assert_eq!(run(), (false, None, 2, false), "{program}");
     write("Six.");
     assert_eq!(run(), (false, None, 1, false), "{program}");
-    // 没有 PDF 的
+    // No PDF
     write("$\\left( x$");
     let (ok, why, ..) = run();
     assert_eq!((ok, why), (false, Some(Why::Error)), "{program}");
@@ -620,7 +630,7 @@ fn with_errors(engine: Engine, program: &str) {
     same_as_latexmk(&main, engine);
 }
 
-/// 关掉再打开，接着上次的结果用，不用先完整地编译。
+/// After closing and reopening, continue from the last result without a full build first.
 #[test]
 fn resumes_the_last_result() {
     if !has("latexmk") || !has("pdflatex") {
@@ -651,19 +661,19 @@ fn resumes_the_last_result() {
     assert_eq!(build(&mut resume(), Mode::Quick), [true]);
     assert!(used_latexmk(&main));
 
-    // 没存盘的马上能排
+    // Unsaved text can be typeset right away
     let mut second = resume();
     assert!(matches!(live(&mut second, "Newword"), Unsaved::Made(_)));
     assert!(!used_latexmk(&main) && String::from_utf8_lossy(&pages(&main)).contains("Newword"));
     drop(second);
-    // 关着的时候改了正文和参考文献，存盘也不用 latexmk
+    // The body and the references changed while it was closed; saving doesn't need latexmk either
     write("\\section{Two}\\label{t} \\ref{t}");
     bib("Changed");
     assert_eq!(build(&mut resume(), Mode::Quick).last(), Some(&true));
     assert!(!used_latexmk(&main));
     same_as_latexmk(&main, Engine::PdfLatex);
 
-    // 换了引擎、上次没有编译完，都不能接着用
+    // With a different engine, or if the last build didn't finish, the result can't be reused
     assert_eq!(build(&mut resume(), Mode::Quick), [true]);
     assert!(matches!(live(&mut Session::resume(job(Engine::LuaLatex)), "x"), Unsaved::Unable));
     let stopped = Cancel::default();

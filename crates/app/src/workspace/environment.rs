@@ -1,4 +1,5 @@
-//! 项目用哪一套 Python 和 R：右下角的选择，以及让终端和 Quarto 都用它。
+//! Which Python and R the project uses: the choice in the bottom-right corner, and making the terminal and Quarto both
+//! use it.
 
 use overglyph_core::config::{self, Config};
 use overglyph_core::language::Language;
@@ -8,20 +9,20 @@ use overglyph_terminal::program::{self, Program, Wanted};
 
 use super::*;
 
-/// 环境不对的提示，新的换掉旧的。
+/// The notice about a problem with the environment; a new one replaces the old one.
 struct EnvironmentNote;
 
-/// 找到的结果。
+/// What was found.
 #[derive(Default)]
 pub(super) struct Found {
     pub(super) environment: Environment,
-    /// 能在终端里用的程序。
+    /// Programs that can be used in the terminal.
     pub(super) programs: Vec<Program>,
-    /// 用户为这个项目选的。
+    /// What the user chose for this project.
     config: Config,
-    /// `.overglyph.toml` 读不了的原因。
+    /// Why `.overglyph.toml` can't be read.
     bad: Option<String>,
-    /// 可以选的。
+    /// The ones to choose from.
     pythons: Vec<Python>,
     r_versions: Vec<String>,
 }
@@ -32,7 +33,7 @@ impl Workspace {
         let wanted = Wanted { r: settings.r.clone(), python: settings.python.clone() };
         let folder = self.console_folder(cx);
         cx.background_spawn(async move {
-            // 记下的都还在时，这里只看一眼
+            // When everything recorded is still there, this is only a quick check
             let known = host::tools::known();
             let tools = overglyph_terminal::tools::refresh(&known);
             if tools != known {
@@ -51,12 +52,12 @@ impl Workspace {
         })
     }
 
-    /// 重新找一次，变了就让打开着的终端和实时预览跟上。
+    /// Searches again; if anything changed, open terminals and the live preview follow.
     pub(super) fn find_programs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finding = cx.spawn_in(window, async move |this, cx| drop(Self::look_again(&this, cx).await));
     }
 
-    /// 和 [`find_programs`](Self::find_programs) 一样，等到找完。
+    /// Like [`find_programs`](Self::find_programs), but waits until the search is done.
     pub(super) async fn look_again(this: &WeakEntity<Self>, cx: &mut AsyncWindowContext) -> Result<()> {
         let found = this.update(cx, |this, cx| this.look_for_programs(cx))?.await;
         this.update_in(cx, |this, window, cx| this.found_programs(found, window, cx))
@@ -73,7 +74,7 @@ impl Workspace {
         }
         for console in &self.consoles {
             let now = console.read(cx);
-            // 别的文件夹里的，不归这个项目管
+            // One in another folder is not this project's concern
             if Some(now.folder()) == self.found.environment.folder.as_deref()
                 && self.installing != Some(console.entity_id())
             {
@@ -83,16 +84,16 @@ impl Workspace {
         self.restart_live(window, cx);
     }
 
-    /// 启动 Quarto 渲染 `input` 时要设置的环境变量。
+    /// Environment variables to set when starting Quarto to render `input`.
     pub(super) fn quarto_vars(&self, input: &Path) -> Vars {
         let beside = || if input.is_dir() { Some(input) } else { input.parent() }.map(Path::to_owned);
-        // Quarto 在项目的文件夹里启动 R，没有项目时在文档旁边
+        // Quarto starts R in the project folder, or next to the document when there is no project
         let from = preview::project(input).map(|(folder, _)| folder).or_else(beside).unwrap_or_default();
         let data = host::dirs::app_dirs().map_or_else(std::env::temp_dir, |dirs| dirs.data);
         self.found.environment.for_quarto(&from, &data)
     }
 
-    /// 用户指定的环境找不到了，渲染时说一声。
+    /// The environment the user chose can't be found any more; says so when rendering.
     pub(super) fn explain_missing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.remove_notification::<EnvironmentNote>(cx);
         let text = match (&self.found.bad, self.found.environment.missing.first()) {
@@ -104,7 +105,7 @@ impl Workspace {
         window.push_notification(note.with_type(NotificationType::Warning), cx);
     }
 
-    /// 文档里的 Python 没有运行，因为没有 Jupyter：问要不要装。
+    /// Python in the document did not run because Jupyter is missing: asks whether to install it.
     pub(super) fn offer_jupyter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let install = self.found.environment.install_jupyter();
         let name = self.found.environment.python.as_ref().map_or("Python", |python| &python.name);
@@ -135,7 +136,7 @@ impl Workspace {
         window.push_notification(note, cx);
     }
 
-    /// 在终端里装，用户看得到经过。
+    /// Installs it in the terminal, where the user can watch the progress.
     fn install_jupyter(&mut self, program: Program, window: &mut Window, cx: &mut Context<Self>) {
         let Some(folder) = self.console_folder(cx) else { return };
         let console = self.add_console(program, folder, window, cx);
@@ -143,7 +144,7 @@ impl Workspace {
         self.reveal_console(&console, false, window, cx);
     }
 
-    /// 一个终端里的程序正常结束了；是装 Jupyter 的那个，就再渲染一次。
+    /// A program in a terminal finished normally; if it was the one installing Jupyter, renders again.
     pub(super) fn console_done(&mut self, id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         if self.installing == Some(id) {
             self.installing = None;
@@ -151,7 +152,7 @@ impl Workspace {
         }
     }
 
-    /// 项目改用这一套；空的是自动。
+    /// Switches the project to this one; empty means automatic.
     fn choose(&mut self, key: config::Key, choice: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.root(cx).map(Path::to_owned) else { return };
         if let Err(e) = config::set(&root, key, choice) {
@@ -159,7 +160,7 @@ impl Workspace {
             return self.notify_user(NotificationType::Error, text, window, cx);
         }
         self.refresh_files(cx);
-        // 这个文件可能正打开着；它也会重新找环境
+        // This file may be open right now; this also searches for environments again
         self.check_disk(false, window, cx);
     }
 
@@ -185,7 +186,8 @@ impl Workspace {
         .detach();
     }
 
-    /// 右下角的环境，点开可以改。和现在的项目没有关系时不显示。
+    /// The environment in the bottom-right corner; click to change it. Hidden when it has nothing to do with the
+    /// current project.
     pub(super) fn environment_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let root = self.root(cx)?.to_owned();
         let found = &self.found;
@@ -238,7 +240,7 @@ impl Workspace {
             let menu = menu.item(PopupMenuItem::new(t(Msg::EnvironmentOther)).on_click(move |_, window, cx| {
                 let _ = other.update(cx, |this, cx| this.choose_folder(window, cx));
             }));
-            // 只装了一个 R 就没有什么可选的
+            // With only one R installed there is nothing to choose
             let menu = if versions.len() > 1 || !config.r.is_empty() {
                 let auto = item(t(Msg::EnvironmentAutoR).to_owned(), config::Key::R, "");
                 versions.iter().fold(menu.separator().item(auto), |menu, version| {
@@ -255,18 +257,18 @@ impl Workspace {
         }))
     }
 
-    /// 能在终端里用的程序，按这个项目的环境。
+    /// Programs that can be used in the terminal, according to this project's environment.
     pub fn programs(&self) -> &[Program] {
         &self.found.programs
     }
 
-    /// 这个项目现在用的环境。
+    /// The environment this project uses now.
     pub fn environment(&self) -> &Environment {
         &self.found.environment
     }
 }
 
-/// 版本号前面加上 R；写的是路径或者别的程序就照原样。
+/// Puts R in front of a version number; a path or another program is left as is.
 fn r_name(choice: &str) -> String {
     if choice.starts_with(|c: char| c.is_ascii_digit()) { format!("R {choice}") } else { choice.to_owned() }
 }

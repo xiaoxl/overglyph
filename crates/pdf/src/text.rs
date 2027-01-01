@@ -1,4 +1,4 @@
-//! 页面上的文字和链接：用来搜索、复制和跳转。
+//! The text and links on a page, for searching, copying and jumping.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -16,21 +16,21 @@ use hayro::hayro_syntax::object::{
 use hayro::hayro_syntax::page::Page;
 use hayro::kurbo::{Affine, BezPath, Point, Rect, Shape as _};
 
-/// 页面上的一块，单位是点，从左上角算起。
+/// An area on the page, in points from the top left corner.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Area {
-    /// 左边。
+    /// Left edge.
     pub x: f32,
-    /// 上边。
+    /// Top edge.
     pub y: f32,
-    /// 宽。
+    /// Width.
     pub w: f32,
-    /// 高。
+    /// Height.
     pub h: f32,
 }
 
 impl Area {
-    /// 是不是包含这一点。
+    /// Returns whether it contains this point.
     pub fn contains(&self, x: f32, y: f32) -> bool {
         (self.x..=self.x + self.w).contains(&x) && (self.y..=self.y + self.h).contains(&y)
     }
@@ -49,52 +49,53 @@ impl From<Rect> for Area {
     }
 }
 
-/// 链接指向哪里。
+/// Where a link points.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
-    /// 网址。
+    /// A web address.
     Url(String),
-    /// 这份文档的一页（从 0 开始），和离上边多远。
+    /// A page of this document (counted from 0), and the distance from its top.
     Page(usize, f32),
 }
 
-/// 目录里的一条。
+/// An entry in the outline.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
-    /// 第几层，从 0 开始。
+    /// The level, counted from 0.
     pub level: u8,
-    /// 标题。
+    /// The title.
     pub title: String,
-    /// 指向哪里。
+    /// Where it points.
     pub target: Option<Target>,
 }
 
-/// 目录最多读这么多条；坏文件里可能有环。
+/// The most outline entries to read; a damaged file may contain cycles.
 const MAX_ENTRIES: usize = 20_000;
 
-/// 一页上的文字和链接。
+/// The text and links on a page.
 #[derive(Clone, Debug, Default)]
 pub struct PageText {
     text: String,
-    /// 每个字从 `text` 的哪里开始，画在哪里。空格和换行是我们加的，没有位置。
+    /// Where each character starts in `text` and where it is drawn. Spaces and newlines are added by us and have no
+    /// position.
     glyphs: Vec<(usize, Area)>,
-    /// 链接的位置和目标。
+    /// The positions and targets of links.
     pub links: Vec<(Area, Target)>,
 }
 
 impl PageText {
-    /// 全部文字。
+    /// Returns all the text.
     pub fn text(&self) -> &str {
         &self.text
     }
 
-    /// 从一点拖到另一点，选中了哪些文字。
+    /// Returns the text selected by dragging from one point to another.
     pub fn between(&self, from: (f32, f32), to: (f32, f32)) -> Range<usize> {
         let (Some(a), Some(b)) = (self.near(from), self.near(to)) else { return 0..0 };
         self.glyphs[a.min(b)].0..self.end(a.max(b))
     }
 
-    /// 离这一点最近的字：先看哪一行近，再看左右。
+    /// Returns the character nearest to the point: first the nearest line, then left and right.
     fn near(&self, (x, y): (f32, f32)) -> Option<usize> {
         let away = |from: f32, len: f32, at: f32| (from - at).max(at - from - len).max(0.);
         let far = |area: &Area| away(area.y, area.h, y) * 1000. + away(area.x, area.w, x);
@@ -107,13 +108,13 @@ impl PageText {
         start + self.text[start..end].trim_end().len()
     }
 
-    /// 一段文字画在哪里，同一行的合成一块。
+    /// Returns where a range of text is drawn, with one area per line.
     pub fn areas(&self, range: Range<usize>) -> Vec<Area> {
         let from = self.glyphs.partition_point(|(at, _)| *at < range.start);
         let mut found: Vec<Area> = vec![];
         for (_, area) in self.glyphs[from..].iter().take_while(|(at, _)| *at < range.end) {
             match found.last_mut() {
-                // 上下重叠一半以上、又在右边的是同一行
+                // Overlapping vertically by more than half and further right means the same line
                 Some(last)
                     if (last.y + last.h).min(area.y + area.h) - last.y.max(area.y) > area.h.min(last.h) / 2.
                         && area.x >= last.x =>
@@ -126,7 +127,7 @@ impl PageText {
         found
     }
 
-    /// 不分大小写地找。换行当成空格，行末用连字符断开的词也找得到。
+    /// Finds text, ignoring case. Newlines count as spaces, and words hyphenated at the end of a line are found too.
     pub fn find(&self, query: &str) -> Vec<Range<usize>> {
         let query: Vec<char> = flat(query).into_iter().map(|(_, c)| c).collect();
         if query.is_empty() {
@@ -148,12 +149,13 @@ impl PageText {
     }
 }
 
-/// 汉字、假名和全角标点，换行时中间没有空格。
+/// Chinese characters, kana and full-width punctuation, which have no space between them across a line break.
 fn wide(c: char) -> bool {
     matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{3ffff}')
 }
 
-/// 整理成便于比较的字，附上原来的位置。汉字旁边的空白不算。
+/// Turns the text into characters that are easy to compare, with their original positions. Whitespace next to Chinese
+/// characters is ignored.
 fn flat(text: &str) -> Vec<(usize, char)> {
     let mut out: Vec<(usize, char)> = vec![];
     for (at, c) in text.trim().char_indices() {
@@ -175,7 +177,7 @@ fn flat(text: &str) -> Vec<(usize, char)> {
     out
 }
 
-/// PDF 里给人看的文字：UTF-16、UTF-8，或者和 Latin-1 差不多的编码。
+/// Decodes human-readable text in a PDF: UTF-16, UTF-8, or an encoding close to Latin-1.
 fn decode(bytes: &[u8]) -> String {
     let text = match bytes {
         [0xfe, 0xff, rest @ ..] => {
@@ -191,17 +193,17 @@ fn decode(bytes: &[u8]) -> String {
         .join(" ")
 }
 
-/// PDFDocEncoding 里和 Latin-1 不同的常用字。
+/// Common characters where PDFDocEncoding differs from Latin-1.
 fn special(byte: u8) -> Option<char> {
     let table = "•†‡…—–ƒ⁄‹›−‰„“”‘’‚™ﬁﬂŁŒŠŸŽıłœšž";
     table.chars().nth(usize::from(byte.checked_sub(0x80)?))
 }
 
-/// 整份文档共用的东西。
+/// Things shared by the whole document.
 pub(crate) struct Reader<'a> {
     cache: InterpreterCache<'a>,
     pages: HashMap<ObjectIdentifier, usize>,
-    /// 命名的位置，第一次遇到时才读。
+    /// Named destinations, read only when the first one is encountered.
     names: Option<HashMap<Vec<u8>, Target>>,
     pdf: &'a Pdf,
 }
@@ -213,7 +215,7 @@ impl<'a> Reader<'a> {
         Reader { cache: InterpreterCache::new(), pages, names: None, pdf }
     }
 
-    /// 文档自带的目录。
+    /// Returns the document's own outline.
     pub(crate) fn outline(&mut self) -> Vec<Entry> {
         let xref = self.pdf.xref();
         let root = xref.get::<Dict<'_>>(xref.root_id()).and_then(|root| root.get::<Dict<'_>>("Outlines"));
@@ -233,7 +235,7 @@ impl<'a> Reader<'a> {
             };
             let title = item.get::<Bytes<'_>>("Title").map(|title| decode(&title)).unwrap_or_default();
             found.push(Entry { level, title, target });
-            // 后放的先出来：先看下一层，再看后面的
+            // Last in, first out: the level below comes first, then what follows
             left.extend(item.get("Next").map(|next| (next, level)));
             left.extend(item.get("First").map(|first| (first, level.saturating_add(1))));
         }
@@ -282,7 +284,7 @@ impl<'a> Reader<'a> {
         self.names.as_ref()?.get(&name).cloned()
     }
 
-    /// `[页 /XYZ x y 缩放]`，或者包着它的字典。
+    /// `[page /XYZ x y zoom]`, or a dictionary wrapping it.
     fn place(&self, place: Object<'a>) -> Option<Target> {
         let place = match place {
             Object::Array(place) => place,
@@ -318,7 +320,7 @@ impl<'a> Reader<'a> {
         }
         let tree = root.get::<Dict<'_>>("Names").and_then(|names| names.get::<Dict<'_>>("Dests"));
         let mut nodes: Vec<Dict<'_>> = tree.into_iter().collect();
-        // 坏文件里可能有环
+        // A damaged file may contain cycles
         let mut left = 100_000;
         while let Some(node) = nodes.pop() {
             left -= 1;
@@ -345,15 +347,15 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// 不画图，只记下文字。
+/// Draws nothing and only records the text.
 #[derive(Default)]
 struct Writer {
     page: PageText,
-    /// 上一个字的基线起点、右端和字号。
+    /// The baseline origin, right edge and font size of the previous character.
     last: Option<(Point, f64, f64)>,
-    /// 上一个字是汉字或中文标点。
+    /// The previous character is a Chinese character or Chinese punctuation.
     wide: bool,
-    /// 每个字形的右端，单位是千分之一字号。
+    /// The right edge of each glyph, in thousandths of the font size.
     widths: HashMap<u128, f64>,
 }
 
@@ -373,13 +375,13 @@ impl Writer {
             Some(BfString::String(text)) => text,
             None => return,
         };
-        // Type 3 字形的单位由字体自己定，换不成字号，只用原点
+        // Type 3 fonts define their own glyph units, which cannot be converted to the font size, so use only the origin
         let unit = if matches!(glyph, Glyph::Outline(_)) { 1. } else { 0. };
         let width = self.width(glyph).max(1.) * unit;
         let at = transform * Point::ORIGIN;
         let size = (transform * Point::new(0., 1000. * unit) - at).hypot().max(1.);
         let end = (transform * Point::new(width, 0.)).x;
-        // 标点会被压窄或留白，不是空格
+        // Punctuation may be squeezed or padded; that is not a space
         let text_is_wide = text.starts_with(|c| wide(c) || matches!(c, '‘' | '’' | '“' | '”' | '—' | '…' | '·'));
         if let Some((from, right, old)) = self.last {
             let em = size.max(old);

@@ -1,4 +1,5 @@
-# 在真的 Windows 上试一样东西，改了这个文件就会跑。这次：Quarto 的 PDF 边写边更新，再试
+# Tries something out on real Windows; runs whenever this file changes. This time: updating the Quarto PDF while
+# typing.
 name: Try
 
 on:
@@ -15,11 +16,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      # 这次的脚本要不要 TeX 和 Quarto
+      # Whether this run's script needs TeX and Quarto.
       TOOLS: "true"
     steps:
       - uses: actions/checkout@v4
-      - name: 安装 TeX
+      - name: Install TeX
         if: env.TOOLS == 'true'
         shell: pwsh
         env:
@@ -28,30 +29,30 @@ jobs:
           $assets = (Invoke-RestMethod https://api.github.com/repos/rstudio/tinytex-releases/releases/latest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }).assets
           $assets.name
           $pick = $assets | Where-Object { $_.name -match '^TinyTeX-1-.*(zip|exe)$' -and $_.name -notmatch 'linux|darwin|mac|arm' } | Select-Object -First 1
-          if (-not $pick) { throw "没有合适的文件" }
-          "用 $($pick.name)"
+          if (-not $pick) { throw "no suitable file" }
+          "using $($pick.name)"
           curl.exe -fsSL -o $pick.name $pick.browser_download_url
-          if ($LASTEXITCODE) { throw "下载失败" }
+          if ($LASTEXITCODE) { throw "download failed" }
           New-Item -ItemType Directory C:/tex | Out-Null
           7z x $pick.name -oC:/tex -y | Select-Object -Last 3
           Get-ChildItem C:/tex
-          # 装成 TeX Live 的样子
+          # Laid out like a TeX Live installation.
           New-Item -ItemType Directory C:/texlive | Out-Null
           Move-Item C:/tex/TinyTeX C:/texlive/2026
           $bin = (Get-ChildItem C:/texlive -Recurse -Filter lualatex.exe | Select-Object -First 1).DirectoryName
           $bin >> $env:GITHUB_PATH
-          if (-not $bin) { throw "没有 lualatex" }
+          if (-not $bin) { throw "no lualatex" }
           & "$bin/latexmk.exe" --version
           & "$bin/tlmgr.bat" option repository https://mirror.ctan.org/systems/texlive/tlnet | Select-Object -Last 1
           & "$bin/tlmgr.bat" update --self 2>&1 | Select-Object -Last 3
-          # 镜像偶尔没有响应，换一个再试
+          # Mirrors occasionally don't respond; try another one.
           foreach ($n in 1..5) {
             & "$bin/tlmgr.bat" install amscls natbib cite biblatex biber logreq biblatex-trad xstring csquotes cleveref enumitem listings booktabs mathtools caption pgf xcolor makeindex tcolorbox fontawesome5 tikzfill pdfcol environ trimspaces koma-script bookmark float upquote microtype parskip xurl footnotehyper selnolig luatexbase multirow fancyvrb framed geometry unicode-math lualatex-math collection-fontsrecommended cm-super 2>&1 | Select-Object -Last 8
             if ((& "$bin/kpsewhich.exe" cite.sty cleveref.sty) -and (Test-Path "$bin/makeindex.exe")) { break }
-            if ($n -eq 5) { throw "宏包没有装上" }
+            if ($n -eq 5) { throw "packages were not installed" }
             Start-Sleep 10
           }
-      - name: q2 和 Python
+      - name: q2 and Python
         shell: pwsh
         run: |
           pip install -q quarto2==2.0.56 jupyter matplotlib 2>&1 | Select-Object -Last 3
@@ -59,27 +60,27 @@ jobs:
           curl.exe -fsSL -o pandoc.zip https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-windows-x86_64.zip
           7z x pandoc.zip -oC:/pandoc -y | Select-Object -Last 1
           $exe = (Get-ChildItem C:/pandoc -Recurse -Filter pandoc.exe | Select-Object -First 1)
-          if (-not $exe) { throw "没有 pandoc" }
+          if (-not $exe) { throw "no pandoc" }
           $exe.DirectoryName >> $env:GITHUB_PATH
-      - name: 操作
+      - name: Run
         shell: pwsh
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
         run: |
           "==== plain"
           $bin = (Get-Command lualatex).Source | Split-Path; "TeX $bin"
-          # Quarto 自己的 TinyTeX，用了就会失败
+          # Quarto's own TinyTeX; using it makes the run fail.
           $tiny = "$env:APPDATA/TinyTeX/bin/windows"; New-Item -ItemType Directory -Force $tiny | Out-Null
           foreach ($n in "lualatex", "xelatex", "pdflatex", "kpsewhich") { Copy-Item C:/Windows/System32/where.exe "$tiny/$n.exe" }
           Set-Content "$tiny/tlmgr.bat" "@exit /b 7"
           New-Item -ItemType Directory -Force C:/doc | Out-Null
           Set-Content C:/doc/a.qmd "---`ntitle: T`nformat: pdf`n---`n`nHello."
           cargo test -q -p overglyph-quarto --no-run
-          "==== q2 测试"
+          "==== q2 tests"
           cargo test --no-fail-fast -p overglyph-quarto -- --nocapture --test-threads 1
           $one = $LASTEXITCODE
-          "==== 快慢"
+          "==== speed"
           cargo build -q -p overglyph-quarto --example live --bin quarto-tex-stand-in
           Copy-Item -Recurse demo C:/demo; (Get-Content C:/demo/quarto.qmd -Raw).Replace("Words can be", "Typing here. Words can be") | Set-Content -NoNewline C:/demo/quarto.qmd
           target/debug/examples/live.exe "$PWD/target/debug/quarto-tex-stand-in.exe" C:/demo/quarto.qmd "Typing here." "Typed"
-          "退出 $one"; exit $one
+          "exit $one"; exit $one

@@ -1,6 +1,8 @@
-//! 终端：找到本机的 R、Python 和命令行，运行它们，记住屏幕上有什么。不依赖界面。
+//! Terminal: finds the local R, Python and shells, runs them, and keeps track of what is on the screen. Does not depend
+//! on the UI.
 //!
-//! 屏幕内容由 `alacritty_terminal` 解析，它也负责各系统的伪终端。只有这里直接用它。
+//! The screen contents are parsed by `alacritty_terminal`, which also handles the pseudoterminals of each system. Only
+//! this crate uses it directly.
 
 pub mod environment;
 pub mod keys;

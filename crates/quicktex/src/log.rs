@@ -1,32 +1,32 @@
-//! 从 LaTeX 日志里找出错误和警告。
+//! Finds errors and warnings in a LaTeX log.
 
 use std::path::{Path, PathBuf};
 
-/// 严重程度。
+/// Severity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-    /// 错误。
+    /// An error.
     Error,
-    /// 警告。
+    /// A warning.
     Warning,
-    /// 排版上的小问题，例如一行太长。
+    /// A minor layout issue, such as an overfull line.
     Layout,
 }
 
-/// 一个问题。
+/// A problem.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
-    /// 严重程度。
+    /// Severity.
     pub level: Level,
-    /// 说明。
+    /// The message.
     pub message: String,
-    /// 在哪个文件。
+    /// Which file it is in.
     pub file: Option<PathBuf>,
-    /// 第几行，从 1 开始。
+    /// The line number, counting from 1.
     pub line: Option<usize>,
 }
 
-/// 解析日志，错误排在前面。`main` 是主文件，日志里的相对路径从它所在的文件夹算起。
+/// Parses the log, errors first. `main` is the main file; relative paths in the log start from its folder.
 pub fn parse(log: &str, main: &Path) -> Vec<Problem> {
     let dir = main.parent().unwrap_or(Path::new(""));
     let lines: Vec<&str> = log.lines().collect();
@@ -54,7 +54,8 @@ pub fn parse(log: &str, main: &Path) -> Vec<Problem> {
             }
         } else if is_warning(line) {
             let mut message = line.trim().to_owned();
-            // 太长的警告会折行，到空行为止；宏包的每行前面有宏包名
+            // Long warnings wrap and run until a blank line; each line of a package's warning starts with the package
+            // name
             while let Some(next) =
                 lines.get(at).filter(|l| !l.trim().is_empty() && !is_warning(l) && !l.starts_with(')'))
             {
@@ -68,7 +69,7 @@ pub fn parse(log: &str, main: &Path) -> Vec<Problem> {
                 message.push_str(next);
                 at += 1;
             }
-            // 每一处都已经单独列出
+            // Each occurrence has already been listed separately
             if !message.contains("There were undefined") {
                 let number = number_after(&message, "on input line ");
                 add(Level::Warning, message, files.current(), number);
@@ -78,7 +79,7 @@ pub fn parse(log: &str, main: &Path) -> Vec<Problem> {
                 let number = number_after(line, "at lines ").or_else(|| number_after(line, "at line "));
                 add(Level::Layout, (*line).to_owned(), files.current(), number);
             }
-            // 后面跟着那一行的内容，里面的括号不是文件
+            // The contents of that line follow; parentheses in them are not files
             while lines.get(at).is_some_and(|l| !l.trim().is_empty() && !l.starts_with(['[', ')', '('])) {
                 at += 1;
             }
@@ -93,7 +94,7 @@ pub fn parse(log: &str, main: &Path) -> Vec<Problem> {
     found
 }
 
-/// 日志用括号表示正在读哪个文件。
+/// The log uses parentheses to show which file is being read.
 #[derive(Default)]
 struct Files(Vec<Option<String>>);
 
@@ -123,7 +124,7 @@ impl Files {
     }
 }
 
-/// `文件:行号: 说明`。Windows 的路径里也有冒号。
+/// `file:line: message`. Windows paths contain a colon too.
 fn located(line: &str) -> Option<(&str, usize, &str)> {
     line.match_indices(':').find_map(|(i, _)| {
         let (file, rest) = (&line[..i], &line[i + 1..]);
@@ -138,7 +139,7 @@ fn is_word(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
-/// 错误后面的 `l.12 出错的内容`。
+/// The `l.12 offending text` after an error.
 fn context<'a>(lines: &[&'a str]) -> (Option<&'a str>, Option<usize>) {
     for line in lines.iter().take(20) {
         if line.starts_with("! ") || located(line).is_some() {

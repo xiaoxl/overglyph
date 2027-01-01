@@ -1,5 +1,6 @@
-# Overglyph 的控制台启动时运行：没有另外选后端时，把 matplotlib 的图存成 PNG，交给 Overglyph 显示。
-# 文件名是“第几张-第几次更新.png”；写完才改成这个名字，所以看到了就是完整的。
+# Runs when an Overglyph console starts: unless another backend was chosen, saves matplotlib figures as PNG for
+# Overglyph to display. The file name is "figure number-update number.png"; a file only gets this name once it is fully
+# written, so any file you see is complete.
 
 
 def _overglyph():
@@ -8,7 +9,7 @@ def _overglyph():
     import weakref
 
     folder = os.environ.pop("OVERGLYPH_PLOTS", None)
-    # 在这里启动的别的程序用不着这个文件
+    # Other programs started from here don't need this file
     own = os.environ.pop("OVERGLYPH_PYTHONSTARTUP", None)
     if own:
         os.environ["PYTHONSTARTUP"] = own
@@ -18,11 +19,11 @@ def _overglyph():
         return own
 
     NAME = "overglyph_plots"
-    known = []  # [图, 第几张, 第几次]
+    known = []  # [figure, figure number, update number]
     count = 0
 
     def save():
-        """存好新画的和改过的图。"""
+        """Saves new and changed figures."""
         nonlocal count
         pyplot = sys.modules.get("matplotlib.pyplot")
         module = sys.modules.get(NAME)
@@ -88,7 +89,7 @@ def _overglyph():
         sys.modules[NAME] = module
 
     class Finder:
-        """第一次用 pyplot 以前换后端；用户自己选过的不动。"""
+        """Switches the backend before pyplot is first used; leaves the user's own choice alone."""
 
         @staticmethod
         def find_spec(name, path=None, target=None):
@@ -110,7 +111,7 @@ def _overglyph():
     try:
         ip = get_ipython()
     except NameError:
-        # 没有 IPython：每次显示提示符以前看一看
+        # Without IPython: check before each prompt is shown
         class Prompt(str):
             def __str__(self):
                 save()
@@ -122,7 +123,8 @@ def _overglyph():
     last = None
 
     def before(info):
-        # 运行一整段代码，或者把同一句再运行一次，都从新的图开始；一句一句运行时，接着往同一张图上画
+        # Running a whole block of code, or the same statement again, starts with a new figure; running statement by
+        # statement keeps drawing on the same one
         nonlocal last
         import ast
 

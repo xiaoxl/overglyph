@@ -1,45 +1,46 @@
-//! 比较一个文件的两个版本，精确到词。
+//! Compares two versions of a file, down to the word.
 //!
-//! LaTeX 里一段常常是一整行，所以改动混在一起显示：删掉的和新加的都留在句子里。
+//! In LaTeX a paragraph is often one whole line, so changes are shown mixed together: removed and added text both stay
+//! in the sentence.
 
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use similar::{Algorithm, ChangeTag, DiffOp, TextDiff, capture_diff_slices_deadline};
 
-/// 改动前后各显示几行没变的。
+/// How many unchanged lines to show before and after a change.
 const CONTEXT: usize = 3;
-/// 相同的部分不到这么多，就不混在一起显示。
+/// If less than this share is the same, the two are not shown mixed together.
 const ALIKE: f32 = 0.4;
 
-/// 一小段文字的来历。
+/// Where a short piece of text came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tag {
-    /// 没变。
+    /// Unchanged.
     Same,
-    /// 删掉的。
+    /// Removed.
     Removed,
-    /// 新加的。
+    /// Added.
     Added,
 }
 
-/// 对比里的一行。
+/// A row in the comparison.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
-    /// 跳过了几行没变的。
+    /// The number of unchanged lines skipped.
     Gap(usize),
-    /// 一行文字。
+    /// A line of text.
     Line {
-        /// 在新版本里是第几行，从 0 开始；整行删掉的没有。
+        /// The line in the new version, counted from 0; `None` if the whole line was removed.
         number: Option<usize>,
-        /// 内容。
+        /// The content.
         text: String,
-        /// 变了的部分。
+        /// The parts that changed.
         marks: Vec<(Range<usize>, Tag)>,
     },
 }
 
-/// 拆成词；汉字和标点每个算一个，空白连在一起。
+/// Splits into words; each Chinese character or punctuation mark counts as one, and runs of whitespace stay together.
 fn words(text: &str) -> Vec<&str> {
     let kind = |c: char| match c {
         '\n' => 0,
@@ -67,7 +68,7 @@ struct Rows {
     rows: Vec<Row>,
     text: String,
     marks: Vec<(Range<usize>, Tag)>,
-    /// 新版本里写到第几行。
+    /// The current line in the new version.
     at: usize,
 }
 
@@ -88,7 +89,7 @@ impl Rows {
         }
     }
 
-    /// 这一行写完了，`end` 是换行的来历。
+    /// Finishes the line; `end` says where the newline came from.
     fn line(&mut self, end: Tag) {
         let (text, marks) = (std::mem::take(&mut self.text), std::mem::take(&mut self.marks));
         let number = (end != Tag::Removed).then_some(self.at);
@@ -96,7 +97,7 @@ impl Rows {
         self.rows.push(Row::Line { number, text, marks });
     }
 
-    /// 最后一行可能没有换行。
+    /// The last line may have no newline.
     fn flush(&mut self) {
         if !self.text.is_empty() {
             let gone = self.marks.iter().all(|(_, tag)| *tag == Tag::Removed) && !self.marks.is_empty();
@@ -105,18 +106,18 @@ impl Rows {
     }
 }
 
-/// 新版本里的几行是怎么来的。
+/// How some lines in the new version came about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lines {
-    /// 新加的，从 0 开始。
+    /// Added; counted from 0.
     Added(Range<usize>),
-    /// 改过的。
+    /// Changed.
     Changed(Range<usize>),
-    /// 这一行前面删掉了几行。
+    /// Lines were removed before this line.
     Removed(usize),
 }
 
-/// 新版本里哪些行跟旧的不一样。
+/// Returns which lines of the new version differ from the old one.
 pub fn lines(old: &str, new: &str) -> Vec<Lines> {
     let deadline = Instant::now() + Duration::from_secs(1);
     let lines = TextDiff::configure().algorithm(Algorithm::Patience).deadline(deadline).diff_lines(old, new);
@@ -129,16 +130,16 @@ pub fn lines(old: &str, new: &str) -> Vec<Lines> {
     changed.collect()
 }
 
-/// 比较两个版本，只留下改动和它附近的几行。
+/// Compares two versions, keeping only the changes and a few lines around them.
 pub fn diff(old: &str, new: &str) -> Vec<Row> {
-    // 太复杂时给一个粗一点的结果，不要一直算
+    // If it gets too complex, give a coarser result instead of computing forever
     let deadline = Instant::now() + Duration::from_secs(1);
     let lines = TextDiff::configure().algorithm(Algorithm::Patience).deadline(deadline).diff_lines(old, new);
     let (a, b) = (lines.old_slices(), lines.new_slices());
     let mut out = Rows::default();
     let groups = lines.grouped_ops(CONTEXT);
     let mut seen = 0;
-    // 只有一行时，说跳过了一行还不如直接显示
+    // For a single line, showing it is better than saying one line was skipped
     let skip = |out: &mut Rows, from: usize, to: usize| match to.saturating_sub(from) {
         0 => {}
         1 => {
@@ -172,7 +173,7 @@ pub fn diff(old: &str, new: &str) -> Vec<Row> {
     out.rows
 }
 
-/// 改过的一块。
+/// One changed block.
 fn block(out: &mut Rows, from: &str, to: &str, deadline: Instant) {
     let (a, b) = (words(from), words(to));
     let ops = capture_diff_slices_deadline(Algorithm::Myers, &a, &b, Some(deadline));
@@ -202,7 +203,7 @@ fn block(out: &mut Rows, from: &str, to: &str, deadline: Instant) {
 mod tests {
     use super::*;
 
-    /// 删掉的写成 `[-…-]`，新加的写成 `{+…+}`。
+    /// Writes removed text as `[-…-]` and added text as `{+…+}`.
     fn show(old: &str, new: &str) -> Vec<String> {
         let line = |row: Row| match row {
             Row::Gap(n) => format!("… {n}"),

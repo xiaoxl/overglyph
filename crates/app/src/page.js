@@ -1,5 +1,6 @@
-// 网页和源码的对应。q2 在每一段上写了 data-loc="文件:行:列-行:列"，这里靠它找到对应的行。
-// q2 的实时预览把正文放在同源的内嵌框架里，每次更新都会换掉其中的元素，所以每次都重新找。
+// Maps between the web page and the source. q2 puts data-loc="file:line:column-line:column" on every block, which is
+// used here to find the matching lines. q2's live preview keeps the text in a same-origin iframe and replaces elements
+// in it on every update, so they are looked up again every time.
 (() => {
   if (window.top !== window || window.__overglyph) return;
   const MARK = "data-overglyph";
@@ -15,21 +16,21 @@
     }
     return document.querySelector("[data-loc]") ? document : null;
   };
-  // 只认正文这个文件里的；结尾在下一行开头的，不算下一行
+  // Only accept those in the main text's file; an end at the start of the next line doesn't include that line.
   const lines = (element) => {
     const m = /^0:(\d+):\d+-(\d+):(\d+)$/.exec(element.getAttribute("data-loc"));
     if (!m) return null;
     const [from, to] = [+m[1], +m[2]];
     return [from, +m[3] <= 1 && to > from ? to - 1 : to];
   };
-  // 最里面的那些段，外面的大块不要
+  // The innermost blocks, not the larger ones around them.
   const blocks = (doc, wanted) => {
     const found = [...doc.querySelectorAll("[data-loc]")].filter((e) => lines(e) && wanted(e));
     const outer = new Set();
     for (const e of found) for (let up = e.parentElement; up; up = up.parentElement) outer.add(up);
     return found.filter((e) => !outer.has(e));
   };
-  // 滚动的可能是里面的一层，不是整个页面
+  // What scrolls may be an inner layer rather than the whole page.
   const scroller = (doc) => {
     for (let e = doc.querySelector("[data-loc]"); e; e = e.parentElement) {
       if (e.scrollHeight > e.clientHeight && /auto|scroll/.test(doc.defaultView.getComputedStyle(e).overflowY)) return e;
@@ -63,7 +64,7 @@
     if (first.top < 0 || Math.min(last.bottom, first.top + height / 2) > height) scroll(doc, first.top - height / 4);
   };
 
-  // 源码的这一行在编辑器最上面
+  // This source line is at the top of the editor.
   const align = (line) => {
     const doc = page();
     if (!doc) return;
@@ -90,7 +91,7 @@
       const range = selection.getRangeAt(0);
       const found = blocks(doc, (e) => {
         if (!range.intersectsNode(e)) return false;
-        // 只碰到边上，没有选中里面的字，不算
+        // Only touching the edge, without selecting any text inside, doesn't count.
         const inside = doc.createRange();
         inside.selectNodeContents(e);
         if (range.compareBoundaryPoints(Range.START_TO_START, inside) > 0) {
@@ -122,7 +123,7 @@
         if (seen.length) send("scroll", Math.min(...seen.map((e) => lines(e)[0])));
       }, 60);
     }, { passive: true, capture: true });
-    // 预览更新以后元素是新的，重新标出来
+    // After the preview updates the elements are new; mark them again.
     let changed = 0;
     new MutationObserver(() => {
       clearTimeout(changed);

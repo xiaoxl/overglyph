@@ -1,4 +1,4 @@
-//! 编译和渲染：LaTeX、Quarto，以及直接显示的网页。
+//! Building and rendering: LaTeX, Quarto, and web pages that are shown directly.
 
 use std::time::{Instant, SystemTime};
 
@@ -12,36 +12,36 @@ use overglyph_tex::synctex::SyncTex;
 
 use super::*;
 
-/// 要做什么。
+/// What to do.
 enum Job {
     Latex,
-    /// 渲染这个文件，或者整个项目文件夹；`to` 是指定的格式。
+    /// Render this file, or the whole project folder; `to` is the requested format.
     Quarto {
         path: PathBuf,
         to: Option<String>,
     },
-    /// 直接显示这个网页。
+    /// Show this web page directly.
     Page(PathBuf),
 }
 
-/// 做完以后要显示的东西。
+/// What to show when the work is done.
 struct Built {
     ok: bool,
     result: Option<PathBuf>,
     log: Option<PathBuf>,
     problems: Vec<Problem>,
-    /// 从 `.qmd` 做成的 PDF 和它的对应关系；LaTeX 的在 PDF 旁边。
+    /// The PDF made from a `.qmd` and its sync data; for LaTeX it is next to the PDF.
     sync: Option<SyncTex>,
     no_jupyter: bool,
-    /// 出错了，显示的还是以前的 PDF。
+    /// There was an error, and the PDF being shown is still the earlier one.
     old: bool,
-    /// 为什么完整地编译。
+    /// Why it was a full build.
     why: Option<Why>,
-    /// Quarto 文档里的代码没有运行，用的是上次的输出。
+    /// The code in the Quarto document was not run; the previous output was used.
     reused: bool,
 }
 
-/// 没能开始，或者被取消。
+/// It could not start, or was cancelled.
 enum Stopped {
     Cancelled,
     Because(String),
@@ -59,7 +59,8 @@ fn stopped(failure: quicktex::Failure) -> Stopped {
 impl From<quicktex::Output> for Built {
     fn from(output: quicktex::Output) -> Self {
         let quicktex::Output { ok, pdf, log, problems, why, .. } = output;
-        // 有错误也可能排得完；日志最后写，PDF 比它早很多就是以前的
+        // Typesetting may finish even with errors; the log is written last, so a PDF much older than it is from an
+        // earlier build
         let time = |path: &Option<PathBuf>| std::fs::metadata(path.as_ref()?).ok()?.modified().ok();
         let early = |(pdf, log): (SystemTime, SystemTime)| pdf + Duration::from_secs(1) < log;
         let old = !ok && time(&pdf).zip(time(&log)).is_none_or(early);
@@ -98,22 +99,22 @@ fn render(
     })
 }
 
-/// 为什么没有边写边编译。
+/// Why there is no live build while typing.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Blocked {
-    /// 没有信任这个文件夹。
+    /// This folder is not trusted.
     Untrusted,
-    /// 这份 PDF 没有打开。
+    /// This PDF is not open.
     Closed(String),
-    /// 有 `latexmkrc`。
+    /// There is a `latexmkrc`.
     Settings,
-    /// 还没有编译成过。
+    /// It has never been built successfully.
     First,
-    /// 引擎准备不好，或者排的结果不可靠。
+    /// The engine could not be prepared, or its output is not reliable.
     Engine,
-    /// Quarto 文档的代码或设置改了，要存盘才能运行。
+    /// The code or settings in the Quarto document changed; it has to be saved before they can run.
     Code,
-    /// 这份 Quarto 文档不行。
+    /// This Quarto document can't be updated this way.
     Quarto,
 }
 
@@ -136,14 +137,15 @@ fn same_file(one: &Path, other: &Path) -> bool {
     one == other || matches!((one.canonicalize(), other.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-/// 停下这么久，就排没存盘的。
+/// After a pause this long, typeset the unsaved text.
 const PAUSE: Duration = Duration::from_millis(300);
 
-/// 渲染比这个快，保存时就自动再跑一遍文档里的代码。
+/// If rendering is faster than this, the code in the document is run again automatically on save.
 const QUICK: Duration = Duration::from_secs(5);
 
 impl Workspace {
-    /// 按正在写的文件和项目类型决定做什么。`pdf`：要 PDF，不管文档自己写的是什么格式。
+    /// Decides what to do from the file being written and the project type. `pdf`: a PDF is wanted, whatever format the
+    /// document itself specifies.
     fn job(&self, pdf: bool, cx: &App) -> Option<Job> {
         let tab = self.active.as_ref().map(|tab| tab.read(cx)).filter(|tab| !tab.reference);
         let path = tab.and_then(|tab| tab.path.clone());
@@ -152,7 +154,7 @@ impl Workspace {
         let quarto = |path: PathBuf| {
             let names = tab.map(|tab| live::formats(&path, &tab.text(cx).to_string())).unwrap_or_default();
             let is_pdf = |name: &&String| quarto::pdf::is_pdf(name);
-            // 本来就是 PDF 的也写明格式，才能得到对应关系
+            // Name the format even if it is already PDF, or there is no sync data
             let to = if pdf {
                 Some(names.iter().find(is_pdf).cloned().unwrap_or_else(|| "pdf".to_owned()))
             } else {
@@ -174,28 +176,28 @@ impl Workspace {
         })
     }
 
-    /// 保存这个文件以后要不要自动编译。
+    /// Whether to build automatically after this file is saved.
     pub(super) fn builds_on_save(&self, path: &Path) -> bool {
         is_tex_source(path) || has_extension(path, &["qmd"]) || self.rendered.as_deref() == Some(path)
     }
 
-    /// 编译或渲染。`asked`：是用户点的，不是保存引起的。
+    /// Builds or renders. `asked`: the user requested it, as opposed to a save.
     pub fn build(&mut self, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.active.as_ref().and_then(|tab| tab.read(cx).path.clone());
         let pdf = !asked && path.is_some_and(|path| self.wants_pdf(&path, cx));
         self.build_as(asked, pdf, window, cx);
     }
 
-    /// 上次把这个 `.qmd` 做成了 PDF，而且 PDF 还开着。
+    /// Whether this `.qmd` was last made into a PDF and that PDF is still open.
     pub(super) fn wants_pdf(&self, path: &Path, cx: &App) -> bool {
         let pdf = self.rendered_pdfs.get(path);
         pdf.is_some_and(|pdf| self.pdfs.iter().any(|view| view.read(cx).path() == pdf))
     }
 
-    /// 和 [`build`](Self::build) 一样；`pdf`：Quarto 文档要做成 PDF。
+    /// Same as [`build`](Self::build); `pdf`: make the Quarto document into a PDF.
     pub(super) fn build_as(&mut self, asked: bool, pdf: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(job) = self.job(pdf, cx) else {
-            // 普通的 Markdown 不用渲染，打开预览就行
+            // Plain Markdown needs no rendering, just open the preview
             let markdown = self.active.as_ref().is_some_and(|tab| tab.read(cx).language == Language::Markdown);
             if asked && markdown {
                 if self.markdown.is_none() {
@@ -207,7 +209,8 @@ impl Workspace {
             return;
         };
         if !asked && self.work != Work::Idle {
-            // 不打断别的编译：一直存的话，长的文档就永远编译不完。没存盘的要给它让位，除非正好在排现在的样子
+            // Don't interrupt another build: with constant saving, a long document would never finish building.
+            // Typesetting unsaved text has to give way to it, unless it is typesetting exactly the current text
             self.build_again = true;
             if self.work == (Work::Live { fresh: false }) {
                 self.cancel.cancel();
@@ -218,7 +221,7 @@ impl Workspace {
         if asked && matches!(job, Job::Latex) {
             self.hurry = Some(host::urgency::hurry());
         }
-        // 代码可能要跑很久：用户渲染过一次，而且很快，保存时才再跑
+        // The code may take a long time: only run it again on save if the user has rendered it once and it was fast
         let has_code = |tab: &Entity<Tab>| {
             let text = tab.read(cx).text(cx).to_string();
             text.lines().any(|line| line.trim_start().starts_with("```{"))
@@ -238,7 +241,7 @@ impl Workspace {
             (self.root(cx).map(Path::to_owned), self.main.clone(), self.engine, self.kind());
         let entry = self.entry.clone();
         let usual = cx.global::<Session>().settings().latex_engine;
-        // 正在编译的已经过时
+        // The build in progress is out of date
         self.cancel.cancel();
         let cancel = Cancel::default();
         self.cancel = cancel.clone();
@@ -252,7 +255,7 @@ impl Workspace {
             let main = match &job {
                 Job::Quarto { path, .. } | Job::Page(path) => Some(path.clone()),
                 Job::Latex => {
-                    // 普通文件夹里只编译正在写的这个
+                    // In an ordinary folder, only build the file being written
                     let search = root.clone().filter(|_| kind == Kind::Latex);
                     let find = async move {
                         target::main_file(entry.as_deref(), active.as_deref(), search.as_deref(), last.as_deref())
@@ -325,15 +328,15 @@ impl Workspace {
             let started = Instant::now();
             let (result, typesetter) = result.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                // 已经有新的一次在等着，状态由它来改
+                // Otherwise a new build is already waiting, and it will update the state
                 if !cancel.cancelled() {
                     if let Some(path) = page.filter(|_| result.as_ref().is_ok_and(|r| r.ok)) {
-                        // 重新要了网页，保存时就不再更新 PDF
+                        // The user asked for a web page again, so saving no longer updates the PDF
                         match result.as_ref().ok().and_then(|r| r.result.clone()).filter(|made| is_pdf(made)) {
                             Some(made) => this.rendered_pdfs.insert(path.clone(), made),
                             None => this.rendered_pdfs.remove(&path),
                         };
-                        // 没有运行代码的，不知道代码要跑多久
+                        // If the code was not run, we don't know how long it takes
                         if !result.as_ref().is_ok_and(|r| r.reused) {
                             this.render_time = Some((path, started.elapsed()));
                         }
@@ -341,17 +344,17 @@ impl Workspace {
                     this.built(result, asked, started.elapsed(), window, cx);
                 }
             });
-            // 结果已经显示了，再把代码的输出记下来
+            // The result is already shown; now record the output of the code
             let Some(mut typesetter) = typesetter else { return };
             let learn = cx.background_spawn(async move {
                 typesetter.learn(&cancel);
                 typesetter
             });
             let typesetter = learn.await;
-            // 渲染时可能关掉了加速
+            // The speedup may have been turned off while rendering
             let _ = this.update(cx, |this, cx| {
                 this.typesetter = Self::speeds_latex(cx).then_some(typesetter);
-                // 渲染的时候又写了
+                // More was typed while rendering
                 let tab = this.active.as_ref().map(|tab| tab.read(cx)).filter(|tab| tab.dirty());
                 let path = tab.and_then(|tab| tab.path.clone());
                 this.write_again |= path.is_some_and(|path| this.updates_quarto(&path, cx));
@@ -359,14 +362,14 @@ impl Workspace {
         });
     }
 
-    /// 代码以前运行过，也没有改，渲染时不用再运行。
+    /// Whether the code has run before and has not changed, so rendering need not run it again.
     fn code_is_known(&self, job: &Job, cx: &App) -> bool {
         let Job::Quarto { path, to: Some(to) } = job else { return false };
         let text = self.active.as_ref().map(|tab| tab.read(cx).text(cx).to_string()).unwrap_or_default();
         Self::speeds_latex(cx) && quarto::remembers(path, &text, to, &self.quarto_vars(path))
     }
 
-    /// 前面的停下以后做这件事；做完了，看这期间有没有别的要做。
+    /// Does this work after the previous one stops; when done, checks whether anything else came up in the meantime.
     fn start_work(
         &mut self,
         work: Work,
@@ -380,11 +383,11 @@ impl Workspace {
         let turn = self.turn;
         let previous = std::mem::replace(&mut self.build_task, Task::ready(()));
         self.build_task = cx.spawn_in(window, async move |this, cx| {
-            // 等它完全停下，两个程序不能同时写一个文件夹
+            // Wait for it to stop completely; two programs must not write to one folder at the same time
             previous.await;
             run(this.clone(), cx).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                // 后面已经排着新的了
+                // Otherwise newer work is already queued
                 if this.turn == turn {
                     this.work = Work::Idle;
                     if !this.build_again {
@@ -396,17 +399,17 @@ impl Workspace {
         });
     }
 
-    /// 忙的时候又保存过，或者又写了，再来一次。
+    /// Goes again if something was saved or typed while busy.
     fn catch_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.build_again) {
-            // 等这一步的任务结束，新的才能接着跑
+            // The new build can only start once the task for this step has ended
             cx.defer_in(window, |this, window, cx| this.build(false, window, cx));
         } else if std::mem::take(&mut self.write_again) {
             cx.defer_in(window, |this, window, cx| this.build_unsaved(window, cx));
         }
     }
 
-    /// 复制最近编译的记录，说明为什么快、为什么慢。
+    /// Copies the log of recent builds, which explains why they were fast or slow.
     pub(super) fn copy_build_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = cx.global::<Session>().settings();
         let main = self.main.clone();
@@ -445,7 +448,7 @@ impl Workspace {
         self.notify_user(NotificationType::Info, t(Msg::NoticeReportCopied).to_owned(), window, cx);
     }
 
-    /// 停下来一会儿，就把没存盘的 LaTeX 也排出来。每次按键都会来。
+    /// After a short pause, typesets the unsaved LaTeX as well. Called on every key press.
     pub(super) fn build_after_pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Work::Live { fresh } = &mut self.work {
             *fresh = false;
@@ -460,15 +463,16 @@ impl Workspace {
         });
     }
 
-    /// 没存盘的 LaTeX 源码。只拿一份引用，转成文字放到后台做。
+    /// The unsaved LaTeX sources. This only takes a reference; converting to text is left to the background.
     fn unsaved_latex(&self, cx: &App) -> Vec<(PathBuf, Rope)> {
         let tabs = self.tabs.iter().map(|tab| tab.read(cx)).filter(|tab| tab.dirty() && !tab.reference);
-        // 别的编码存盘以后不是这个样子
+        // With other encodings, the saved file would not look like this
         let tabs = tabs.filter(|tab| matches!(tab.format.encoding, Encoding::Utf8 | Encoding::Utf8Bom));
         tabs.filter_map(|tab| Some((tab.path.clone().filter(|path| is_tex_source(path))?, tab.text(cx)))).collect()
     }
 
-    /// 用等着的引擎排编辑器里的样子。没有引擎、排不出来，都不出声，等存盘以后正常编译。
+    /// Typesets what is in the editor using the standby engine. If there is no engine or typesetting fails, it stays
+    /// silent and leaves it to the normal build after saving.
     pub(super) fn build_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.active.as_ref().and_then(|tab| tab.read(cx).path.clone()) else { return };
         if self.work != Work::Idle {
@@ -493,7 +497,7 @@ impl Workspace {
             let Some(main) = main.await else { return note("while typing: no main file") };
             let taken = this.update(cx, |this, cx| {
                 let made = main.with_file_name(quicktex::OUT).join(main.with_extension("pdf").file_name()?);
-                // 看着 PDF 才值得排；还没有 PDF 就做一份
+                // Only worth typesetting if the PDF is being viewed; if there is no PDF yet, make one
                 let shown = this.pdfs.iter().any(|pdf| same_file(pdf.read(cx).path(), &made)) || !made.is_file();
                 let trusted = cx.global::<Session>().trusts(&main);
                 this.blocked = match (trusted, shown) {
@@ -510,12 +514,12 @@ impl Workspace {
             });
             let Ok(Some((session, chosen, usual))) = taken else { return };
             let _ = this.update(cx, |this, _| this.wait.preparing = true);
-            // 等引擎准备好再看文字，这期间写的也就一起排了
+            // Look at the text only once the engine is ready, so anything typed in the meantime is typeset too
             let session = cx
                 .background_spawn({
                     let cancel = cancel.clone();
                     async move {
-                        // 刚打开的项目，接着用上次的结果
+                        // The project was just opened; continue from the last result
                         let session = session.filter(|session| session.job().main == main).unwrap_or_else(|| {
                             quicktex::Session::resume(overglyph_tex::job(&main, target::engine(&main, chosen, usual)))
                         });
@@ -532,7 +536,8 @@ impl Workspace {
                         note("while typing: a latexmkrc is in use");
                         this.blocked = Some(Blocked::Settings);
                     } else if this.begun.insert(session.job().main.clone()) {
-                        // 没有上次的结果，先完整地编译一次；只替用户做一次，做不成就等用户自己来
+                        // There is no earlier result, so do a full build first; do this only once on the user's behalf,
+                        // and if it fails, wait for them to do it
                         note("while typing: no earlier result, building first");
                         this.build_again = true;
                     } else {
@@ -599,13 +604,13 @@ impl Workspace {
         });
     }
 
-    /// 这个 Quarto 文档的 PDF 边写边更新。
+    /// Whether this Quarto document's PDF is updated while typing.
     pub(super) fn updates_quarto(&self, path: &Path, cx: &App) -> bool {
         let live = cx.global::<Session>().settings().latex_live && Self::speeds_latex(cx);
         live && self.wants_pdf(path, cx) && !self.saved_only.contains(path)
     }
 
-    /// 和 [`build_unsaved`](Self::build_unsaved) 一样，`path` 是做成了 PDF 的 Quarto 文档。
+    /// Same as [`build_unsaved`](Self::build_unsaved), where `path` is a Quarto document that was made into a PDF.
     fn build_unsaved_quarto(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if !Self::speeds_latex(cx) || self.saved_only.contains(&path) || self.must_rest(window, cx) {
             return;
@@ -617,7 +622,7 @@ impl Workspace {
             return cx.notify();
         }
         let tab = self.active.as_ref().map(|tab| tab.read(cx));
-        // 别的编码存盘以后不是这个样子
+        // With other encodings, the saved file would not look like this
         let tab = tab.filter(|tab| matches!(tab.format.encoding, Encoding::Utf8 | Encoding::Utf8Bom));
         let Some(text) = tab.map(|tab| tab.text(cx)) else { return };
         let vars = self.quarto_vars(&path);
@@ -656,7 +661,8 @@ impl Workspace {
                         this.show_pdf(made, false, sync, window, cx);
                     }
                     Live::Held(held) => this.held = held,
-                    // 没有上次的结果，先存盘的样子做一次；只替用户做一次
+                    // There is no earlier result, so render the saved version once first; do this only once on the
+                    // user's behalf
                     Live::Later(Later::First) if this.begun.insert(path.clone()) => this.build_again = true,
                     Live::Later(Later::First) => this.blocked = Some(Blocked::First),
                     Live::Later(Later::Save) => this.blocked = Some(Blocked::Code),
@@ -672,13 +678,14 @@ impl Workspace {
         });
     }
 
-    /// 要不要让引擎提前准备。关掉就只用 `latexmk`。
+    /// Whether to let the engine prepare in advance. When off, only `latexmk` is used.
     pub(super) fn speeds_latex(cx: &App) -> bool {
         let settings = cx.global::<Session>().settings();
         settings.latex_standby && settings.auto_build
     }
 
-    /// 编译 LaTeX。可能先给一个编号还不全对的结果，补完再给一次。
+    /// Builds LaTeX. It may first give a result whose numbers are not all correct yet, then another after the remaining
+    /// passes.
     async fn build_latex(
         this: &WeakEntity<Self>,
         job: quicktex::Job,
@@ -688,7 +695,7 @@ impl Workspace {
     ) {
         let taken = this.update(cx, |this, cx| (this.latex.take(), Self::speeds_latex(cx)));
         let Ok((session, keep)) = taken else { return };
-        // 用户点的总是完整地编译一遍
+        // A build requested by the user is always a full one
         let mode = if asked { Mode::Full } else { Mode::Quick };
         let started = Instant::now();
         let (sender, results) = async_channel::unbounded();
@@ -696,7 +703,7 @@ impl Workspace {
             let cancel = cancel.clone();
             async move {
                 let session = session.filter(|session| *session.job() == job);
-                // 用户点的反正要完整地编译
+                // A build requested by the user is a full one anyway
                 let start = if keep && !asked { quicktex::Session::resume } else { quicktex::Session::new };
                 let mut session = session.unwrap_or_else(|| start(job));
                 let mut ok = false;
@@ -714,7 +721,7 @@ impl Workspace {
         });
         while let Ok(result) = results.recv().await {
             let _ = this.update_in(cx, |this, window, cx| {
-                // 已经有新的一次在等着，状态由它来改
+                // A new build is already waiting, and it will update the state
                 if cancel.cancelled() {
                     return;
                 }
@@ -726,18 +733,18 @@ impl Workspace {
             });
         }
         let (session, evidence) = work.await;
-        // 编译时可能关掉了加速
+        // The speedup may have been turned off while building
         let _ = this.update(cx, |this, cx| {
             if let Some(evidence) = evidence {
                 this.numbers_built(session.job().main.clone(), evidence, cx);
             }
             this.latex = Self::speeds_latex(cx).then_some(session);
-            // 别的文件还没有存，刚才排的是它们存盘的样子
+            // Other files are still unsaved, and what was just typeset was their saved version
             this.write_again |= cx.global::<Session>().settings().latex_live && !this.unsaved_latex(cx).is_empty();
         });
     }
 
-    /// 能不能编译这个文件；没有信任过的，用户主动编译时才问。
+    /// Whether this file may be built; if it is not trusted yet, only ask when the user requests the build.
     pub(super) async fn ask_trust(
         this: &WeakEntity<Self>,
         main: &Path,
@@ -773,13 +780,14 @@ impl Workspace {
         Ok(trusted)
     }
 
-    /// 刚打开一个项目：还没说过信不信任就问一次，编译和 Git 都不用再问。
+    /// A project was just opened: if the user has not said whether they trust it, ask once, so that neither builds nor
+    /// Git need to ask again.
     pub(super) fn welcome_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(folder) = self.root(cx).map(Path::to_owned) else { return };
         if cx.global::<Session>().should_ask_trust(&folder) {
             cx.spawn_in(window, async move |this, cx| {
                 if Self::prompt_trust(&this, &folder, cx).await.unwrap_or(false) {
-                    // 信任以后才能显示网页，再找一次
+                    // Web pages can only be shown once the folder is trusted, so look again
                     let _ = this.update_in(cx, |this, window, cx| {
                         this.looked.clear();
                         this.follow_preview(window, cx);
@@ -790,7 +798,7 @@ impl Workspace {
         }
     }
 
-    /// 保存了却没有编译，要说一声为什么；每个项目只说一次。
+    /// Explains why saving did not start a build; only once per project.
     fn explain_trust(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.trust_explained, true) {
             self.notify_user(NotificationType::Info, t(Msg::NoticeNotTrusted).to_owned(), window, cx);
@@ -827,7 +835,8 @@ impl Workspace {
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
         self.mark_faults(&self.tabs, cx);
         self.show_held(cx);
-        // 用户要编译时，出错就打开问题面板，改好了再收起来。自动编译常常是写到一半，只在状态栏里说
+        // When the user requests a build, errors open the problems panel, and it closes again once they are fixed.
+        // Automatic builds often catch half-written text, so those only report in the status bar
         let open = self.dock.read(cx).is_shown(self.problems.entity_id(), cx);
         if failed && asked && !open {
             self.toggle_problems(cx);
@@ -837,7 +846,8 @@ impl Workspace {
         }
         match output.result {
             Some(path) if is_pdf(&path) => {
-                // 以前直接放在主文件旁边的那一份不会再更新，留着会看错
+                // The copy that used to be placed next to the main file is no longer updated; leaving it open would be
+                // misleading
                 let old = self
                     .main
                     .as_ref()
@@ -847,7 +857,7 @@ impl Workspace {
                 let old = self.pdfs.iter().position(|pdf| old.as_deref() == Some(pdf.read(cx).path()));
                 self.show_pdf(path.clone(), output.old, output.sync, window, cx);
                 if asked && let Some(pdf) = self.pdfs.iter().find(|pdf| pdf.read(cx).path() == path) {
-                    // 可能正盖在网页或别的预览下面
+                    // It may be hidden behind a web page or another preview
                     let id = pdf.entity_id();
                     self.dock.update(cx, |dock, cx| dock.select(id, cx));
                 }
@@ -862,7 +872,7 @@ impl Workspace {
                 }
                 self.show_page(&path, window, cx)
             }
-            // 保存时自动更新的，不用每次都说
+            // No need to say so every time for automatic updates on save
             Some(path) if asked => {
                 let text = fill(t(Msg::NoticeRendered), &[("path", &path.display())]);
                 self.notify_user(NotificationType::Success, text, window, cx);
@@ -873,7 +883,7 @@ impl Workspace {
         self.remember(window, cx);
     }
 
-    /// 把编译的错误标在这些标签的正文里。
+    /// Marks the build errors in the text of these tabs.
     pub(super) fn mark_faults(&self, tabs: &[Entity<Tab>], cx: &mut Context<Self>) {
         let mut found: HashMap<PathBuf, Vec<(usize, String)>> = HashMap::new();
         for problem in self.problems.read(cx).items().iter().filter(|problem| problem.level == Level::Error) {
@@ -889,7 +899,7 @@ impl Workspace {
         }
     }
 
-    /// 没有写完的地方，光标离开了才标。
+    /// Marks the unfinished place, but only once the cursor has left it.
     pub(super) fn show_held(&self, cx: &mut Context<Self>) {
         let held = self.held.as_ref().filter(|held| !self.is_writing_at(held, cx));
         for tab in &self.tabs {
@@ -909,7 +919,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 编译完成并且显示出结果之前一直等着，给测试用。
+    /// Waits until the build is done and its result is shown; for tests.
     pub fn wait_for_build(&mut self) -> Task<()> {
         std::mem::replace(&mut self.build_task, Task::ready(()))
     }

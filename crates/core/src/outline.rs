@@ -1,21 +1,22 @@
-//! 大纲：从章节标题生成。逐行找，不完整解析，写到一半的文档也能用。
+//! The outline, generated from section headings. Searches line by line without full parsing, so it also works for
+//! half-written documents.
 
 use crate::language::Language;
 
-/// 一个标题。
+/// A heading.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Heading {
-    /// 层级，数字越小越高。
+    /// The level; a smaller number is higher.
     pub level: u8,
-    /// 标题文字。
+    /// The heading text.
     pub title: String,
-    /// 在第几行，从 0 开始。
+    /// The line it is on, counted from 0.
     pub line: usize,
-    /// 排出来的编号，例如 `2.1`；不知道就是空的。
+    /// The typeset number, for example `2.1`; empty when unknown.
     pub number: String,
 }
 
-/// 文档的大纲。没有标题的格式返回空的。
+/// The document's outline. Empty for formats without headings.
 pub fn outline(text: &str, language: Language) -> Vec<Heading> {
     match language {
         Language::Latex => latex(text),
@@ -34,10 +35,10 @@ const SECTIONS: [(&str, u8); 7] = [
     ("subparagraph", 6),
 ];
 
-/// 这些环境里的内容原样输出，里面的 `\section` 不是标题。
+/// The content of these environments is output verbatim, so a `\section` inside is not a heading.
 const VERBATIM: [&str; 5] = ["verbatim", "verbatim*", "lstlisting", "minted", "comment"];
 
-/// 标题可以跨行，最多往后看这么多字节。
+/// A heading can span lines; look at most this many bytes ahead.
 const TITLE_LIMIT: usize = 1000;
 
 fn latex(text: &str) -> Vec<Heading> {
@@ -55,7 +56,7 @@ fn latex(text: &str) -> Vec<Heading> {
         }
         let code = uncommented(raw);
         for (i, _) in code.match_indices('\\') {
-            // `\\section` 是换行加普通文字
+            // `\\section` is a line break followed by plain text
             if code[..i].bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1 {
                 continue;
             }
@@ -81,7 +82,7 @@ fn latex(text: &str) -> Vec<Heading> {
     found
 }
 
-/// 去掉 `%` 之后的注释；`\%` 不是注释。
+/// Removes the comment after `%`; `\%` is not a comment.
 fn uncommented(line: &str) -> &str {
     let mut escaped = false;
     for (i, c) in line.char_indices() {
@@ -94,7 +95,7 @@ fn uncommented(line: &str) -> &str {
     line
 }
 
-/// 命令名后面的 `*[短标题]{标题}`，取花括号里的。
+/// The `*[short title]{title}` after the command name; takes the part in braces.
 fn latex_title(rest: &str) -> Option<String> {
     let mut rest = rest.strip_prefix('*').unwrap_or(rest).trim_start();
     if rest.starts_with('[') {
@@ -105,7 +106,7 @@ fn latex_title(rest: &str) -> Option<String> {
     Some(title.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-/// 开头那一对括号里的内容，里面可以再套花括号。
+/// The content of the pair of brackets at the start, which may contain nested ones.
 fn group(text: &str, open: char, close: char) -> Option<&str> {
     let mut depth = 0usize;
     let mut escaped = false;
@@ -132,7 +133,7 @@ fn markdown(text: &str) -> Vec<Heading> {
     let mut found: Vec<Heading> = vec![];
     let mut fence: Option<(char, usize)> = None;
     let mut front_matter = text.starts_with("---") && text.lines().next().is_some_and(|l| l.trim_end() == "---");
-    // 上一行如果是普通文字，下一行的 === 或 --- 会把它变成标题
+    // If the previous line is plain text, a following === or --- turns it into a heading
     let mut paragraph: Option<(usize, &str)> = None;
     for (line, raw) in text.lines().enumerate() {
         if front_matter {
@@ -168,7 +169,7 @@ fn markdown(text: &str) -> Vec<Heading> {
             found.push(Heading { level, title: markdown_title(title), line: at, number: String::new() });
             paragraph = None;
         } else {
-            // 只认单行的；列表、引用、表格不会变成标题
+            // Only single lines are recognized; lists, quotes and tables don't become headings
             let plain = !body.is_empty() && !body.starts_with(['>', '|', '-', '*', '+', ':', '<']);
             paragraph = (plain && paragraph.is_none()).then_some((line, body));
         }
@@ -187,7 +188,7 @@ fn underline(line: &str) -> Option<u8> {
     }
 }
 
-/// 去掉结尾的 `###` 和 Quarto 的 `{#sec-x .class}`。
+/// Removes a trailing `###` and Quarto's `{#sec-x .class}`.
 fn markdown_title(s: &str) -> String {
     let mut s = s.trim();
     if s.ends_with('}')

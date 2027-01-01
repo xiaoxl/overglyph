@@ -1,4 +1,4 @@
-//! 屏幕上现在有什么，整理成容易画的样子。
+//! What is on the screen now, arranged so that it is easy to draw.
 
 use alacritty_terminal::Term;
 use alacritty_terminal::event::EventListener;
@@ -6,80 +6,80 @@ use alacritty_terminal::grid::Dimensions as _;
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::vte::ansi::{self, NamedColor, Rgb};
 
-/// 颜色，由界面决定具体是什么。
+/// A color; the UI decides what it actually is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Color {
-    /// 平常的文字。
+    /// Normal text.
     Text,
-    /// 平常的背景。
+    /// Normal background.
     Background,
-    /// 256 色里的一个；前 16 个跟着界面的明暗。
+    /// One of the 256 colors; the first 16 follow the UI's light or dark mode.
     Indexed(u8),
-    /// 程序指定的。
+    /// Set by the program.
     Rgb(u8, u8, u8),
 }
 
-/// 一行里样子相同、挨着的一段字。
+/// A run of adjacent text in a line with the same style.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {
-    /// 从第几格开始。
+    /// The column where it starts.
     pub column: usize,
-    /// 占几格。
+    /// How many columns it takes up.
     pub width: usize,
-    /// 文字。
+    /// The text.
     pub text: String,
-    /// 文字的颜色。
+    /// The text color.
     pub color: Color,
-    /// 背景。
+    /// The background.
     pub background: Color,
-    /// 粗体。
+    /// Bold.
     pub bold: bool,
-    /// 斜体。
+    /// Italic.
     pub italic: bool,
-    /// 淡一些。
+    /// Dimmed.
     pub dim: bool,
-    /// 下划线。
+    /// Underlined.
     pub underline: bool,
-    /// 删除线。
+    /// Struck through.
     pub strike: bool,
-    /// 选中了。
+    /// Selected.
     pub selected: bool,
 }
 
-/// 光标的样子。
+/// The shape of the cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorShape {
-    /// 方块。
+    /// A block.
     Block,
-    /// 竖线。
+    /// A vertical bar.
     Bar,
-    /// 下划线。
+    /// An underline.
     Underline,
 }
 
-/// 光标在哪里。
+/// Where the cursor is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cursor {
-    /// 屏幕上的第几行。
+    /// The line on the screen.
     pub line: usize,
-    /// 第几格。
+    /// The column.
     pub column: usize,
-    /// 在两格宽的字上。
+    /// It is on a character two columns wide.
     pub wide: bool,
-    /// 样子。
+    /// The shape.
     pub shape: CursorShape,
 }
 
-/// 屏幕上的内容。
+/// The contents of the screen.
 #[derive(Clone, Debug, Default)]
 pub struct Screen {
-    /// 每一行。
+    /// The lines.
     pub lines: Vec<Vec<Piece>>,
-    /// 光标；程序把它藏起来，或者滚到了上面时没有。
+    /// The cursor; `None` if the program hides it or the view is scrolled up.
     pub cursor: Option<Cursor>,
-    /// 往上滚了多少行。
+    /// How many lines the view is scrolled up.
     pub scrolled: usize,
-    /// 上面一共还有多少行。
+    /// How many lines there are above in total.
     pub history: usize,
 }
 
@@ -126,7 +126,7 @@ fn piece(cell: &Cell, column: usize, selected: bool) -> Piece {
 }
 
 impl Piece {
-    /// 不是 ASCII 的字可能用别的字体，宽度对不上，所以各画各的。
+    /// Non-ASCII characters may use another font whose widths don't match, so each is drawn separately.
     fn takes(&self, next: &Piece) -> bool {
         let same = self.color == next.color
             && self.background == next.background
@@ -184,7 +184,7 @@ pub(crate) fn read<T: EventListener>(term: &Term<T>) -> Screen {
 }
 
 impl Screen {
-    /// 一行的文字，两格宽的字不补空格。
+    /// The text of a line, without padding spaces for characters two columns wide.
     pub fn text(&self, line: usize) -> String {
         let mut out = String::new();
         let mut column = 0;
@@ -197,7 +197,7 @@ impl Screen {
         out
     }
 
-    /// 所有的文字。
+    /// All the text.
     pub fn all_text(&self) -> String {
         (0..self.lines.len()).map(|line| self.text(line) + "\n").collect()
     }

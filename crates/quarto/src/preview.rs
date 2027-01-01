@@ -1,5 +1,5 @@
-//! 常驻的实时预览：`q2 preview`，没有装 q2 时用 Quarto 1 的 `quarto preview`。
-//! 它自己盯着磁盘上的文件，我们只管启动、找到网址和结束。
+//! A long-running live preview: `q2 preview`, or Quarto 1's `quarto preview` if q2 isn't installed. It watches the
+//! files on disk itself; we only start it, find the URL and stop it.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -9,7 +9,7 @@ use host::tools;
 
 use crate::{Failure, Tool, Vars, io_failure, plain, programs};
 
-/// 不是网页的格式，预览每次都要重新做一份文件。
+/// Formats that aren't web pages; the preview has to make a new file every time.
 const FILES: [&str; 17] = [
     "pdf",
     "typst",
@@ -30,7 +30,7 @@ const FILES: [&str; 17] = [
     "jats",
 ];
 
-/// 文档写了哪些格式，按先后。文档没有写就看项目配置 `project` 里的。
+/// The formats the document declares, in order. If it declares none, those in the project configuration `project`.
 pub fn declared(text: &str, project: Option<&str>) -> Vec<String> {
     let head = text.trim_start_matches('\u{feff}').strip_prefix("---").map(|rest| {
         let lines = rest.lines().skip(1).take_while(|line| !matches!(line.trim_end(), "---" | "..."));
@@ -40,9 +40,10 @@ pub fn declared(text: &str, project: Option<&str>) -> Vec<String> {
     if names.is_empty() { project.map(formats).unwrap_or_default() } else { names }
 }
 
-/// 要用 `--to` 指定哪一种网页格式；`None` 表示文档自己的就是。没有写网页格式的，也可以当网页看。
+/// Which web format to request with `--to`; `None` means the document's own is already one. Documents that don't
+/// declare a web format can still be viewed as a web page.
 pub fn web_format(names: &[String]) -> Option<String> {
-    // 扩展的格式写成 `期刊-pdf`
+    // Extension formats are written `journal-pdf`
     let last = |name: &str| name.rsplit('-').next().unwrap_or_default().to_owned();
     match names.iter().position(|name| !FILES.contains(&&*last(name))) {
         Some(0) => None,
@@ -54,7 +55,8 @@ pub fn web_format(names: &[String]) -> Option<String> {
     }
 }
 
-/// YAML 最外层的 `format` 里有哪些名字。只认常见的几种写法，认不出来就当没有写。
+/// The names in the top-level `format` of the YAML. Only the common ways of writing it are recognized; anything else
+/// counts as not declared.
 fn formats(yaml: &str) -> Vec<String> {
     let clean = |text: &str| {
         let text = text.split(" #").next().unwrap_or_default().trim().trim_start_matches("- ");
@@ -77,7 +79,7 @@ fn formats(yaml: &str) -> Vec<String> {
     names.into_iter().filter(|name| !name.is_empty()).collect()
 }
 
-/// 这个文件属于哪个 Quarto 项目：往上找最近的 `_quarto.yml`。
+/// Which Quarto project the file belongs to: looks upwards for the nearest `_quarto.yml`.
 pub fn project(file: &Path) -> Option<(PathBuf, PathBuf)> {
     file.ancestors().skip(1).find_map(|folder| {
         let config = ["_quarto.yml", "_quarto.yaml"].map(|name| folder.join(name)).into_iter().find(|p| p.is_file())?;
@@ -85,7 +87,8 @@ pub fn project(file: &Path) -> Option<(PathBuf, PathBuf)> {
     })
 }
 
-/// 以前渲染好的 PDF 和网页，最近做的在前：先看项目的输出文件夹，再看文件旁边。
+/// Previously rendered PDFs and web pages, most recent first: looks in the project's output folder, then next to the
+/// file.
 pub fn made(file: &Path) -> Vec<PathBuf> {
     let output = project(file).and_then(|(root, config)| {
         let folder = output_folder(&std::fs::read_to_string(config).ok()?)?;
@@ -94,7 +97,7 @@ pub fn made(file: &Path) -> Vec<PathBuf> {
     let newest = |extensions: &[&str]| {
         let paths = output.iter().map(PathBuf::as_path).chain([file]);
         let paths = paths.flat_map(|path| extensions.iter().map(|extension| path.with_extension(extension)));
-        // 两处都有时，旁边的是以前留下的
+        // If both places have one, the one next to the file is a leftover
         paths.filter(|path| path != file).find_map(|path| {
             let about = path.metadata().ok().filter(|about| about.is_file())?;
             Some((about.modified().ok()?, path))
@@ -105,7 +108,8 @@ pub fn made(file: &Path) -> Vec<PathBuf> {
     found.into_iter().map(|(_, path)| path).collect()
 }
 
-/// 项目配置里的输出文件夹；没有写就按项目类型。`None` 表示放在文件旁边。
+/// The output folder from the project configuration; if not given, it depends on the project type. `None` means next to
+/// the file.
 fn output_folder(yaml: &str) -> Option<String> {
     let lines = yaml.lines().skip_while(|line| !line.starts_with("project:")).skip(1);
     let lines: Vec<_> = lines.take_while(|line| line.is_empty() || line.starts_with([' ', '#'])).collect();
@@ -121,10 +125,10 @@ fn output_folder(yaml: &str) -> Option<String> {
     })
 }
 
-/// 一个实时预览。丢掉它，程序就结束。
+/// A live preview. Dropping it ends the program.
 pub struct Preview {
     cancel: Cancel,
-    /// q2 的临时文件；强制结束时它来不及自己删。
+    /// q2's temporary files; when killed, it has no chance to delete them itself.
     data: PathBuf,
 }
 
@@ -137,12 +141,13 @@ impl Default for Preview {
 }
 
 impl Preview {
-    /// 准备好在另一个线程里运行的那一部分。`folder` 是项目文件夹，没有项目时是文件所在的文件夹。
+    /// Prepares the part that runs on another thread. `folder` is the project folder, or the file's folder if there is
+    /// no project.
     pub fn runner(&self, file: PathBuf, folder: PathBuf, to: Option<String>, vars: Vars) -> Runner {
         Runner { cancel: self.cancel.clone(), data: self.data.clone(), file, folder, to, vars }
     }
 
-    /// 结束它和它启动的程序。
+    /// Ends it and the programs it started.
     pub fn stop(&self) {
         self.cancel.cancel();
         let _ = std::fs::remove_dir_all(&self.data);
@@ -155,7 +160,7 @@ impl Drop for Preview {
     }
 }
 
-/// 见 [`Preview::runner`]。
+/// See [`Preview::runner`].
 pub struct Runner {
     cancel: Cancel,
     data: PathBuf,
@@ -166,7 +171,8 @@ pub struct Runner {
 }
 
 impl Runner {
-    /// 一直运行到它结束。能看了就调用 `ready`，给出网址。自己停下来时返回它最后说的话。
+    /// Runs until it ends. Calls `ready` with the URL once there is something to see. If it stops by itself, returns
+    /// the last thing it said.
     pub fn run(self, mut ready: impl FnMut(Tool, String)) -> Result<String, Failure> {
         let ended = match self.serve(Tool::Q2, &mut ready) {
             Err(Failure::NoQuarto) => self.serve(Tool::Quarto1, &mut ready),
@@ -182,7 +188,7 @@ impl Runner {
         let mut said: Vec<String> = vec![];
         for program in programs(tool) {
             let mut command = tools::command(program);
-            // 以 - 开头的文件名不能当成选项
+            // A file name starting with - must not be taken for an option
             command.arg("preview").arg(Path::new(".").join(inside)).arg("--no-browser");
             command.current_dir(&self.folder).envs(&self.vars).env("NO_COLOR", "1");
             if tool == Tool::Q2 {
@@ -200,7 +206,7 @@ impl Runner {
                     ready(tool, url);
                 }
                 if !line.trim().is_empty() {
-                    // 只留最后几行，它可能一直开着
+                    // Keep only the last few lines; it may stay open for a long time
                     if said.len() == 6 {
                         said.remove(0);
                     }
@@ -221,7 +227,7 @@ fn address(line: &str) -> Option<String> {
     line.split_whitespace().find(|word| local.iter().any(|start| word.starts_with(start))).map(str::to_owned)
 }
 
-/// q2 预览项目时，另一页的网址。`page` 从项目文件夹算起。
+/// The URL of another page when q2 is previewing a project. `page` is relative to the project folder.
 pub fn page(url: &str, page: &Path) -> String {
     let mut out = url.split(['?', '#']).next().unwrap_or_default().to_owned() + "?page=";
     for (i, part) in page.components().enumerate() {

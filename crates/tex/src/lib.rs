@@ -1,4 +1,4 @@
-//! LaTeX：找主文件、在源码和 PDF 之间定位。编译和读日志在 `quicktex`。
+//! LaTeX: finds the main file and maps between source and PDF. Building and reading logs are in `quicktex`.
 
 pub mod synctex;
 pub mod target;
@@ -8,7 +8,7 @@ use std::path::Path;
 use overglyph_core::project::Engine;
 pub use quicktex::{self, log, tidy};
 
-/// 用这个引擎编译这个文件；`None` 时由 `latexmkrc` 决定。
+/// Builds this file with this engine; if `None`, `latexmkrc` decides.
 pub fn job(main: &Path, engine: Option<Engine>) -> quicktex::Job {
     let engine = engine.map(|engine| match engine {
         Engine::LuaLatex => quicktex::Engine::LuaLatex,

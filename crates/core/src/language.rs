@@ -1,39 +1,39 @@
-//! 按文件名判断是什么格式。
+//! Tells the format from the file name.
 
 use std::path::Path;
 
-/// 文档的格式。
+/// A document's format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Language {
-    /// LaTeX，包括宏包和文档类。
+    /// LaTeX, including packages and document classes.
     Latex,
-    /// Markdown。
+    /// Markdown.
     Markdown,
-    /// Quarto。
+    /// Quarto.
     Quarto,
-    /// YAML。
+    /// YAML.
     Yaml,
-    /// CSS，也用来显示 SCSS。
+    /// CSS, also used to show SCSS.
     Css,
-    /// HTML。
+    /// HTML.
     Html,
-    /// JavaScript。
+    /// JavaScript.
     JavaScript,
-    /// JSON。
+    /// JSON.
     Json,
-    /// TOML。
+    /// TOML.
     Toml,
-    /// Python。
+    /// Python.
     Python,
-    /// R。
+    /// R.
     R,
-    /// 其他，不高亮。
+    /// Anything else, without highlighting.
     #[default]
     Plain,
 }
 
 impl Language {
-    /// 所有格式。
+    /// All formats.
     pub const ALL: [Language; 12] = [
         Language::Latex,
         Language::Markdown,
@@ -49,7 +49,7 @@ impl Language {
         Language::Plain,
     ];
 
-    /// 按扩展名判断，不分大小写。
+    /// Decides by extension, ignoring case.
     pub fn of(path: &Path) -> Language {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
         match ext.as_str() {
@@ -68,7 +68,7 @@ impl Language {
         }
     }
 
-    /// 高亮用的名字。
+    /// The name used for highlighting.
     pub fn id(self) -> &'static str {
         match self {
             Language::Latex => "latex",
@@ -86,7 +86,7 @@ impl Language {
         }
     }
 
-    /// 显示给用户的名字；没有格式时是 `None`。
+    /// The name shown to the user; `None` when there is no format.
     pub fn name(self) -> Option<&'static str> {
         Some(match self {
             Language::Latex => "LaTeX",

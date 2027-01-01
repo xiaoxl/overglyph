@@ -1,4 +1,4 @@
-//! Overglyph 的界面。
+//! The Overglyph UI.
 
 pub mod actions;
 pub mod complete;
@@ -40,7 +40,7 @@ use workspace::Workspace;
 
 gpui_kit::assets::icon_assets!(MoreIcons, [Regex, FilePlus, FolderPlus, Files, GitBranch, Plus]);
 
-/// 界面库默认的图标，加上我们另外用到的。
+/// The UI library's default icons, plus the others we use.
 pub struct Icons;
 
 impl AssetSource for Icons {
@@ -58,19 +58,19 @@ impl AssetSource for Icons {
     }
 }
 
-/// 换界面语言，界面库自带的文字也一起换。
+/// Switches the UI language, including the UI library's own text.
 pub fn set_language(lang: Lang) {
     i18n::set_lang(lang);
     gpui_kit::component::set_locale(if lang == Lang::Zh { "zh-CN" } else { "en" });
 }
 
-/// 准备好命令、语法、主题和共用的状态。要在 `gpui_kit::init` 之后调用。
+/// Sets up commands, syntaxes, themes and shared state. Call it after `gpui_kit::init`.
 pub fn init(session: Session, cx: &mut App) {
     syntax::register();
     syntax::register_pairs(cx);
     cx.set_global(session);
     settings::apply_look(cx);
-    // 网页会盖住右边的提示
+    // The web page would cover notifications on the right.
     Theme::global_mut(cx).notification.placement = Anchor::BottomLeft;
     actions::bind_keys(cx);
     actions::set_menus(cx);
@@ -94,7 +94,7 @@ pub fn init(session: Session, cx: &mut App) {
     .detach();
 }
 
-/// 逐个关窗口；用户在哪个窗口取消，就停在哪里。
+/// Closes the windows one by one; if the user cancels in one of them, it stops there.
 fn quit(cx: &mut App) {
     let windows = cx.global::<Session>().windows.clone();
     cx.spawn(async move |cx| {
@@ -113,7 +113,7 @@ fn quit(cx: &mut App) {
     .detach();
 }
 
-/// 开一个窗口，建好后调用 `ready`。
+/// Opens a window and calls `ready` once it is created.
 pub fn open_window(cx: &mut App, ready: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(1200.), px(800.)), cx)),
@@ -122,7 +122,7 @@ pub fn open_window(cx: &mut App, ready: impl FnOnce(&mut Workspace, &mut Window,
     };
     gpui_kit::open_window(options, cx, move |window, cx| {
         let workspace = cx.new(|cx| Workspace::new(window, cx));
-        // 要等窗口的根节点建好，才能显示提示
+        // Notifications can only be shown once the window's root node exists.
         window.defer(cx, {
             let workspace = workspace.clone();
             move |window, cx| workspace.update(cx, |w, cx| ready(w, window, cx))
@@ -132,7 +132,8 @@ pub fn open_window(cx: &mut App, ready: impl FnOnce(&mut Workspace, &mut Window,
     .detach_and_log_err(cx);
 }
 
-/// 第一个窗口：找回上次没保存的内容，再打开命令行给的文件；没给就打开上次的。
+/// The first window: recovers content that wasn't saved last time, then opens the files given on the command line, or
+/// last time's if there are none.
 pub fn start(paths: Vec<PathBuf>, orphans: Vec<Orphan>, errors: Vec<String>, problems: Vec<Problem>, cx: &mut App) {
     pace::start(cx);
     open_window(cx, move |workspace, window, cx| {
@@ -161,7 +162,8 @@ pub fn start(paths: Vec<PathBuf>, orphans: Vec<Orphan>, errors: Vec<String>, pro
         }
         let mut paths = paths;
         if paths.is_empty() {
-            // 上次的文件可能已经删了，那就不提了。项目自己记得打开过哪些文件
+            // Last time's files may have been deleted; then don't mention them. The project itself remembers which
+            // files were open.
             let folder = session.get("folder").and_then(path_from).filter(|p| p.is_dir());
             let files = session.get("files").and_then(|v| v.as_array()).into_iter().flatten();
             let files = || files.filter_map(path_from).filter(|p| p.exists()).collect();
@@ -171,12 +173,13 @@ pub fn start(paths: Vec<PathBuf>, orphans: Vec<Orphan>, errors: Vec<String>, pro
     });
 }
 
-/// 恢复文件放在哪里。
+/// Where the recovery files go.
 pub fn recovery_dir(dirs: &host::dirs::AppDirs) -> PathBuf {
     dirs.data.join("recovery")
 }
 
-/// 读程序状态和恢复文件。出错时程序照样能用，只把原因告诉用户。
+/// Reads the program state and the recovery files. If that fails, the program still works, and the user is only told
+/// why.
 pub fn load_session() -> (Session, Vec<Orphan>, Vec<String>, Vec<Problem>) {
     let Some(dirs) = host::dirs::app_dirs() else {
         return (Session::new(None, None), vec![], vec![], vec![]);

@@ -1,38 +1,40 @@
-//! 正文里哪些地方可以让引擎停下来：两段之间，不在任何环境、括号和条件里。
+//! Places in the body where the engine can be stopped: between two paragraphs, outside any environment, group or
+//! conditional.
 //!
-//! 引擎排到那里停住，后面的到编译时才给它，得到的和一口气排完一样。
+//! The engine typesets up to there and waits. It gets the rest only at build time, and the result is the same as
+//! typesetting in one go.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::texts::Texts;
 
-/// 可以停的地方。
+/// A place to stop.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Stop {
-    /// 前面一共有几行，包括各个文件里的。
+    /// How many lines come before it, across all files.
     pub at: usize,
-    /// 从主文件开始一层层进去的文件，和每个文件里停在第几行后面。
+    /// The files entered one inside another, starting from the main file, and the line in each after which it stops.
     pub chain: Vec<(PathBuf, usize)>,
 }
 
-/// 停在中间的引擎已经读过什么。
+/// What an engine stopped partway has already read.
 pub(crate) struct Deep {
     pub stop: Stop,
-    /// 停在里面的每个文件前面的部分。
+    /// The part before the stop of each file it stopped inside.
     pub heads: Vec<String>,
-    /// 整个读完了的文件。
+    /// Files that were read to the end.
     pub finished: Vec<(PathBuf, String)>,
 }
 
-/// 按排版的顺序走一遍正文。
+/// A walk through the body in typesetting order.
 #[derive(Debug, Default)]
 pub(crate) struct Walk {
-    /// 用到的文件和里面的文字，路径从主文件的文件夹算起。
+    /// The files used and their text; paths are relative to the main file's folder.
     pub files: Vec<(PathBuf, String)>,
-    /// 走过的每一行：第几个文件，第几行（从 0 开始）。
+    /// Every line visited: which file and which line (from 0).
     lines: Vec<(usize, usize)>,
-    /// 每个文件从第几行开始读。
+    /// The line at which each file starts being read.
     starts: Vec<usize>,
     stops: Vec<Stop>,
 }
@@ -44,7 +46,7 @@ struct Walker<'a> {
     chain: Vec<(PathBuf, usize)>,
     seen: HashSet<PathBuf>,
     depth: i64,
-    /// 上面是空行，已经分段。
+    /// The line above is blank, so the paragraph has already ended.
     blank: bool,
     in_body: bool,
     done: bool,
@@ -53,7 +55,7 @@ struct Walker<'a> {
 
 const RAW: [&str; 6] = ["verbatim", "verbatim*", "lstlisting", "minted", "comment", "Verbatim"];
 
-/// 走一遍 `main`。不适合停在中间的文档返回 `None`。
+/// Walks through `main`. Returns `None` for documents that are not suited to stopping partway.
 pub(crate) fn walk(main: &Path, texts: &Texts) -> Option<Walk> {
     let mut walker = Walker {
         dir: main.parent()?.to_owned(),
@@ -72,7 +74,7 @@ pub(crate) fn walk(main: &Path, texts: &Texts) -> Option<Walk> {
     (!only).then_some(walker.walk)
 }
 
-/// 去掉注释的一行。
+/// A line without its comment.
 fn code(line: &str) -> &str {
     let mut escaped = false;
     for (i, b) in line.bytes().enumerate() {
@@ -97,7 +99,7 @@ impl Walker<'_> {
         Some(self.walk.files.len() - 1)
     }
 
-    /// `\input{名字}` 指的文件。
+    /// The file that `\input{name}` refers to.
     fn name(&self, name: &str) -> PathBuf {
         let name = name.trim_matches('"').trim_start_matches("./");
         let full = PathBuf::from(format!("{name}.tex"));
@@ -105,10 +107,10 @@ impl Walker<'_> {
     }
 
     fn file(&mut self, name: &Path) {
-        // 读两次的，副本没法分清是哪一次
+        // If a file is read twice, a copy can't tell which time it is
         let Some(index) = Some(name).filter(|name| self.seen.insert(name.to_path_buf())).and_then(|n| self.open(n))
         else {
-            // 后面的都不能停
+            // No stops from here on
             self.depth += 1000;
             return;
         };
@@ -121,7 +123,7 @@ impl Walker<'_> {
             self.chain.last_mut().unwrap().1 = i;
             self.line(line);
             self.walk.lines.push((index, i));
-            // 包含的文件在这一行里面
+            // The included file sits inside this line
             if let Some((command, inner)) = self.included(line) {
                 self.chain.last_mut().unwrap().1 = i + 1;
                 self.blank = command == "include";
@@ -132,7 +134,7 @@ impl Walker<'_> {
         self.chain.pop();
     }
 
-    /// 整行只有一个 `\input` 或 `\include`，而且在最外面。
+    /// The line is nothing but one `\input` or `\include`, and is at the outermost level.
     fn included(&self, line: &str) -> Option<(&'static str, PathBuf)> {
         if !self.in_body || self.depth != 0 || self.raw.is_some() || self.done {
             return None;
@@ -227,7 +229,7 @@ impl Walker<'_> {
                     rest = end.map_or("", |end| &inner[end..]);
                 }
                 "input" | "include" if !whole => {
-                    // 在环境里面的：要知道它有没有改过
+                    // Inside an environment: we still need to know whether it was edited
                     if let Some(name) = argument(rest).map(|name| self.name(name)) {
                         self.open(&name);
                     }
@@ -241,12 +243,12 @@ impl Walker<'_> {
 }
 
 impl Walk {
-    /// 从头到尾有几行。
+    /// The number of lines from start to end.
     pub fn len(&self) -> usize {
         self.lines.len()
     }
 
-    /// 和以前的文字比，最先改动的是第几行；没有改动就是 `None`。
+    /// The first line that differs from the old text; `None` if nothing was edited.
     pub fn edited(&self, old: &HashMap<PathBuf, String>) -> Option<usize> {
         let mut first: HashMap<usize, usize> = HashMap::new();
         for (index, (name, text)) in self.files.iter().enumerate() {
@@ -259,12 +261,12 @@ impl Walk {
         self.lines.iter().position(|(file, line)| first.get(file) == Some(line))
     }
 
-    /// 第 `line` 行前面的一处，至少隔着 `margin` 行：接着改的地方常常在稍前一点。
+    /// A stop before line `line`, at least `margin` lines away: the next edit is often slightly earlier.
     pub fn before(&self, line: usize, margin: usize) -> Option<&Stop> {
         self.stops.iter().rev().find(|stop| stop.at + margin <= line)
     }
 
-    /// 停在 `stop` 时已经读过的文字。
+    /// The text already read when stopped at `stop`.
     pub fn read_until(&self, stop: Stop) -> Deep {
         let inside = |name: &Path| stop.chain.iter().any(|(file, _)| file == name);
         let files = self.files.iter().zip(&self.starts);
@@ -279,7 +281,7 @@ impl Walk {
     }
 }
 
-/// 前 `count` 行，包括换行。
+/// The first `count` lines, including newlines.
 pub(crate) fn head(text: &str, count: usize) -> &str {
     let end = text.split_inclusive('\n').take(count).map(str::len).sum();
     &text[..end]

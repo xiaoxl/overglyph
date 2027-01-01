@@ -1,5 +1,6 @@
-//! 量打字顺不顺，平时关着。设了环境变量 `OVERGLYPH_PACE=文件` 才量，每秒往文件里加几行：
-//! `key 毫秒` 是按键改了文字以后，到下一帧开始画；`stall 毫秒` 是界面停下来不理人的时间。
+//! Measures how smooth typing is; normally off. It only measures when the environment variable `OVERGLYPH_PACE=file` is
+//! set, adding a few lines to the file every second: `key milliseconds` is the time from a key press that changed the
+//! text to the start of drawing the next frame; `stall milliseconds` is how long the UI stopped responding.
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -9,12 +10,12 @@ use gpui_kit::*;
 
 const BEAT: Duration = Duration::from_millis(4);
 
-/// 正在量。
+/// Measuring is on.
 struct Pace(async_channel::Sender<(&'static str, Duration)>);
 
 impl Global for Pace {}
 
-/// 要量就开始。
+/// Starts measuring if it was asked for.
 pub(crate) fn start(cx: &mut App) {
     let Some(path) = std::env::var_os("OVERGLYPH_PACE").map(PathBuf::from) else { return };
     let (sender, found) = async_channel::unbounded::<(&'static str, Duration)>();
@@ -33,7 +34,7 @@ pub(crate) fn start(cx: &mut App) {
             let begun = Instant::now();
             cx.background_executor().timer(BEAT).await;
             let late = begun.elapsed().saturating_sub(BEAT);
-            // 计时器本来就差几毫秒，Windows 上差得更多
+            // Timers are always off by a few milliseconds, and by more on Windows.
             if late > Duration::from_millis(12) {
                 let _ = sender.try_send(("stall", late));
             }
@@ -42,7 +43,7 @@ pub(crate) fn start(cx: &mut App) {
     .detach();
 }
 
-/// 刚改了一个字。
+/// A character was just changed.
 pub(crate) fn typed(window: &mut Window, cx: &mut App) {
     if let Some(pace) = cx.try_global::<Pace>() {
         let (sender, begun) = (pace.0.clone(), Instant::now());

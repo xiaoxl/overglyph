@@ -1,4 +1,4 @@
-//! 真的启动程序。没有装的就跳过，用 `OVERGLYPH_R`、`OVERGLYPH_PYTHON` 可以指定。
+//! Starts real programs. Those not installed are skipped; `OVERGLYPH_R` and `OVERGLYPH_PYTHON` can choose them.
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
@@ -28,7 +28,7 @@ fn start(program: &Program, folder: &Path) -> Live {
 }
 
 impl Live {
-    /// 等到屏幕上的字符合，同时像界面那样把排着的代码送出去。
+    /// Waits until the text on the screen matches, sending queued code along the way as the UI does.
     fn wait(&mut self, what: &str, found: impl Fn(&str) -> bool) -> String {
         let end = Instant::now() + Duration::from_secs(40);
         loop {
@@ -50,7 +50,7 @@ fn programs(kind: Kind) -> Option<Program> {
     program::find(&environment, &wanted).into_iter().find(|program| program.kind == kind).map(program::prepare)
 }
 
-/// 有一行正好是这个。
+/// One line is exactly this.
 fn line(text: &str, wanted: &str) -> bool {
     text.lines().any(|line| line.trim() == wanted || line.trim().ends_with(&format!(": {wanted}")))
 }
@@ -88,7 +88,7 @@ fn python_keeps_variables_and_takes_whole_blocks() {
     println!("{python:?}");
     let dir = tempfile::tempdir().unwrap();
     let mut live = start(&python, dir.path());
-    // 一次送好几段，没有准备好的要排着
+    // Send several pieces at once; those the program is not ready for must be queued
     live.terminal.run("x = 20");
     live.terminal.run("def f(a):\n    b = a + 1\n\n    return b * 2\n");
     live.terminal.run("for i in range(2):\n    print('i is', i, \"\\\\\")\n");
@@ -115,12 +115,12 @@ fn r_keeps_variables_and_takes_whole_blocks() {
     assert!(!text.contains("Error"), "{text}");
 }
 
-/// 带上存图的脚本启动，运行几段代码，每段以后收一次图。
+/// Starts with the script that saves plots, runs some pieces of code, and collects the plots after each.
 fn draws(kind: Kind, blocks: &[&str]) -> Option<Vec<Vec<u32>>> {
     let mut program = programs(kind)?;
     let plots = Plots::attach(&mut program).unwrap().unwrap();
     let dir = tempfile::tempdir().unwrap();
-    // 用户自己的启动文件照样要运行
+    // The user's own startup file must still run
     let (name, text) = if kind == Kind::R { (".Rprofile", "mine <- 6") } else { ("mine.py", "mine = 6") };
     std::fs::write(dir.path().join(name), text).unwrap();
     if kind == Kind::Python {

@@ -1,4 +1,4 @@
-//! Markdown 预览面板：跟着正在写的文件更新和滚动。
+//! The Markdown preview panel: updates and scrolls along with the file being written.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,31 +23,31 @@ use crate::preview::mark_color;
 use crate::session::Session;
 use crate::web::decode;
 
-/// 停止输入多久后更新。
+/// How long after typing stops to update.
 const UPDATE_DELAY: Duration = Duration::from_millis(30);
-/// 对齐时，那一行离顶端多远。
+/// How far from the top an aligned line is.
 const TOP_GAP: Pixels = px(12.);
-/// 没有画过的地方要先滚过去才知道多高，最多试这么多帧。
+/// Places that haven't been drawn must be scrolled to before their height is known; try at most this many frames.
 const MAX_ALIGN_FRAMES: u8 = 20;
 
-/// 用户在预览里做的事。位置都是源码里的字节位置。
+/// What the user does in the preview. All positions are byte positions in the source.
 pub enum MarkdownEvent {
-    /// 跳到源码的这个位置。
+    /// Jump to this position in the source.
     Jump(usize),
-    /// 预览滚动到这里了。
+    /// The preview scrolled to here.
     Scrolled(usize),
-    /// 选中了这一段；空的表示取消选中。
+    /// This range was selected; an empty one means the selection was cleared.
     Selected(std::ops::Range<usize>),
-    /// 打开这个文件。
+    /// Open this file.
     Open(PathBuf),
-    /// 用户关掉了面板。
+    /// The user closed the panel.
     Closed,
 }
 
-/// Markdown 预览面板。
+/// The Markdown preview panel.
 pub struct MarkdownView {
     focus: FocusHandle,
-    /// 正在预览哪个标签，和它在哪个文件夹。
+    /// Which tab is being previewed, and which folder it is in.
     source: Option<EntityId>,
     name: SharedString,
     folder: Option<PathBuf>,
@@ -57,9 +57,9 @@ pub struct MarkdownView {
     state: Entity<TextViewState>,
     macros: SharedMacros,
     photos: Entity<Photos>,
-    /// 宏变了就加一，让预览重新排版。
+    /// Incremented when the macros change, to make the preview typeset again.
     revision: u64,
-    /// 要对齐到顶端的位置（预览文本里的），和还能试几次。
+    /// The position to align to the top (in the preview text), and how many more tries are left.
     align: Option<(usize, u8)>,
     update: Option<Task<()>>,
     _observe: [Subscription; 2],
@@ -94,9 +94,9 @@ fn words() -> Words {
     }
 }
 
-/// 图片和链接的相对路径从文档所在的文件夹算起。网址返回 `None`。
+/// Relative paths of images and links start from the document's folder. Returns `None` for URLs.
 fn local(folder: Option<&Path>, url: &str) -> Option<PathBuf> {
-    // `C:` 是盘符，不是网址
+    // `C:` is a drive letter, not a URL.
     if url.split_once(':').is_some_and(|(scheme, _)| scheme.len() > 1 && !scheme.contains(['/', '.'])) {
         return None;
     }
@@ -106,10 +106,10 @@ fn local(folder: Option<&Path>, url: &str) -> Option<PathBuf> {
 }
 
 impl MarkdownView {
-    /// 空的预览。
+    /// An empty preview.
     pub fn new(cx: &mut Context<Self>) -> Self {
         if let Err(e) = math::load_fonts(cx) {
-            // 公式会用正文字体画，能看但不好看
+            // Formulas are then drawn in the text font: readable, but not pretty.
             eprintln!("{e}");
         }
         let state = cx.new(|cx| TextViewState::markdown("", cx).scrollable(true).selectable(true).hit_testable(true));
@@ -134,28 +134,28 @@ impl MarkdownView {
         }
     }
 
-    /// 显示过的图片。
+    /// The images that have been shown.
     pub fn photos(&self) -> &Entity<Photos> {
         &self.photos
     }
 
-    /// 图片解好了，高度会变，所以要重新量。
+    /// Once an image is decoded its height changes, so everything has to be measured again.
     fn redraw(&mut self, cx: &mut Context<Self>) {
         self.state.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
 
-    /// 正在预览哪个标签。
+    /// Which tab is being previewed.
     pub fn source(&self) -> Option<EntityId> {
         self.source
     }
 
-    /// 给预览控件的文本，和它跟源码的对应。
+    /// The text given to the preview widget, and how it maps to the source.
     pub fn prepared(&self) -> &Prepared {
         &self.prepared
     }
 
-    /// 预览这个标签现在的内容；没有变化就什么都不做。
+    /// Previews the current content of this tab; does nothing if nothing changed.
     pub fn set(
         &mut self,
         source: EntityId,
@@ -202,13 +202,13 @@ impl MarkdownView {
         }));
     }
 
-    /// 让源码的这个位置对齐到顶端。
+    /// Aligns this position in the source to the top.
     pub fn scroll_to(&mut self, source: usize, cx: &mut Context<Self>) {
         self.align = Some((self.prepared.from_source(source), MAX_ALIGN_FRAMES));
         cx.notify();
     }
 
-    /// 标出源码的这一段；空的就是不标。
+    /// Marks this range of the source; an empty one means no mark.
     pub fn mark(&mut self, source: std::ops::Range<usize>, cx: &mut Context<Self>) {
         let range = self.prepared.from_source(source.start)..self.prepared.from_source(source.end);
         let color = mark_color(cx);
@@ -216,13 +216,14 @@ impl MarkdownView {
             state.clear_range_highlights(cx);
             let shown = state.rendered_text().range_for_source(range).filter(|r| !r.is_empty());
             if let Some(range) = shown {
-                // 正在后台重新解析时位置可能对不上，那就不标
+                // While it is being parsed again in the background, the positions may not match; then there is no mark.
                 let _ = state.set_range_highlights([RangeHighlight::new(range, color)], cx);
             }
         });
     }
 
-    /// 画完以后调用：把要对齐的位置移到顶端。没画出来的先滚到能看见，下一帧再对齐。
+    /// Called after drawing: moves the position to align to the top. If it isn't drawn yet, it is scrolled into view
+    /// first and aligned in the next frame.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((at, left)) = self.align else { return };
         self.align = left.checked_sub(1).map(|left| (at, left));
@@ -244,7 +245,7 @@ impl MarkdownView {
         }
     }
 
-    /// 顶端是源码的哪里。
+    /// Which position in the source is at the top.
     fn top(&self, cx: &App) -> Option<usize> {
         let state = self.state.read(cx);
         let corner = state.bounds().origin + point(TOP_GAP, TOP_GAP);
@@ -378,7 +379,7 @@ impl Render for MarkdownView {
                 .on_mouse_up(
                     MouseButton::Left,
                     cx.listener(|_, _: &MouseUpEvent, window, cx| {
-                        // 控件处理完这次松开，选区才定下来
+                        // The selection is only final after the widget has handled this mouse release.
                         cx.on_next_frame(window, |this, _, cx| {
                             let range = this.state.read(cx).selected_source_range().filter(|range| !range.is_empty());
                             let at = |i| this.prepared.to_source(i);
@@ -390,7 +391,7 @@ impl Render for MarkdownView {
                 )
                 .on_scroll(cx.listener(|this, _: &ScrollEvent, window, cx| {
                     this.align = None;
-                    // 滚动以后的位置，下一帧才知道
+                    // The position after scrolling is only known in the next frame.
                     cx.on_next_frame(window, |this, _, cx| {
                         if let Some(at) = this.top(cx) {
                             cx.emit(MarkdownEvent::Scrolled(at));

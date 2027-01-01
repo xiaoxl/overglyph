@@ -1,4 +1,4 @@
-//! 粘贴图片：存进项目，再写进正文。
+//! Pasting pictures: saves them in the project, then writes them into the body.
 
 use overglyph_core::language::Language;
 use overglyph_core::picture;
@@ -22,11 +22,11 @@ impl Workspace {
         let latex = root.clone().filter(|_| self.kind() == Kind::Latex);
         let (entry, last) = (self.entry.clone(), self.main.clone());
         let folder = cx.global::<Session>().settings().picture_folder.clone();
-        // 主文件可能正打开着，还没保存
+        // The main file may be open and not saved yet
         let open: HashMap<_, _> =
             self.tabs.iter().filter_map(|tab| Some((tab.read(cx).path.clone()?, tab.read(cx).text(cx)))).collect();
         let work = cx.background_spawn(async move {
-            // LaTeX 的路径从主文件算起，别的从正文自己算起
+            // LaTeX paths are relative to the main file, all others to the document itself
             let main = (language == Language::Latex)
                 .then(|| target::main_file(entry.as_deref(), Some(&path), latex.as_deref(), last.as_deref()))
                 .flatten();
@@ -63,7 +63,7 @@ impl Workspace {
                 editor.update(cx, |e, cx| {
                     let text = e.text().to_string();
                     let selected = e.selected_range();
-                    // 选中的会被换掉
+                    // The selection will be replaced
                     let rest = format!("{}{}", &text[..selected.start], &text[selected.end..]);
                     let (new, caret) = picture::insertion(language, &rest, selected.start, &names, &unit);
                     e.replace(new, window, cx);

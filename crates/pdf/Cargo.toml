@@ -1,6 +1,6 @@
 [package]
 name = "overglyph-pdf"
-description = "在自己的线程里渲染 PDF，不依赖界面"
+description = "Renders PDF in its own thread, independent of the UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

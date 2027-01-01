@@ -1,27 +1,28 @@
-//! 给选中的行加上或去掉注释。
+//! Comments or uncomments the selected lines.
 
 use std::ops::Range;
 
 use crate::language::Language;
 
-/// 要把 `range` 换成 `text`，然后选中 `selection`。
+/// Replace `range` with `text`, then select `selection`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Edit {
-    /// 原文里的这一段，总是整行。
+    /// The part of the original text, always whole lines.
     pub range: Range<usize>,
-    /// 换成这个。
+    /// The replacement.
     pub text: String,
-    /// 换过以后选中的地方，从整篇的开头算。
+    /// The selection after replacing, counted from the start of the whole text.
     pub selection: Range<usize>,
 }
 
-/// 注释的开头和结尾。
+/// The start and end of a comment.
 type Marks = (&'static str, &'static str);
 
-/// 选中的行都已经是注释时去掉，否则都加上。这种格式没有注释时是 `None`。
+/// Uncomments the selected lines if all of them are comments, otherwise comments them all. `None` when the format has
+/// no comments.
 pub fn toggle(text: &str, selection: Range<usize>, language: Language) -> Option<Edit> {
     let from = text[..selection.start].rfind('\n').map_or(0, |i| i + 1);
-    // 选到下一行的开头，不算选中下一行
+    // A selection ending at the start of the next line does not include that line
     let last = if selection.is_empty() { selection.end } else { selection.end - 1 };
     let last = text.floor_char_boundary(last);
     let to = text[last..].find('\n').map_or(text.len(), |i| last + i);
@@ -41,7 +42,7 @@ pub fn toggle(text: &str, selection: Range<usize>, language: Language) -> Option
         let line = line.trim();
         line.len() >= bare_open.len() + bare_close.len() && line.starts_with(bare_open) && line.ends_with(bare_close)
     };
-    // 在哪里、去掉多长、加上什么
+    // Where, how much to remove, what to add
     let mut edits: Vec<(usize, usize, &str)> = vec![];
     if lines.iter().all(|(_, line)| is_comment(line)) {
         for (at, line) in lines {
@@ -72,7 +73,7 @@ pub fn toggle(text: &str, selection: Range<usize>, language: Language) -> Option
         done = at + len;
     }
     out += &text[done..to];
-    // `after`：正好在加东西的地方时，是不是排到它后面
+    // `after`: whether a place exactly where something is added ends up after it
     let moved = |place: usize, after: bool| {
         edits.iter().fold(place, |new, &(at, len, add)| {
             let pushed = at < place || (at == place && after && add == open);
@@ -83,7 +84,8 @@ pub fn toggle(text: &str, selection: Range<usize>, language: Language) -> Option
     Some(Edit { range: from..to, text: out, selection })
 }
 
-/// `at` 这一行用什么注释。Markdown 和 Quarto 里的代码块、开头的 YAML 各用各的。
+/// Which comment the line at `at` uses. In Markdown and Quarto, code blocks and the YAML at the start each use their
+/// own.
 fn marks(text: &str, at: usize, language: Language) -> Option<Marks> {
     const HASH: Marks = ("# ", "");
     Some(match language {
@@ -100,7 +102,7 @@ fn marks(text: &str, at: usize, language: Language) -> Option<Marks> {
             {
                 return Some(HASH);
             }
-            // 代码块的围栏和语言
+            // The fence and language of the code block
             let mut code: Option<(&str, &str)> = None;
             for line in lines.map(str::trim) {
                 let len = line
@@ -135,7 +137,7 @@ fn marks(text: &str, at: usize, language: Language) -> Option<Marks> {
 mod tests {
     use super::*;
 
-    /// `|` 标出选中的地方；一个是光标。
+    /// `|` marks the selection; a single one is the cursor.
     fn run(text: &str, language: Language) -> Option<String> {
         let start = text.find('|').unwrap();
         let end = text.rfind('|').unwrap();

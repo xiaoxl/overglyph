@@ -1,4 +1,5 @@
-//! 预览里的本地图片：在后台解码，缩到用得着的大小再显示，不把整张照片放进内存。
+//! Local images in the preview: decoded in the background and shrunk to a useful size before they are shown, instead of
+//! keeping whole photos in memory.
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -11,16 +12,16 @@ use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer
 use gpui_kit::*;
 use image::{DynamicImage, ImageDecoder as _, ImageReader, RgbaImage};
 
-/// 由这里解码的格式；别的（动图、SVG）交给界面库。
+/// The formats decoded here; others (animations, SVG) are left to the UI library.
 const KINDS: [&str; 6] = ["png", "jpg", "jpeg", "bmp", "tif", "tiff"];
-/// 宽度往上凑整，免得一拖边框就重新解码。
+/// Widths are rounded up to a multiple of this, so that dragging a border doesn't decode again all the time.
 const STEP: u32 = 256;
-/// 画面一共最多占多少字节；超过时忘掉最久没看的。
+/// The most bytes all pictures may take together; beyond that, those not viewed for the longest time are forgotten.
 const MOST: usize = 96 << 20;
-/// 隔多久看一次文件有没有变。
+/// How often to check whether a file changed.
 const CHECK: Duration = Duration::from_secs(1);
 
-/// 文件的样子，用来看有没有变。
+/// What the file looks like, to tell whether it changed.
 type Stamp = Option<(SystemTime, u64)>;
 
 fn stamp(path: &Path) -> Stamp {
@@ -28,7 +29,7 @@ fn stamp(path: &Path) -> Stamp {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-/// 解好的图片，和它有没有缩小过。
+/// A decoded image, and whether it was shrunk.
 struct Loaded {
     image: Arc<RenderImage>,
     shrunk: bool,
@@ -36,10 +37,10 @@ struct Loaded {
 
 #[derive(Default)]
 struct Photo {
-    /// 现在的画面；还没有解好时没有。
+    /// The current picture; none until it is decoded.
     now: Option<Result<Loaded, ImageCacheError>>,
     stamp: Stamp,
-    /// 按多宽解的，或者正在解。
+    /// The width it was decoded at, or is being decoded at.
     width: u32,
     waiting: bool,
     checked: Option<Instant>,
@@ -55,17 +56,18 @@ impl Photo {
     }
 }
 
-/// 用过的图片。
+/// The images that have been used.
 #[derive(Default)]
 pub struct Photos {
     photos: HashMap<PathBuf, Photo>,
-    /// 一张一张解，免得好几张大照片同时占着内存。
+    /// Decode one at a time, so that several large photos don't take up memory at once.
     working: Option<Task<()>>,
-    /// 每用一次加一，用来看谁最久没用。
+    /// Incremented on every use, to tell which one hasn't been used for the longest time.
     clock: u64,
 }
 
-/// 缩小到能放进 `width` × `height`，不放大。直接让显卡缩小，细线会断断续续。
+/// Shrinks it to fit in `width` × `height`, never enlarging. If the GPU did the shrinking, thin lines would be broken
+/// up.
 pub fn shrink(picture: DynamicImage, width: u32, height: u32) -> Result<RenderImage, String> {
     let (w, h) = (picture.width().max(1), picture.height().max(1));
     let scale = (f64::from(width) / f64::from(w)).min(f64::from(height) / f64::from(h));
@@ -79,7 +81,7 @@ pub fn shrink(picture: DynamicImage, width: u32, height: u32) -> Result<RenderIm
         let (w, h) = (small.width(), small.height());
         pixels = RgbaImage::from_raw(w, h, small.into_vec()).ok_or("size")?;
     }
-    // 界面库要的是 BGRA
+    // The UI library expects BGRA.
     pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
     Ok(RenderImage::new(vec![image::Frame::new(pixels)]))
 }
@@ -88,7 +90,7 @@ fn load(path: &Path, width: u32) -> Result<Loaded, ImageCacheError> {
     let bytes = std::fs::read(path).map_err(|e| ImageCacheError::Io(Arc::new(e)))?;
     let read = || {
         let mut decoder = ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?.into_decoder()?;
-        // 手机拍的照片，方向写在文件里
+        // Photos taken with a phone store their orientation in the file.
         let turn = decoder.orientation()?;
         let mut picture = DynamicImage::from_decoder(decoder)?;
         picture.apply_orientation(turn);
@@ -101,13 +103,14 @@ fn load(path: &Path, width: u32) -> Result<Loaded, ImageCacheError> {
 }
 
 impl Photos {
-    /// 是不是由这里解码。
+    /// Whether it is decoded here.
     pub fn takes(path: &Path) -> bool {
         let extension = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
         KINDS.contains(&extension.as_str())
     }
 
-    /// 要一张图片，最多用得着 `width` 像素宽。还没有解好时是 `None`，解好以后会通知。
+    /// Requests an image, needed at most `width` pixels wide. `None` until it is decoded; a notification follows when
+    /// it is.
     pub fn get(
         &mut self,
         path: &Path,
@@ -134,7 +137,8 @@ impl Photos {
         }
     }
 
-    /// 隔一会儿看看文件变了没有；变了就重新解，解好以前先显示旧的。
+    /// Checks from time to time whether the file changed; if so, decodes it again and shows the old one until that is
+    /// done.
     fn check(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(photo) = self.photos.get_mut(path) else { return };
         let soon = photo.checked.is_some_and(|at| at.elapsed() < CHECK);
@@ -164,7 +168,7 @@ impl Photos {
         }
         self.working = Some(cx.spawn(async move |this, cx| {
             loop {
-                // 先解最近要的，也就是现在看得见的
+                // Decode the most recently requested first, which is what is visible now.
                 let next = this.update(cx, |this, _| {
                     let waiting = this.photos.iter().filter(|(_, photo)| photo.waiting);
                     let next =
@@ -180,7 +184,7 @@ impl Photos {
                 let (stamp, loaded) = work.await;
                 let done = this.update(cx, |this, cx| {
                     let Some(photo) = this.photos.get_mut(&path) else { return };
-                    // 解的时候又要更宽的，就再解一次
+                    // If a larger width was requested during decoding, decode once more.
                     photo.waiting = photo.width != width;
                     (photo.stamp, photo.checked) = (stamp, Some(Instant::now()));
                     if let Some(Ok(old)) = photo.now.replace(loaded) {
@@ -196,7 +200,7 @@ impl Photos {
         }));
     }
 
-    /// 占得太多时，忘掉最久没看的；刚用过的几张总是留着。
+    /// When they take up too much, forgets those not viewed for the longest time; the few just used are always kept.
     fn forget(&mut self, cx: &mut App) {
         let mut bytes: usize = self.photos.values().map(Photo::bytes).sum();
         let mut old: Vec<_> = self.photos.iter().map(|(path, photo)| (photo.used, path.clone())).collect();
@@ -213,7 +217,7 @@ impl Photos {
         }
     }
 
-    /// 全部忘掉，释放显卡里的画面。
+    /// Forgets everything and frees the pictures on the GPU.
     pub fn clear(&mut self, cx: &mut App) {
         for photo in self.photos.drain().map(|(_, photo)| photo) {
             if let Some(Ok(loaded)) = photo.now {
@@ -222,7 +226,7 @@ impl Photos {
         }
     }
 
-    /// 这张解好以后有多大。
+    /// How large this image is once decoded.
     pub fn size(&self, path: &Path) -> Option<(i32, i32)> {
         let Some(Ok(loaded)) = &self.photos.get(path)?.now else { return None };
         let size = loaded.image.size(0);
