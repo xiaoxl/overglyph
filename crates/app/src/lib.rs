@@ -191,7 +191,7 @@ pub fn load_session() -> (Session, Vec<Orphan>, Vec<String>, Vec<Problem>) {
             if let Some(path) = loaded.damaged {
                 errors.push(path.display().to_string());
             }
-            if let Some(tools) = loaded.state.get(workspace::tools::STATE) {
+            if let Some(tools) = loaded.state.get(host::tools::STATE) {
                 host::tools::remember(host::tools::Tools::from_json(tools));
             }
             Some(loaded.state)
@@ -211,6 +211,6 @@ pub fn load_session() -> (Session, Vec<Orphan>, Vec<String>, Vec<Problem>) {
     let mut session = Session::new(state, recovery);
     session.watch = true;
     session.ask = true;
-    let problems = session.use_settings(dirs.config.join(settings::FILE));
+    let problems = session.use_settings(dirs.config.join(overglyph_core::settings::FILE));
     (session, orphans, errors, problems)
 }

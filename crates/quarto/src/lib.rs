@@ -94,6 +94,23 @@ pub fn needs_jupyter(console: &str) -> bool {
 /// Extra environment variables for starting Quarto, so that it uses the project's Python and R.
 pub type Vars = HashMap<String, String>;
 
+/// Which Quarto to use travels with the environment variables, since everything that starts Quarto has those.
+const PREFERRED: &str = "OVERGLYPH_QUARTO";
+
+/// Only uses this one from now on; if `None`, q2, and Quarto 1 for what q2 can't do.
+pub fn prefer(vars: &mut Vars, tool: Option<Tool>) {
+    match tool {
+        Some(tool) => vars.insert(PREFERRED.into(), programs(tool)[0].into()),
+        None => vars.remove(PREFERRED),
+    };
+}
+
+/// The only one to use, if the user settled on one.
+pub fn preferred(vars: &Vars) -> Option<Tool> {
+    let name = vars.get(PREFERRED)?;
+    [Tool::Q2, Tool::Quarto1].into_iter().find(|tool| programs(*tool)[0] == name)
+}
+
 /// Code was just run, and the output hasn't been recorded yet.
 pub(crate) struct Pending {
     input: PathBuf,
@@ -326,6 +343,10 @@ struct Order<'a> {
 }
 
 fn attempt(order: &Order, cancel: &Cancel) -> Result<Output, Failure> {
+    let only = preferred(order.vars);
+    if only == Some(Tool::Quarto1) {
+        return render(Tool::Quarto1, order, cancel).map(|(output, _)| output);
+    }
     match render(Tool::Q2, order, cancel) {
         // Python or R isn't installed: at least render the text, then say the code was not run
         Ok((output, console)) if order.execute && !output.ok && console.contains("runtime is not available") => {
@@ -336,7 +357,7 @@ fn attempt(order: &Order, cancel: &Cancel) -> Result<Output, Failure> {
             Ok(second)
         }
         // All of these happen before any code runs, so starting over with the other one won't run the code twice
-        Ok((output, console)) if !output.ok && unsupported(&console) => {
+        Ok((output, console)) if only.is_none() && !output.ok && unsupported(&console) => {
             match render(Tool::Quarto1, order, cancel) {
                 Ok((second, _)) if second.ok => Ok(second),
                 Err(Failure::Cancelled) => Err(Failure::Cancelled),
@@ -345,7 +366,7 @@ fn attempt(order: &Order, cancel: &Cancel) -> Result<Output, Failure> {
             }
         }
         Ok((output, _)) => Ok(output),
-        Err(Failure::NoQuarto) => render(Tool::Quarto1, order, cancel).map(|(output, _)| output),
+        Err(Failure::NoQuarto) if only.is_none() => render(Tool::Quarto1, order, cancel).map(|(output, _)| output),
         Err(e) => Err(e),
     }
 }
@@ -650,6 +671,18 @@ pandoc reported 3.1
             );
         } else {
             assert_eq!((output.ok, output.problems[0].line), (false, Some(3)));
+        }
+        // The user can settle on one
+        let with = |path: &Path, tool: Tool| {
+            let mut vars = Vars::new();
+            prefer(&mut vars, Some(tool));
+            run(path, None, Setup { execute: false, vars: &vars, typesetter: None }, &Cancel::default())
+        };
+        let output = with(&strict, Tool::Q2).unwrap();
+        assert_eq!((output.ok, output.tool), (false, Tool::Q2));
+        match with(&one, Tool::Quarto1) {
+            Ok(output) => assert_eq!((output.ok, output.tool), (true, Tool::Quarto1)),
+            Err(e) => assert!(matches!(e, Failure::NoQuarto) && !has("quarto"), "{e:?}"),
         }
     }
 

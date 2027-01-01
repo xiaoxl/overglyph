@@ -10,9 +10,6 @@ use overglyph_core::settings::{Expected, Interface, Key, Look, Problem, Settings
 
 use crate::session::Session;
 
-/// The name of the settings file.
-pub const FILE: &str = "settings.toml";
-
 /// The most problems to report at once.
 const MAX_PROBLEMS: usize = 5;
 
@@ -91,6 +88,7 @@ pub fn help(key: Key) -> String {
         Key::LatexLive => Msg::SettingLatexLive,
         Key::AutoClose => Msg::SettingAutoClose,
         Key::PictureFolder => Msg::SettingPictureFolder,
+        Key::Quarto => Msg::SettingQuarto,
         Key::R => Msg::SettingR,
         Key::Python => Msg::SettingPython,
         Key::Preview => Msg::SettingPreview,

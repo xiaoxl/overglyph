@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use host::process::{self, Cancel};
 use host::tools;
 
-use crate::{Failure, Tool, Vars, io_failure, plain, programs};
+use crate::{Failure, Tool, Vars, io_failure, plain, preferred, programs};
 
 /// Formats that aren't web pages; the preview has to make a new file every time.
 const FILES: [&str; 17] = [
@@ -174,8 +174,9 @@ impl Runner {
     /// Runs until it ends. Calls `ready` with the URL once there is something to see. If it stops by itself, returns
     /// the last thing it said.
     pub fn run(self, mut ready: impl FnMut(Tool, String)) -> Result<String, Failure> {
-        let ended = match self.serve(Tool::Q2, &mut ready) {
-            Err(Failure::NoQuarto) => self.serve(Tool::Quarto1, &mut ready),
+        let only = preferred(&self.vars);
+        let ended = match self.serve(only.unwrap_or(Tool::Q2), &mut ready) {
+            Err(Failure::NoQuarto) if only.is_none() => self.serve(Tool::Quarto1, &mut ready),
             ended => ended,
         };
         let _ = std::fs::remove_dir_all(&self.data);

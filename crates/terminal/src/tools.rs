@@ -1,5 +1,6 @@
 //! Finds the local tools and records them for use everywhere, see [`host::tools`].
 
+use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -41,6 +42,45 @@ pub fn check(old: &Tools) -> Tools {
         }
     });
     tools
+}
+
+/// The most installations of one tool to list.
+const MANY: usize = 12;
+
+/// Every installation of each tool, as far as `PATH` and the usual places go; doesn't search the disk and runs no
+/// programs.
+pub fn installed() -> BTreeMap<Tool, Vec<PathBuf>> {
+    let places = Places::plain();
+    let all = |tool: Tool| {
+        let listed = places.folders.iter().filter_map(|folder| in_folder(folder, tool));
+        let rest: Vec<_> = match tool {
+            Tool::Python => environment::installed(&places),
+            Tool::R => installed_r().iter().filter_map(|home| program_in(&home.join("bin"), "R")).collect(),
+            _ => usual(tool).iter().filter_map(|folder| program_in(folder, tool.name())).collect(),
+        };
+        let mut seen = HashSet::new();
+        // The same one is often reachable in several ways
+        let new = listed.chain(rest).filter(|path| seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone())));
+        (tool, new.take(MANY).collect())
+    };
+    Tool::ALL.into_iter().map(all).collect()
+}
+
+/// Asks all of them for their versions, each at the same time.
+pub fn versions_of(installed: &BTreeMap<Tool, Vec<PathBuf>>) -> BTreeMap<PathBuf, String> {
+    let all: Vec<_> = installed.iter().flat_map(|(tool, paths)| paths.iter().map(|path| (*tool, path))).collect();
+    std::thread::scope(|scope| {
+        let asked: Vec<_> =
+            all.into_iter().map(|(tool, path)| (path.clone(), scope.spawn(move || version(tool, path)))).collect();
+        asked.into_iter().map(|(path, said)| (path, said.join().unwrap_or_default())).collect()
+    })
+}
+
+/// Goes back to finding this tool automatically.
+pub fn forget(old: &Tools, tool: Tool) -> Tools {
+    let mut tools = old.clone();
+    tools.0.remove(&tool);
+    refresh(&tools)
 }
 
 /// The user chose a file or folder; `None` if it doesn't contain this tool.
@@ -105,6 +145,7 @@ fn usual(tool: Tool) -> Vec<PathBuf> {
             Some("/opt/quarto/bin".into()),
             Some("/Applications/quarto/bin".into()),
         ],
+        Tool::Pandoc => vec![under(&own, "Pandoc"), under(&programs, "Pandoc")],
         Tool::Git => vec![under(&programs, "Git/cmd"), under(&own, "Programs/Git/cmd")],
         Tool::Q2 | Tool::Python | Tool::R => vec![],
     };
@@ -142,7 +183,8 @@ fn short(line: &str) -> String {
     if let Some((_, live)) = line.split_once('(').filter(|_| line.starts_with("This is")) {
         return live.split(')').next().unwrap_or_default().chars().take(40).collect();
     }
-    let word = line.split_whitespace().find(|word| word.starts_with(|c: char| c.is_ascii_digit()));
+    let mut words = line.split_whitespace().filter(|word| word.starts_with(|c: char| c.is_ascii_digit()));
+    let word = words.clone().find(|word| word.contains('.')).or_else(|| words.next());
     word.unwrap_or(line.trim()).chars().take(40).collect()
 }
 
@@ -158,6 +200,7 @@ mod tests {
             ("R version 4.6.2 (2026-06-24) -- \"x\"", "4.6.2"),
             ("This is LuaHBTeX, Version 1.24.0 (TeX Live 2026/Debian)", "TeX Live 2026/Debian"),
             ("git version 2.50.1.windows.1", "2.50.1.windows.1"),
+            ("q2 (quarto 2) 2.0.56", "2.0.56"),
             ("1.9.36", "1.9.36"),
         ] {
             assert_eq!(short(said), want);
@@ -196,5 +239,19 @@ mod tests {
         assert_eq!(choose(Tool::Git, &dir.path().join("Git")).unwrap().path, git);
         assert_eq!(choose(Tool::Git, &git).unwrap().path, git);
         assert_eq!(choose(Tool::Quarto, &git), None);
+        let chosen = Tools([(Tool::Git, Spot { chosen: true, ..spot })].into());
+        assert!(forget(&chosen, Tool::Git).0.get(&Tool::Git).is_none_or(|spot| !spot.chosen && spot.path != git));
+    }
+
+    #[test]
+    fn lists_each_installation_once() {
+        let all = installed();
+        for (tool, paths) in &all {
+            let real: HashSet<_> = paths.iter().map(|path| path.canonicalize().unwrap()).collect();
+            assert_eq!(real.len(), paths.len(), "{tool:?} {paths:?}");
+        }
+        let git = &all[&Tool::Git];
+        let one = BTreeMap::from([(Tool::Git, git.clone())]);
+        assert_eq!(versions_of(&one).len(), git.len());
     }
 }

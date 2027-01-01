@@ -1,20 +1,18 @@
 //! "Check tools": where the external programs are, which versions they have, and which ones this project really uses.
 //! What is found is recorded and used everywhere from then on.
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use gpui_kit::component::Disableable as _;
-use gpui_kit::component::dialog::DialogId;
-use host::tools::{self, Spot, Tool, Tools};
+use gpui_kit::component::setting::{SettingGroup, SettingItem};
+use host::tools::{self, STATE, Spot, Tool, Tools};
 use overglyph_terminal::program::Kind;
 use overglyph_terminal::tools as finder;
 
 use super::*;
 
-/// The key it is recorded under in the state file.
-pub(crate) const STATE: &str = "tools";
-
-/// The content of the window.
+/// The part of the settings page about the installed programs.
 pub struct ToolsView {
     workspace: WeakEntity<Workspace>,
     window: AnyWindowHandle,
@@ -22,26 +20,29 @@ pub struct ToolsView {
     checking: bool,
     /// How long the last search took.
     took: Option<Duration>,
+    /// Everything that is installed.
+    installed: BTreeMap<Tool, Vec<PathBuf>>,
+    versions: BTreeMap<PathBuf, String>,
     work: Task<()>,
 }
 
-fn label(tool: Tool) -> &'static str {
-    match tool {
-        Tool::Python => "Python",
-        Tool::R => "R",
-        Tool::Latexmk => "LaTeX",
-        Tool::Q2 => "Quarto 2 (q2)",
-        Tool::Quarto => "Quarto 1",
-        Tool::Git => "Git",
-    }
-}
-
 impl ToolsView {
-    fn new(workspace: WeakEntity<Workspace>, window: AnyWindowHandle, cx: &mut Context<Self>) -> ToolsView {
-        let mut view = ToolsView { workspace, window, checking: false, took: None, work: Task::ready(()) };
+    pub(super) fn new(workspace: WeakEntity<Workspace>, window: AnyWindowHandle, cx: &mut Context<Self>) -> ToolsView {
+        let (installed, versions, work) = (BTreeMap::new(), BTreeMap::new(), Task::ready(()));
+        let mut view = ToolsView { workspace, window, checking: false, took: None, installed, versions, work };
         // The versions have not been asked for yet, or this is the first time it is opened
         if tools::known().0.values().any(|spot| spot.version.is_empty()) {
             view.check(cx);
+        } else {
+            // Only looks at files. Asking for versions means running all of them, so that waits for the button
+            let work = cx.background_spawn(async { finder::installed() });
+            view.work = cx.spawn(async move |this, cx| {
+                let installed = work.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.installed = installed;
+                    cx.notify();
+                });
+            });
         }
         view
     }
@@ -56,11 +57,16 @@ impl ToolsView {
         self.checking = true;
         cx.notify();
         let begun = Instant::now();
-        let work = cx.background_spawn(async { finder::check(&tools::known()) });
+        let work = cx.background_spawn(async {
+            let installed = finder::installed();
+            let versions = finder::versions_of(&installed);
+            (finder::check(&tools::known()), installed, versions)
+        });
         self.work = cx.spawn(async move |this, cx| {
-            let found = work.await;
+            let (found, installed, versions) = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.checking = false;
+                (this.installed, this.versions) = (installed, versions);
                 this.took = Some(begun.elapsed());
                 this.use_tools(found, cx);
             });
@@ -96,15 +102,30 @@ impl ToolsView {
                 _ => None,
             };
             let Some(path) = path else { return };
-            let spot = cx.background_spawn(async move { finder::choose(tool, &path) }).await;
-            let _ = this.update_in(cx, |this, window, cx| match spot {
-                Some(spot) => this.chosen(tool, spot, window, cx),
-                None => {
-                    let text = fill(t(Msg::ToolsNotOne), &[("name", &label(tool))]);
-                    window.push_notification(Notification::new().message(text).with_type(NotificationType::Error), cx);
-                }
-            });
+            Self::try_path(&this, tool, path, cx).await;
         });
+    }
+
+    /// One from the list.
+    fn pick(&mut self, tool: Tool, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.work = cx.spawn_in(window, async move |this, cx| Self::try_path(&this, tool, path, cx).await);
+    }
+
+    async fn try_path(this: &WeakEntity<Self>, tool: Tool, path: PathBuf, cx: &mut AsyncWindowContext) {
+        let spot = cx.background_spawn(async move { finder::choose(tool, &path) }).await;
+        let _ = this.update_in(cx, |this, window, cx| match spot {
+            Some(spot) => this.chosen(tool, spot, window, cx),
+            None => {
+                let text = fill(t(Msg::ToolsNotOne), &[("name", &tool.label())]);
+                window.push_notification(Notification::new().message(text).with_type(NotificationType::Error), cx);
+            }
+        });
+    }
+
+    /// Back to finding it automatically.
+    fn automatic(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
+        self.use_tools(finder::forget(&tools::known(), tool), cx);
+        self.drop_setting(tool, window, cx);
     }
 
     /// The user chose one.
@@ -112,7 +133,11 @@ impl ToolsView {
         let mut known = tools::known();
         known.0.insert(tool, spot);
         self.use_tools(known, cx);
-        // The one in the settings has priority; unless it is removed, choosing one here has no effect
+        self.drop_setting(tool, window, cx);
+    }
+
+    /// The one in the settings has priority; unless it is removed, choosing one here has no effect.
+    fn drop_setting(&self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
         if tool == Tool::Python && !cx.global::<Session>().settings().python.is_empty() {
             let workspace = self.workspace.clone();
             window.defer(cx, move |window, cx| {
@@ -140,41 +165,82 @@ impl ToolsView {
             .text_sm()
     }
 
-    fn row(&self, tool: Tool, spot: Option<&Spot>, cx: &mut Context<Self>) -> Div {
+    fn row(&self, tool: Tool, this: &Entity<Self>, cx: &App) -> Div {
         let wanted = &cx.global::<Session>().settings().python;
+        let known = tools::known();
+        let spot = known.0.get(&tool);
         let (path, mut version) = match spot {
             Some(spot) => (Some(spot.path.display().to_string()), spot.version.clone()),
             None => (None, String::new()),
         };
-        if spot.is_some_and(|spot| spot.chosen) {
+        let chosen = spot.is_some_and(|spot| spot.chosen);
+        if chosen {
             version = [version.as_str(), t(Msg::ToolsChosen)].join(" · ");
         }
-        if tool == Tool::Python && !wanted.is_empty() {
+        let in_settings = tool == Tool::Python && !wanted.is_empty();
+        if in_settings {
             version = [version, fill(t(Msg::ToolsInSettings), &[("name", wanted)])].join(" · ");
         }
-        let choose = Button::new(tool.name()).ghost().xsmall().label(t(Msg::ToolsChoose));
-        Self::line(label(tool).into(), path, version, cx)
-            .child(choose.on_click(cx.listener(move |this, _, window, cx| this.choose(tool, window, cx))))
+        let used = spot.filter(|_| chosen).map(|spot| spot.path.clone());
+        let mut choices: Vec<_> = self.installed.get(&tool).cloned().unwrap_or_default();
+        if let Some(used) = used.as_ref().filter(|used| !choices.contains(used)) {
+            choices.push(used.clone());
+        }
+        let choices: Vec<_> = choices
+            .into_iter()
+            .map(|path| {
+                let version = self.versions.get(&path).filter(|version| !version.is_empty());
+                (version.map_or_else(|| path.display().to_string(), |v| format!("{v} — {}", path.display())), path)
+            })
+            .collect();
+        let this = this.downgrade();
+        let choose = Button::new(tool.name())
+            .outline()
+            .xsmall()
+            .label(t(if chosen || in_settings { Msg::ToolsManual } else { Msg::ToolsAutomatic }))
+            .dropdown_caret(true);
+        let choose = choose.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let act = |act: fn(&mut Self, Tool, Option<PathBuf>, &mut Window, &mut Context<Self>),
+                       path: Option<PathBuf>| {
+                let this = this.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| act(this, tool, path.clone(), window, cx));
+                }
+            };
+            let auto = PopupMenuItem::new(t(Msg::ToolsAutomatic)).checked(!chosen && !in_settings);
+            let menu =
+                menu.item(auto.on_click(act(|this, tool, _, window, cx| this.automatic(tool, window, cx), None)));
+            let menu = choices.iter().fold(menu.separator(), |menu, (name, path)| {
+                let item = PopupMenuItem::new(name.clone()).checked(used.as_ref() == Some(path) && !in_settings);
+                let pick = act(
+                    |this, tool, path, window, cx| this.pick(tool, path.unwrap_or_default(), window, cx),
+                    Some(path.clone()),
+                );
+                menu.item(item.on_click(pick))
+            });
+            let other = act(|this, tool, _, window, cx| this.choose(tool, window, cx), None);
+            menu.separator().item(PopupMenuItem::new(t(Msg::ToolsOther)).on_click(other))
+        });
+        Self::line(tool.label().into(), path, version, cx).child(choose)
     }
-}
 
-impl Render for ToolsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let known = tools::known();
-        let mut rows: Vec<Div> = Tool::ALL.into_iter().map(|tool| self.row(tool, known.0.get(&tool), cx)).collect();
-        let (mut here, mut shells) = (vec![], vec![]);
+    /// Everything as one group of the settings page.
+    pub(super) fn group(this: &Entity<Self>, _: &App) -> SettingGroup {
+        let view = this.clone();
+        let names = Tool::ALL.iter().flat_map(|tool| [tool.label(), tool.name()]);
+        SettingGroup::new().item(SettingItem::render(move |_, _, cx| view.read(cx).rows(&view, cx)).keywords(names))
+    }
+
+    fn rows(&self, this: &Entity<Self>, cx: &App) -> Div {
+        let rows = Tool::ALL.into_iter().map(|tool| self.row(tool, this, cx));
+        let mut here = vec![];
         if let Some(workspace) = self.workspace.upgrade() {
             let workspace = workspace.read(cx);
-            for program in workspace.programs() {
-                let list = if program.kind == Kind::Shell { &mut shells } else { &mut here };
-                list.push((program.name.clone(), program.path.display().to_string()));
-            }
-            if workspace.root(cx).is_none() {
-                here.clear();
+            let programs = workspace.programs().iter().filter(|program| program.kind != Kind::Shell);
+            if workspace.root(cx).is_some() {
+                here.extend(programs.map(|program| (program.name.clone(), program.path.display().to_string())));
             }
         }
-        let shell = |(name, path): (String, String)| Self::line(name.into(), Some(path), String::new(), cx);
-        rows.extend(shells.into_iter().map(shell));
         let title = |msg| div().pt_2().text_sm().font_weight(FontWeight::SEMIBOLD).child(t(msg));
         let project = (!here.is_empty()).then(|| {
             let line = |(name, path): (String, String)| Self::line(name.into(), Some(path), String::new(), cx);
@@ -183,31 +249,20 @@ impl Render for ToolsView {
         let note = match self.took {
             _ if self.checking => t(Msg::ToolsChecking).to_owned(),
             Some(took) => fill(t(Msg::ToolsTook), &[("n", &format!("{:.1}", took.as_secs_f64()))]),
-            None => t(Msg::ToolsNote).to_owned(),
+            None => t(Msg::ToolsList).to_owned(),
         };
         let again = Button::new("check-again").small().label(t(Msg::ToolsAgain)).disabled(self.checking);
-        v_flex().gap_2().children(rows).children(project).child(
-            h_flex()
-                .pt_2()
-                .gap_3()
-                .child(again.on_click(cx.listener(|this, _, _, cx| this.check(cx))))
-                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(note)),
-        )
+        let this = this.downgrade();
+        let again = again.on_click(move |_, _, cx| {
+            let _ = this.update(cx, |this, cx| this.check(cx));
+        });
+        let note = div().flex_1().min_w_0().text_xs().text_color(cx.theme().muted_foreground).child(note);
+        let top = h_flex().pb_2().gap_3().child(again).child(note);
+        v_flex().w_full().gap_2().child(top).children(rows).children(project)
     }
 }
 
 impl Workspace {
-    /// Opens "Check tools".
-    pub fn check_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (DialogId, Entity<ToolsView>) {
-        let (workspace, handle) = (cx.weak_entity(), window.window_handle());
-        let view = cx.new(|cx| ToolsView::new(workspace, handle, cx));
-        let shown = view.clone();
-        let id = window.open_dialog(cx, move |dialog, _, _| {
-            dialog.w(px(680.)).title(t(Msg::CommandCheckTools).trim_end_matches('…')).child(shown.clone())
-        });
-        (id, view)
-    }
-
     /// Records what was found, to use it directly at the next start.
     pub(super) fn keep_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = tools::known().to_json();

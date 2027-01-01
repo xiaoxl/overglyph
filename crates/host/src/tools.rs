@@ -25,13 +25,28 @@ pub enum Tool {
     Q2,
     /// Quarto 1.
     Quarto,
+    /// Pandoc, which q2 needs for PDF and Word files.
+    Pandoc,
     /// Git.
     Git,
 }
 
 impl Tool {
     /// All of them, in display order.
-    pub const ALL: [Tool; 6] = [Tool::Python, Tool::R, Tool::Latexmk, Tool::Q2, Tool::Quarto, Tool::Git];
+    pub const ALL: [Tool; 7] = [Tool::Latexmk, Tool::Q2, Tool::Quarto, Tool::Pandoc, Tool::Python, Tool::R, Tool::Git];
+
+    /// What people call it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Tool::Python => "Python",
+            Tool::R => "R",
+            Tool::Latexmk => "LaTeX",
+            Tool::Q2 => "Quarto 2 (q2)",
+            Tool::Quarto => "Quarto 1",
+            Tool::Pandoc => "Pandoc",
+            Tool::Git => "Git",
+        }
+    }
 
     /// The name of the program, also used when recording it.
     pub fn name(self) -> &'static str {
@@ -41,10 +56,14 @@ impl Tool {
             Tool::Latexmk => "latexmk",
             Tool::Q2 => "q2",
             Tool::Quarto => "quarto",
+            Tool::Pandoc => "pandoc",
             Tool::Git => "git",
         }
     }
 }
+
+/// The key they are recorded under in the state file.
+pub const STATE: &str = "tools";
 
 /// One remembered tool.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

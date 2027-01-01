@@ -17,7 +17,7 @@ packages = {p["id"]: p for p in meta["packages"]}
 nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
 
 # Only what goes into the program; test and build dependencies don't count.
-used, todo = set(), [i for i in meta["workspace_members"] if packages[i]["name"] == "overglyph"]
+used, todo = set(), [i for i in meta["workspace_members"] if packages[i]["name"] in ("overglyph", "overglyph-cli")]
 while todo:
     this = todo.pop()
     if this not in used:

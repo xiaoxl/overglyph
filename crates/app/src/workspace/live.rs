@@ -98,7 +98,7 @@ impl Workspace {
         let folder = project.clone().or_else(|| file.parent().map(Path::to_owned)).unwrap_or_default();
         let preview = Rc::new(Preview::default());
         cx.global_mut::<Session>().watch_preview(&preview);
-        let runner = preview.runner(file.clone(), folder, to.clone(), self.quarto_vars(&file));
+        let runner = preview.runner(file.clone(), folder, to.clone(), self.quarto_vars(&file, cx));
         let (send, events) = async_channel::unbounded();
         // Keeps running, so it doesn't take up a shared background thread
         std::thread::spawn(move || {
@@ -158,7 +158,10 @@ impl Workspace {
         let text = match ended {
             // The live preview does not make PDFs, so it never overwrites one
             Err(Failure::Cancelled | Failure::Overwrites(_)) => return,
-            Err(Failure::NoQuarto) => t(Msg::NoticeNoQuarto).to_owned(),
+            Err(Failure::NoQuarto) => {
+                let vars = self.quarto_vars(Path::new(""), cx);
+                options::no_quarto(overglyph_quarto::preferred(&vars))
+            }
             Err(Failure::Io(e)) => fill(t(Msg::NoticeLiveEnded), &[("error", &e)]),
             Ok(said) => fill(t(Msg::NoticeLiveEnded), &[("error", &said)]),
         };

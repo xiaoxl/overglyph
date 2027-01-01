@@ -20,7 +20,7 @@ use overglyph_tex::synctex::{Origin, SyncTex};
 
 use crate::cells::{self, Draft, Record};
 use crate::parts::Parts;
-use crate::{Failure, Hook, Order, Tool, Typesetter, Vars, engine, pdf, render};
+use crate::{Failure, Hook, Order, Tool, Typesetter, Vars, engine, pdf, preferred, render};
 
 /// Why unsaved content cannot be typeset now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +102,7 @@ impl Typesetter {
         if draft.settings != old.settings {
             return Err(SAVE);
         }
-        if !pdf::uses_latex(text) || self.tool == Some(Tool::Quarto1) {
+        if !pdf::uses_latex(text) || self.tool == Some(Tool::Quarto1) || preferred(vars) == Some(Tool::Quarto1) {
             return Err(NEVER);
         }
         let tex = pdf::tex_file(input, to);

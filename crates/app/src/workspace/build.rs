@@ -78,7 +78,7 @@ fn render(
     let output =
         quarto::run(input, to, quarto::Setup { execute: true, vars, typesetter: typesetter.as_deref_mut() }, cancel)
             .map_err(|e| match e {
-                quarto::Failure::NoQuarto => Stopped::Because(t(Msg::NoticeNoQuarto).to_owned()),
+                quarto::Failure::NoQuarto => Stopped::Because(options::no_quarto(quarto::preferred(vars))),
                 quarto::Failure::Cancelled => Stopped::Cancelled,
                 quarto::Failure::Overwrites(tex) => {
                     Stopped::Because(fill(t(Msg::NoticeTexInTheWay), &[("name", &display_name(&tex))]))
@@ -289,7 +289,7 @@ impl Workspace {
                     Job::Latex => this.main = Some(main.clone()),
                     Job::Quarto { path, .. } => {
                         this.rendered = Some(path.clone());
-                        vars = this.quarto_vars(path);
+                        vars = this.quarto_vars(path, cx);
                         if asked {
                             this.saved_only.remove(path);
                             this.explain_missing(window, cx);
@@ -375,7 +375,7 @@ impl Workspace {
     fn code_is_known(&self, job: &Job, cx: &App) -> bool {
         let Job::Quarto { path, to: Some(to) } = job else { return false };
         let text = self.active.as_ref().map(|tab| tab.read(cx).text(cx).to_string()).unwrap_or_default();
-        Self::speeds_latex(cx) && quarto::remembers(path, &text, to, &self.quarto_vars(path))
+        Self::speeds_latex(cx) && quarto::remembers(path, &text, to, &self.quarto_vars(path, cx))
     }
 
     /// Does this work after the previous one stops; when done, checks whether anything else came up in the meantime.
@@ -649,7 +649,7 @@ impl Workspace {
         // With other encodings, the saved file would not look like this
         let tab = tab.filter(|tab| matches!(tab.format.encoding, Encoding::Utf8 | Encoding::Utf8Bom));
         let Some(text) = tab.map(|tab| tab.text(cx)) else { return };
-        let vars = self.quarto_vars(&path);
+        let vars = self.quarto_vars(&path, cx);
         let cancel = Cancel::default();
         self.cancel = cancel.clone();
         self.start_work(Work::Live { fresh: true }, window, cx, async move |this, cx| {

@@ -46,7 +46,7 @@ impl Workspace {
     }
 
     /// Opens the settings file; if there is none yet, creates one that lists all settings.
-    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_settings_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = cx.global::<Session>().settings_file().map(Path::to_owned) else { return };
         self.change_settings(&[], |_| {}, window, cx);
         if path.exists() {
@@ -109,6 +109,9 @@ impl Workspace {
             }
         }
         self.follow_standby(cx);
+        if new.quarto != old.quarto {
+            self.restart_live(window, cx);
+        }
         if new.sync != old.sync {
             self.sync_changed(new.sync, window, cx);
         }

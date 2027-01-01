@@ -6087,6 +6087,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "overglyph-cli"
+version = "0.1.14"
+dependencies = [
+ "host",
+ "i18n",
+ "overglyph-core",
+ "overglyph-terminal",
+ "serde_json",
+ "sys-locale",
+ "tempfile",
+]
+
+[[package]]
 name = "overglyph-core"
 version = "0.1.14"
 dependencies = [
