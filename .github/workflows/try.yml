@@ -53,6 +53,11 @@ jobs:
         run: |
           pip install -q quarto2==2.0.56 jupyter matplotlib 2>&1 | Select-Object -Last 3
           q2 --version; python --version
+          curl.exe -fsSL -o pandoc.zip https://github.com/jgm/pandoc/releases/download/3.8.3/pandoc-3.8.3-windows-x86_64.zip
+          7z x pandoc.zip -oC:/pandoc -y | Select-Object -Last 1
+          $exe = (Get-ChildItem C:/pandoc -Recurse -Filter pandoc.exe | Select-Object -First 1)
+          if (-not $exe) { throw "没有 pandoc" }
+          $exe.DirectoryName >> $env:GITHUB_PATH
       - name: 操作
         shell: pwsh
         env:
@@ -62,5 +67,5 @@ jobs:
           (Get-Command q2, lualatex, tlmgr).Source
           cargo test -q -p overglyph-quarto --no-run
           "==== 测试"
-          cargo test -p overglyph-quarto -- --nocapture --test-threads 1
+          cargo test --no-fail-fast -p overglyph-quarto -- --nocapture --test-threads 1
           "退出 $LASTEXITCODE"
