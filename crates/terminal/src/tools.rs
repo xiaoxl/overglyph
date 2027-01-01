@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use host::process::{Cancel, output};
-use host::tools::{Spot, Tool, Tools};
+use host::tools::{Spot, Tool, Tools, is_tinytex};
 
 use crate::environment;
 use crate::program::{Places, home, installed_r, program_in, stem, versions};
@@ -18,7 +18,9 @@ const PATIENCE: Duration = Duration::from_secs(15);
 pub fn refresh(old: &Tools) -> Tools {
     let mut places = None;
     let find = |tool: Tool| {
-        if let Some(spot) = old.0.get(&tool).filter(|spot| spot.path.is_file()) {
+        // 以前自动找到 TinyTeX 的，再看看有没有 TeX Live
+        let settled = |spot: &&Spot| spot.chosen || tool != Tool::Latexmk || !is_tinytex(&spot.path);
+        if let Some(spot) = old.0.get(&tool).filter(|spot| spot.path.is_file()).filter(settled) {
             return Some((tool, spot.clone()));
         }
         let path = locate(places.get_or_insert_with(Places::plain), tool)?;
@@ -60,8 +62,22 @@ fn locate(places: &Places, tool: Tool) -> Option<PathBuf> {
     match tool {
         Tool::Python => environment::usual(places),
         Tool::R => places.find("R").or_else(|| program_in(&installed_r().first()?.join("bin"), "R")),
+        Tool::Latexmk => {
+            // 装 Quarto 时常常会顺便装一份 TinyTeX，有完整的就不用它
+            let path: Vec<_> = env::var_os("PATH").iter().flat_map(env::split_paths).collect();
+            prefer_full(places.find(tool.name()), path.into_iter().chain(usual(tool)))
+        }
         _ => places.find(tool.name()).or_else(|| usual(tool).iter().find_map(|folder| program_in(folder, tool.name()))),
     }
+}
+
+/// `first` 是 TinyTeX 时，换成 `folders` 里的别的 TeX；没有别的就用它。
+fn prefer_full(first: Option<PathBuf>, folders: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    if first.as_ref().is_some_and(|path| !is_tinytex(path)) {
+        return first;
+    }
+    let all: Vec<_> = folders.filter_map(|folder| program_in(&folder, Tool::Latexmk.name())).collect();
+    all.iter().find(|path| !is_tinytex(path)).cloned().or(first).or_else(|| all.into_iter().next())
 }
 
 /// 不在 `PATH` 里时，一般装在哪里。
@@ -143,6 +159,22 @@ mod tests {
             ("1.9.36", "1.9.36"),
         ] {
             assert_eq!(short(said), want);
+        }
+    }
+
+    #[test]
+    fn prefers_tex_live_to_tinytex() {
+        let dir = tempfile::tempdir().unwrap();
+        let end = if cfg!(windows) { ".exe" } else { "" };
+        let [tiny, live] = ["TinyTeX/bin", "texlive/2026/bin"].map(|folder| dir.path().join(folder));
+        let latexmk = |folder: &Path| folder.join(format!("latexmk{end}"));
+        put(&latexmk(&tiny));
+        let find = |first: Option<&Path>| prefer_full(first.map(latexmk), [tiny.clone(), live.clone()].into_iter());
+        assert_eq!(find(Some(&tiny)), Some(latexmk(&tiny)), "只有它");
+        assert_eq!(find(None), Some(latexmk(&tiny)));
+        put(&latexmk(&live));
+        for first in [Some(&*tiny), Some(&*live), None] {
+            assert_eq!(find(first), Some(latexmk(&live)));
         }
     }
 

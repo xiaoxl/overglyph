@@ -175,3 +175,34 @@ fn python_code_runs_once() {
         );
     }
 }
+
+/// Quarto 自己装的 TinyTeX 在那里，也用本机的 TeX。
+#[cfg(target_os = "linux")]
+#[test]
+fn quarto_uses_tex_live() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has("lualatex") || !(has("q2") || has("quarto")) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join(".TinyTeX/bin").join(format!("{}-linux", std::env::consts::ARCH));
+    fs::create_dir_all(&bin).unwrap();
+    for name in ["tlmgr", "lualatex", "xelatex", "pdflatex", "kpsewhich"] {
+        fs::write(bin.join(name), format!("#!/bin/sh\necho {name} >> {}/used\nexit 7\n", dir.path().display()))
+            .unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let file = dir.path().join("a.qmd");
+    let vars = Vars::from([("HOME".into(), dir.path().display().to_string())]);
+    let render = |settings: &str| {
+        fs::write(&file, format!("---\ntitle: T\n{settings}format: pdf\n---\n\nHello.\n")).unwrap();
+        let setup = Setup { execute: true, vars: &vars, typesetter: None };
+        run(&file, Some("pdf"), setup, &Cancel::default()).unwrap()
+    };
+    let output = render("");
+    assert!(output.ok, "{:?} {:?}", output.tool, output.problems);
+    assert!(!dir.path().join("used").exists());
+    // 用户自己写了的，照他写的
+    assert!(!render("latex-tinytex: true\n").ok);
+    assert!(dir.path().join("used").exists());
+}

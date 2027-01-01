@@ -102,6 +102,14 @@ drop(session);                                               // 结束等着的�
 
 云端实测（q2 2.0.56，改几个字再渲染）：一段话的文档 3.3 秒变成 0.4 秒；`demo/quarto.qmd` 4.3 秒变成 0.9 秒。Quarto 1.11.10 做一段话的文档，4.7 秒变成 1.9 秒。第一次、改了设置以后，和以前一样慢。
 
+### 只用本机的 TeX Live
+两代 Quarto 都先用它自己装的 TinyTeX，不管 `PATH` 里有什么，宏包和版本就会和编译 LaTeX 时不一样。
+
+- 做 PDF 时加上 `latex-tinytex: false`，让它用我们放在 `PATH` 里的 TeX，也就是“检查工具”里的那一套。两代都认这个设置。
+- 找 TeX 时 TeX Live 优先：`PATH` 里先找到 TinyTeX 的，再看看有没有别的，包括 `C:/texlive`。
+- 只有 TinyTeX，或者用户指定了 TinyTeX，就由着 Quarto 用它。文档或项目里写了 `latex-tinytex` 的，照写的来。
+- 在终端里自己运行 Quarto 时不经过我们，要在 `_quarto.yml` 里写 `latex-tinytex: false`。
+
 ### 代码没有改，就不再运行
 q2 的 `freeze`、`--cache` 现在不起作用，每次都从头运行。`crates/quarto/src/cells.rs` 补上这一块，只用公开的功能：过滤器和 `--no-execute`。
 

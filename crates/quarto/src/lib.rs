@@ -333,6 +333,16 @@ fn unsupported(console: &str) -> bool {
     ["Parse error", "Pandoc Version Too Old", "Pandoc Not Found", "Unsupported"].iter().any(|t| console.contains(t))
 }
 
+/// 该不该由着 Quarto 用 TinyTeX。两代都会先用它自己装的 TinyTeX，不管 `PATH` 里有什么；
+/// 本机有别的 TeX，就要和编译 LaTeX 时用同一套。文档或项目自己写了用哪个的，不改。
+fn prefers_tinytex(input: &Path) -> bool {
+    let engine = || engine::find("lualatex", &tools::path().or_else(|| std::env::var_os("PATH"))?);
+    let Some(tex) = tools::place(tools::Tool::Latexmk).or_else(engine) else { return true };
+    let config = preview::project(input).map(|(_, config)| config);
+    let mut texts = [Some(input.to_owned()), config].into_iter().flatten().map(std::fs::read_to_string);
+    tools::is_tinytex(&tex) || texts.any(|text| text.is_ok_and(|text| text.contains("latex-tinytex:")))
+}
+
 /// 程序叫什么，前面的找不到就试后面的。
 fn programs(tool: Tool) -> &'static [&'static str] {
     match tool {
@@ -371,6 +381,12 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
         // Quarto 1 不运行代码时也要启动 R，而且分不出哪些是代码，所以用不上
         if let Some(hook) = hook.filter(|_| tool == Tool::Q2) {
             hook.add(&mut command);
+        }
+        if let Some(to) = to
+            && pdf::is_pdf(to)
+            && !prefers_tinytex(input)
+        {
+            command.args(["-M", "latex-tinytex:false"]);
         }
         if sync {
             command.args(["-M", "keep-tex:true"]);

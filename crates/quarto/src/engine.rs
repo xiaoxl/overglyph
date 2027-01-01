@@ -79,7 +79,7 @@ pub fn stand_in() -> Option<i32> {
 }
 
 /// 真的程序在哪里。Windows 上的 `tlmgr` 是一个 `.bat`。
-fn find(name: &str, path: &OsStr) -> Option<PathBuf> {
+pub(crate) fn find(name: &str, path: &OsStr) -> Option<PathBuf> {
     let ends: &[&str] = if cfg!(windows) { &[".exe", ".bat", ".cmd"] } else { &[""] };
     let folders: Vec<_> = env::split_paths(path).collect();
     let files = folders.iter().flat_map(|folder| ends.iter().map(move |end| folder.join(format!("{name}{end}"))));
