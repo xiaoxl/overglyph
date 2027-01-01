@@ -5,7 +5,7 @@ name: Try
 on:
   push:
     branches: ["claude/**"]
-    paths: [".github/workflows/try.yml", ".github/try/**"]
+    paths: [".github/workflows/try.yml", ".github/try/**", "editors/vscode/**"]
 
 permissions:
   contents: read
