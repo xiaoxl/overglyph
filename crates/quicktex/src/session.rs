@@ -18,7 +18,7 @@ use crate::scan::{self, Scan};
 use crate::standby::{self, Finished, Made, Now, Seen, Standby};
 use crate::stops::{self, Deep, Walk};
 use crate::texts::Texts;
-use crate::{Failure, Job, Output, Why, latexmk};
+use crate::{Engine, Failure, Job, Output, Why, latexmk};
 
 /// If a standby engine hasn't been used for this long, end it and free its memory.
 const REST: Duration = Duration::from_secs(600);
@@ -380,7 +380,8 @@ impl Session {
     }
 
     /// From the next build on, keep one more engine that only [`build`](Self::build) may use, so that a save doesn't
-    /// have to wait when typing has just used up the others. Worth its memory when the machine is busy. Turning this
+    /// have to wait when typing has just used up the others. Worth its memory when the machine is busy; not
+    /// done for XeLaTeX, which needs the most memory and gained nothing on Windows. Turning this
     /// off leaves one that is already there until it is used or retired.
     pub fn reserve(&mut self, reserve: bool) {
         self.reserve = reserve;
@@ -911,7 +912,7 @@ impl Session {
         if deep.is_some() {
             // Typing uses up that one, and the one at the start is left for saving
             self.spare = None;
-        } else if self.reserve {
+        } else if self.reserve && self.job.engine != Some(Engine::XeLatex) {
             // While it is being prepared we can't tell, but what suits the other one suits it too
             let fits = |standby: &Standby| standby.fits(&self.job, &now);
             let usable = |slot: &Slot| if slot.preparing() { kept } else { slot.look(false, fits).is_some() };
