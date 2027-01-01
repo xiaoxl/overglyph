@@ -5,6 +5,7 @@ use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 
 use overglyph_core::project::{self, Engine};
+use quicktex::rc::Settings;
 
 /// Magic comments are only looked for in this many lines at the start.
 const MAGIC_LINES: usize = 20;
@@ -56,14 +57,25 @@ pub fn main_file(
         }
     }
     let last = last.filter(|p| p.is_file()).map(Path::to_owned);
-    let mains = || last.iter().cloned().chain(root.map(project::main_files).into_iter().flatten());
+    let named = || root.map(named_mains).into_iter().flatten();
+    let mains = || last.iter().cloned().chain(named()).chain(root.map(project::main_files).into_iter().flatten());
     // With several main files, the right one is the one that reads it; if none does, stay with the last one
     let reads = |main: &PathBuf| active.is_some_and(|active| quicktex::latexmk::sources(main).contains(active));
     mains().find(reads).or_else(|| mains().next())
 }
 
-/// Which engine to use; `usual` if nothing says otherwise. `None` means that the project's own `.latexmkrc` decides and
-/// we should not interfere.
+/// The main files that the `latexmkrc` in this folder names.
+fn named_mains(root: &Path) -> Vec<PathBuf> {
+    let names = Settings::of(&root.join("x.tex")).mains.into_iter();
+    let files = names.map(|name| crate::tidy(root, &name)).map(|path| match path.extension() {
+        Some(_) => path,
+        None => path.with_extension("tex"),
+    });
+    files.filter(|path| path.is_file()).collect()
+}
+
+/// Which engine to use; `usual` if nothing says otherwise. `None` means that a `latexmkrc` decides in a way we don't
+/// understand, and we should not interfere.
 pub fn engine(main: &Path, chosen: Option<Engine>, usual: Engine) -> Option<Engine> {
     let named = magic(main, &["program", "ts-program"]).and_then(|name| match name.to_ascii_lowercase().as_str() {
         "lualatex" => Some(Engine::LuaLatex),
@@ -72,8 +84,16 @@ pub fn engine(main: &Path, chosen: Option<Engine>, usual: Engine) -> Option<Engi
         _ => None,
     });
     let decided = named.or(chosen);
-    let own = || quicktex::latexmk::settings(main).lines().any(|l| l.trim_start().starts_with("$pdf_mode"));
-    if decided.is_none() && own() { None } else { Some(decided.unwrap_or(usual)) }
+    if decided.is_some() {
+        return decided;
+    }
+    let settings = Settings::of(main);
+    match settings.engine.filter(|_| settings.odd.is_none()) {
+        Some(quicktex::Engine::LuaLatex) => Some(Engine::LuaLatex),
+        Some(quicktex::Engine::XeLatex) => Some(Engine::XeLatex),
+        Some(quicktex::Engine::PdfLatex) => Some(Engine::PdfLatex),
+        None => (!settings.has_engine).then_some(usual),
+    }
 }
 
 #[cfg(test)]
@@ -99,6 +119,10 @@ mod tests {
         assert_eq!(find(Some(&slides), None).as_ref(), Some(&slides), "正在写的就是主文件");
         assert_eq!(find(Some(&chapter), Some(&slides)).as_ref(), Some(&slides), "接着上次的");
         assert_eq!(find(Some(&chapter), Some(&d.join("删了.tex"))).as_ref(), Some(&main));
+        file("deep/er/paper.tex", "\\documentclass{article}");
+        let rc = file("latexmkrc", "@default_files = ('deep/er/paper');");
+        assert_eq!(find(None, None), Some(d.join("deep/er/paper.tex")), "latexmkrc 里写的优先于猜的");
+        std::fs::remove_file(rc).unwrap();
         let other = file("main_v2.tex", "\\documentclass{article}\n% \\input{ch/one}\n\\input{ch/three.tex}");
         let read = file("ch/three.tex", "三");
         assert_eq!(find(Some(&read), Some(&main)).as_ref(), Some(&other), "读它的那个，不是上次的");
@@ -118,7 +142,9 @@ mod tests {
         assert_eq!(engine(&main, None, Engine::LuaLatex), Some(Engine::LuaLatex));
         assert_eq!(engine(&main, None, Engine::XeLatex), Some(Engine::XeLatex));
         std::fs::write(dir.path().join(".latexmkrc"), "# x\n$pdf_mode = 5;\n").unwrap();
-        assert_eq!(engine(&main, None, Engine::LuaLatex), None);
+        assert_eq!(engine(&main, None, Engine::LuaLatex), Some(Engine::XeLatex));
+        std::fs::write(dir.path().join(".latexmkrc"), "$pdf_mode = $ENV{MODE};\n").unwrap();
+        assert_eq!(engine(&main, None, Engine::LuaLatex), None, "看不懂就不干涉");
         assert_eq!(engine(&main, Some(Engine::PdfLatex), Engine::LuaLatex), Some(Engine::PdfLatex));
         std::fs::write(&main, "% !TEX program = XeLaTeX\n").unwrap();
         assert_eq!(engine(&main, Some(Engine::PdfLatex), Engine::LuaLatex), Some(Engine::XeLatex), "文件里写的优先");

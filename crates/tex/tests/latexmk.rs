@@ -88,3 +88,52 @@ fn cancelling_stops_everything() {
     });
     assert!(matches!(run(&job(&main, None), false, &cancel), Err(Failure::Cancelled)), "取消过的不再启动");
 }
+
+/// Whatever the settings file says, the results are where and what `latexmk` alone would make.
+#[test]
+fn follows_simple_settings() {
+    if !has_tex() {
+        return;
+    }
+    use overglyph_core::project;
+    use overglyph_tex::quicktex::{Mode, Session, Why};
+    let text = "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{a}See \\ref{a}.\n\\end{document}\n";
+    for (rc, engine, out, fast) in [
+        ("$pdf_mode = 1;\n$out_dir = $aux_dir = 'x';\n", None, "out", false),
+        ("$pdf_mode = 1;\n$out_dir = 'build';\n", Some(Engine::PdfLatex), "build", true),
+        ("$pdf_mode = 1;\n$pdflatex = 'lualatex %O %S';\n$aux_dir = 'b' . '';\n$out_dir = 'b';\n", None, "b", false),
+        ("$pdf_mode = 1;\n$pdflatex = 'lualatex %O %S';\n$out_dir = 'a/b';\n", Some(Engine::LuaLatex), "a/b", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("main.tex");
+        std::fs::write(&main, text).unwrap();
+        std::fs::write(dir.path().join(".latexmkrc"), rc).unwrap();
+        let chosen = overglyph_tex::target::engine(&main, None, project::Engine::XeLatex);
+        let job = overglyph_tex::job(&main, chosen);
+        assert_eq!((job.engine, job.out.as_str()), (engine, out), "{rc}");
+        let mut session = Session::new(job);
+        assert_eq!(session.is_plain(), fast, "{rc}");
+        let mut outputs = vec![];
+        for more in ["", "More.\n"] {
+            std::fs::write(&main, text.replace("\\end{d", &format!("{more}\\end{{d"))).unwrap();
+            session.build(Mode::Quick, true, &Cancel::default(), &mut |output| outputs.push(output)).unwrap();
+        }
+        assert!(outputs.iter().all(|output| output.ok), "{outputs:?}");
+        let whys: Vec<_> = outputs.iter().map(|output| output.why).collect();
+        let expected = if fast { [Some(Why::First), None] } else { [Some(Why::Settings); 2] };
+        assert_eq!(whys, expected, "{rc}");
+        // Ask `latexmk` itself
+        let pdf = outputs[1].pdf.clone().unwrap();
+        let (ours, log) = (std::fs::read_to_string(pdf.with_extension("aux")), pdf.with_extension("log"));
+        let banner =
+            |log: &Path| String::from_utf8_lossy(&std::fs::read(log).unwrap()).lines().next().map(str::to_owned);
+        let engine = banner(&log);
+        std::fs::remove_file(&pdf).unwrap();
+        let run =
+            Command::new("latexmk").args(["-g", "-interaction=nonstopmode", "main.tex"]).current_dir(&dir).output();
+        assert!(run.unwrap().status.success() && pdf.is_file(), "{rc}");
+        assert_eq!(std::fs::read_to_string(pdf.with_extension("aux")).unwrap(), ours.unwrap(), "{rc}");
+        let name = |line: Option<String>| line.unwrap().split(',').next().unwrap().to_owned();
+        assert_eq!(name(banner(&log)), name(engine), "{rc}");
+    }
+}

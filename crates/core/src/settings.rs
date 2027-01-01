@@ -30,6 +30,18 @@ pub enum Look {
     Dark,
 }
 
+/// Which Quarto to use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Quarto {
+    /// q2, and Quarto 1 for what q2 can't do or when it isn't installed.
+    #[default]
+    Auto,
+    /// Only Quarto 2.
+    Q2,
+    /// Only Quarto 1.
+    Quarto1,
+}
+
 /// All settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -73,6 +85,8 @@ pub struct Settings {
     pub latex_live: bool,
     /// The folder for pasted pictures, relative to the main file or the document.
     pub picture_folder: String,
+    /// Which Quarto to use.
+    pub quarto: Quarto,
     /// The program to use for R in the terminal; empty means find it automatically.
     pub r: String,
     /// The program to use for Python in the terminal; empty means find it automatically.
@@ -106,6 +120,7 @@ impl Default for Settings {
             latex_standby_minutes: 10,
             latex_live: true,
             picture_folder: "assets".to_owned(),
+            quarto: Quarto::Auto,
             r: String::new(),
             python: String::new(),
             preview: true,
@@ -138,6 +153,7 @@ pub enum Key {
     LatexStandbyMinutes,
     LatexLive,
     PictureFolder,
+    Quarto,
     /// R in the terminal.
     R,
     /// Python in the terminal.
@@ -148,6 +164,7 @@ pub enum Key {
 
 const INTERFACES: &[(&str, Interface)] = &[("auto", Interface::Auto), ("zh", Interface::Zh), ("en", Interface::En)];
 const LOOKS: &[(&str, Look)] = &[("auto", Look::Auto), ("light", Look::Light), ("dark", Look::Dark)];
+const QUARTOS: &[(&str, Quarto)] = &[("auto", Quarto::Auto), ("q2", Quarto::Q2), ("quarto1", Quarto::Quarto1)];
 const ENGINES: &[(&str, Engine)] =
     &[("lualatex", Engine::LuaLatex), ("xelatex", Engine::XeLatex), ("pdflatex", Engine::PdfLatex)];
 
@@ -205,7 +222,7 @@ impl Problem {
 
 impl Key {
     /// All settings, in the order used in the file.
-    pub const ALL: [Key; 24] = [
+    pub const ALL: [Key; 25] = [
         Key::Language,
         Key::Theme,
         Key::UiFont,
@@ -226,6 +243,7 @@ impl Key {
         Key::LatexStandbyMinutes,
         Key::LatexLive,
         Key::PictureFolder,
+        Key::Quarto,
         Key::R,
         Key::Python,
         Key::Preview,
@@ -255,6 +273,7 @@ impl Key {
             Key::LatexStandbyMinutes => "latex_standby_minutes",
             Key::LatexLive => "latex_live",
             Key::PictureFolder => "picture_folder",
+            Key::Quarto => "quarto",
             Key::R => "r",
             Key::Python => "python",
             Key::Preview => "preview",
@@ -294,6 +313,7 @@ impl Settings {
             Key::LatexStandbyMinutes => number(self.latex_standby_minutes as f64),
             Key::LatexLive => self.latex_live.into(),
             Key::PictureFolder => self.picture_folder.as_str().into(),
+            Key::Quarto => word(QUARTOS, &self.quarto),
             Key::R => self.r.as_str().into(),
             Key::Python => self.python.as_str().into(),
             Key::Preview => self.preview.into(),
@@ -341,6 +361,7 @@ impl Settings {
             Key::LatexStandbyMinutes => whole(&mut self.latex_standby_minutes, from, 1, 1440),
             Key::LatexLive => flag(&mut self.latex_live, from),
             Key::PictureFolder => text(&mut self.picture_folder, from),
+            Key::Quarto => pick(&mut self.quarto, from, QUARTOS),
             Key::R => text(&mut self.r, from),
             Key::Python => text(&mut self.python, from),
             Key::Preview => flag(&mut self.preview, from),
@@ -404,6 +425,9 @@ impl Settings {
         Some(document.to_string())
     }
 }
+
+/// The name of the settings file.
+pub const FILE: &str = "settings.toml";
 
 /// The smallest editor font size; [`MAX_FONT`] is the largest.
 pub const MIN_FONT: f64 = 6.;

@@ -1,0 +1,22 @@
+[package]
+name = "overglyph-cli"
+description = "Overglyph on the command line: shows which LaTeX, Quarto, Python and R it finds and uses"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+host = { path = "../host" }
+i18n = { path = "../i18n" }
+overglyph-core = { path = "../core" }
+overglyph-terminal = { path = "../terminal" }
+serde_json = "1"
+sys-locale = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

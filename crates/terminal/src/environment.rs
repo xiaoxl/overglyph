@@ -280,13 +280,15 @@ fn in_path(places: &Places) -> Option<PathBuf> {
 
 /// The computer's Python: first the one on `PATH`, then the usual installation places.
 pub(crate) fn usual(places: &Places) -> Option<PathBuf> {
-    if let Some(path) = in_path(places) {
-        return Some(path);
-    }
+    in_path(places).or_else(|| installed(places).into_iter().next())
+}
+
+/// Pythons in the usual installation places, not those on `PATH`.
+pub(crate) fn installed(places: &Places) -> Vec<PathBuf> {
     let own =
         env::var_os("LOCALAPPDATA").map(|folder| versions(&PathBuf::from(folder).join("Programs/Python"), "Python"));
     let installed = conda(places).into_iter().chain(own.into_iter().flatten()).chain(uv());
-    installed.into_iter().find_map(|prefix| python_in(&prefix))
+    installed.filter_map(|prefix| python_in(&prefix)).collect()
 }
 
 impl Environment {

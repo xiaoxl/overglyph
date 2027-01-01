@@ -99,8 +99,10 @@ actions!(
         ToggleWrap,
         /// Switches between light and dark.
         ToggleDark,
-        /// Opens the settings file.
+        /// Opens the settings page.
         OpenSettings,
+        /// Opens the settings file, to edit it by hand.
+        OpenSettingsFile,
         /// Shows where the tools are, searches for them again, or lets the user set them.
         CheckTools,
         /// The version number in the menu; it can't be clicked.
@@ -234,6 +236,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandSaveAs, &SaveAs),
                 item(Msg::CommandAutoSave, &ToggleAutoSave).checked(auto_save),
                 item(Msg::CommandSettings, &OpenSettings),
+                item(Msg::CommandSettingsFile, &OpenSettingsFile),
                 item(Msg::CommandCheckTools, &CheckTools),
                 sep(),
                 item(Msg::CommandCloseTab, &CloseTab),

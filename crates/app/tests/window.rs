@@ -1112,11 +1112,24 @@ async fn writing_builds_the_right_document(cx: &mut TestAppContext) {
 /// Open a project that was built before and just type: the PDF updates without a build first.
 #[gpui_kit::test]
 async fn writing_continues_from_the_last_result(cx: &mut TestAppContext) {
-    if !has_tex() {
-        return;
+    if has_tex() {
+        continue_writing("out", "", cx);
     }
+}
+
+/// The same with a `latexmkrc`, which is no reason to be slower.
+#[gpui_kit::test]
+async fn writing_follows_a_latexmkrc(cx: &mut TestAppContext) {
+    if has_tex() {
+        continue_writing("build/tex", "$pdf_mode = 1;\n$out_dir = 'build/tex';\n$clean_ext = 'bbl';\n", cx);
+    }
+}
+
+/// `out`: where the results should go with this `latexmkrc`.
+fn continue_writing(out: &str, rc: &str, cx: &mut TestAppContext) {
     let app = App0::new(cx);
     std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    app.file("p/latexmkrc", rc);
     let main = app.file("p/main.tex", "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}\n");
     // As it was before closing last time
     let job = overglyph_tex::job(&main, overglyph_tex::target::engine(&main, None, Default::default()));
@@ -1128,7 +1141,7 @@ async fn writing_continues_from_the_last_result(cx: &mut TestAppContext) {
     settle(cx);
     let pdf = app.workspace.read_with(cx, |w, _| w.pdfs()[0].clone());
     assert_eq!(pdf.read_with(cx, |pdf, _| pdf.page_count()), 1);
-    let record = main.with_file_name("out").join("main.fdb_latexmk");
+    let record = main.with_file_name(out).join("main.fdb_latexmk");
     assert!(record.is_file());
     let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
     let at = app.text(cx).find("One.").unwrap();
@@ -1778,7 +1791,7 @@ async fn follows_the_settings_file(cx: &mut TestAppContext) {
     let folder = app.dir.path().join("项目");
     std::fs::create_dir(&folder).unwrap();
     app.open(cx, &[&folder]);
-    app.act(cx, OpenSettings);
+    app.act(cx, OpenSettingsFile);
     let text = app.text(cx);
     assert!(text.contains("# Wrap long lines\nwrap = true") && text.contains("auto_save = false"), "{text}");
     let locked = app.active(cx).read_with(cx, |tab, _| tab.locked());
@@ -2787,6 +2800,28 @@ async fn builds_unsaved_text_after_a_pause(cx: &mut TestAppContext) {
     assert_eq!(state(cx), (0, 3));
 }
 
+/// Every page can be drawn, and there is only one settings page.
+#[gpui_kit::test]
+async fn shows_the_settings_page(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    app.act(cx, OpenSettings);
+    let open = |cx: &mut TestAppContext| {
+        cx.update_window(app.window, |_, window, cx| app.workspace.update(cx, |w, cx| w.check_tools(window, cx)))
+            .unwrap()
+    };
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(app.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+    };
+    draw(cx);
+    let tools = open(cx);
+    draw(cx);
+    assert_eq!(open(cx), tools, "已经打开的那个");
+    settle(cx);
+    draw(cx);
+    cx.update_window(app.window, |_, window, cx| gpui_kit::component::WindowExt::close_dialog(window, cx)).unwrap();
+    draw(cx);
+}
+
 /// Tool locations are recorded, and a chosen one is used.
 #[gpui_kit::test]
 async fn remembers_where_tools_are(cx: &mut TestAppContext) {
@@ -2796,7 +2831,7 @@ async fn remembers_where_tools_are(cx: &mut TestAppContext) {
     }
     let app = App0::new(cx);
     let view = cx
-        .update_window(app.window, |_, window, cx| app.workspace.update(cx, |w, cx| w.check_tools(window, cx).1))
+        .update_window(app.window, |_, window, cx| app.workspace.update(cx, |w, cx| w.check_tools(window, cx)))
         .unwrap();
     settle(cx);
     assert!(!view.read_with(cx, |view, _| view.checking()));

@@ -3,6 +3,7 @@
 
 use overglyph_core::config::{self, Config};
 use overglyph_core::language::Language;
+use overglyph_core::settings::Quarto;
 use overglyph_quarto::{Vars, preview};
 use overglyph_terminal::environment::{self, Chosen, Environment, Python, Sort};
 use overglyph_terminal::program::{self, Program, Wanted};
@@ -85,12 +86,19 @@ impl Workspace {
     }
 
     /// Environment variables to set when starting Quarto to render `input`.
-    pub(super) fn quarto_vars(&self, input: &Path) -> Vars {
+    pub(super) fn quarto_vars(&self, input: &Path, cx: &App) -> Vars {
         let beside = || if input.is_dir() { Some(input) } else { input.parent() }.map(Path::to_owned);
         // Quarto starts R in the project folder, or next to the document when there is no project
         let from = preview::project(input).map(|(folder, _)| folder).or_else(beside).unwrap_or_default();
         let data = host::dirs::app_dirs().map_or_else(std::env::temp_dir, |dirs| dirs.data);
-        self.found.environment.for_quarto(&from, &data)
+        let mut vars = self.found.environment.for_quarto(&from, &data);
+        let only = match cx.global::<Session>().settings().quarto {
+            Quarto::Auto => None,
+            Quarto::Q2 => Some(overglyph_quarto::Tool::Q2),
+            Quarto::Quarto1 => Some(overglyph_quarto::Tool::Quarto1),
+        };
+        overglyph_quarto::prefer(&mut vars, only);
+        vars
     }
 
     /// The environment the user chose can't be found any more; says so when rendering.

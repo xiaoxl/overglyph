@@ -33,7 +33,7 @@ jobs:
             target
           key: exe-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: exe-
-      - run: cargo build --release --locked -p overglyph
+      - run: cargo build --release --locked -p overglyph -p overglyph-cli
       - name: Open the program and take a screenshot
         shell: pwsh
         run: |
@@ -60,6 +60,8 @@ jobs:
       - run: |
           mkdir Overglyph
           cp target/release/overglyph.exe Overglyph/Overglyph.exe
+          cp target/release/overglyph-cli.exe Overglyph/
+          Overglyph/overglyph-cli.exe tools
           cp LICENSE, NOTICE Overglyph/
           python .github/licenses.py Overglyph/THIRD-PARTY-LICENSES.txt
       - uses: actions/upload-artifact@v4

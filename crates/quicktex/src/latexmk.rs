@@ -8,6 +8,7 @@ use host::process::{self, Cancel};
 use host::tools;
 
 use crate::log::{self, Level, Problem};
+use crate::rc::Settings;
 use crate::{Engine, Job, Output};
 
 /// Could not build.
@@ -41,8 +42,9 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
     if again {
         command.arg("-g");
     }
-    // If the project itself says where things go, follow that
-    let own = settings(main).lines().any(|l| ["$out_dir", "$aux_dir"].iter().any(|v| l.trim_start().starts_with(v)));
+    // If the settings say where things go in a way we don't understand, follow that
+    let settings = Settings::of(main);
+    let own = settings.has_out && settings.odd.is_some();
     if !own {
         make_folders(main, &dir.join(&job.out)).map_err(Failure::Io)?;
         command.arg(format!("-outdir={}", job.out));
@@ -90,28 +92,9 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
     Ok(Output { ok, last: true, pdf, log, problems, why: None })
 }
 
-/// The `latexmk` settings next to the main file; empty if there are none.
-pub fn settings(main: &Path) -> String {
-    let read = |name: &&str| std::fs::read(main.with_file_name(name)).ok();
-    let texts = [".latexmkrc", "latexmkrc"].iter().filter_map(read);
-    texts.map(|text| String::from_utf8_lossy(&text).into_owned()).collect::<Vec<_>>().join("\n")
-}
-
-/// `latexmk` has no settings of its own. If it does, we don't know what it will do, so it has to do the build.
+/// We know everything `latexmk` would do here. If not, it has to do the build.
 pub(crate) fn is_plain(job: &Job) -> bool {
-    job.engine.is_some() && setting_files(&job.main).is_empty()
-}
-
-/// The `latexmk` settings that apply: those next to the main file and the user's own.
-pub fn setting_files(main: &Path) -> Vec<PathBuf> {
-    let home = ["HOME", "USERPROFILE"].iter().filter_map(std::env::var_os).map(PathBuf::from);
-    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    let places = home
-        .flat_map(|home| [home.join(".latexmkrc"), home.join(".config/latexmk/latexmkrc")])
-        .chain(config.map(|config| config.join("latexmk/latexmkrc")));
-    let own = [".latexmkrc", "latexmkrc"].map(|name| main.with_file_name(name));
-    let full = |place: &PathBuf| std::fs::read(place).is_ok_and(|text| !text.trim_ascii().is_empty());
-    own.into_iter().chain(places).filter(full).collect()
+    job.engine.is_some_and(|engine| Settings::of(&job.main).stops(engine).is_none())
 }
 
 /// The sources `main` reads, including itself; follows `\input` and `\include` level by level.
