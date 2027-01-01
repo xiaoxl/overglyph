@@ -77,6 +77,8 @@ drop(session);                                               // 结束等着的�
 - 等着的引擎十分钟没有用上就结束。
 
 ## 5. 给别的程序用（还没做）
+最新的方案在 [QUICKTEX-SPLIT.md](QUICKTEX-SPLIT.md)，和这里不同的以那边为准。
+
 都建在 `Session` 上，不另写一套逻辑。
 
 1. **Rust 库**：Overglyph 用这个。
@@ -158,6 +160,8 @@ q2 的 `freeze`、`--cache` 现在不起作用，每次都从头运行。`crates
 不做：改引擎、在正文中间存检查点（要靠进程复制，Windows 没有）、分析或翻译宏包。
 
 ## 8. 拆出去的步骤
+详细的方案见 [QUICKTEX-SPLIT.md](QUICKTEX-SPLIT.md)。
+
 1. 把编译的事都搬进来，做出 `Session`，Overglyph 改用它。**已经做了。**
 2. 在 Overglyph 里接上 Quarto，看接口够不够用。
 3. 做命令行和 `serve`。
