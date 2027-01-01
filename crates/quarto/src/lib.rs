@@ -156,6 +156,24 @@ pub fn remembers(input: &Path, text: &str, to: &str, vars: &Vars) -> bool {
 }
 
 impl Typesetter {
+    /// 缺宏包时，q2 看到的不是 TinyTeX 的文件夹，就不肯自动安装。不用替身再来一次，它会装上。
+    /// 装不上的，同样的问题不再重试。
+    fn should_install(&mut self, ok: bool, problems: &[Problem]) -> bool {
+        let refused = |p: &&Problem| p.message.contains("automatic installation disabled");
+        let missing = problems.iter().find(refused).filter(|_| !ok).map(|p| p.message.clone());
+        let new = missing.is_some() && missing != self.missing;
+        if ok || missing.is_some() {
+            self.missing = missing;
+        }
+        // 填回去的和试做的自己补不了导言区，要重新运行代码
+        let filling = self.record.is_some() || self.probe.is_some();
+        self.broken |= new && filling;
+        if new && filling {
+            self.missing = None;
+        }
+        new && !filling
+    }
+
     /// 刚运行过代码的话，把输出记下来，下次不用再运行。结果已经给用户看了，这个可以慢慢做。
     pub fn learn(&mut self, cancel: &Cancel) {
         if let Some(pending) = self.pending.take() {
@@ -210,7 +228,13 @@ fn make(
     }
     let text = std::fs::read_to_string(input).unwrap_or_default();
     let sync = pdf::uses_latex(&text);
-    let output = attempt(&Order { input, to: Some(to), execute, sync, vars, typesetter, hook }, cancel);
+    let order = Order { input, to: Some(to), execute, sync, vars, typesetter, hook };
+    let mut output = attempt(&order, cancel);
+    if let Ok(made) = &output
+        && typesetter.borrow_mut().as_mut().is_some_and(|typesetter| typesetter.should_install(made.ok, &made.problems))
+    {
+        output = attempt(&Order { typesetter: &RefCell::new(None), ..order }, cancel);
+    }
     let output = output.map(|output| {
         let sync = if output.ok { pdf::sync(input, &tex) } else { None };
         Output { sync, ..output }

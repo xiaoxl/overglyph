@@ -142,6 +142,8 @@ pub struct Typesetter {
     pub(crate) broken: bool,
     /// 刚运行过代码，还没有记下来。
     pub(crate) pending: Option<Pending>,
+    /// 缺的宏包，已经请 Quarto 装过。
+    pub(crate) missing: Option<String>,
     /// 总是完整地编译。
     pub full: bool,
     /// 为什么完整地编译；`None` 时最近一次用的是等着的引擎。
@@ -177,6 +179,7 @@ impl Typesetter {
             probe: None,
             broken: false,
             pending: None,
+            missing: None,
             full: false,
             why: None,
         })
@@ -336,7 +339,24 @@ fn link(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use overglyph_tex::log::{Level, Problem};
+
     use super::*;
+
+    #[test]
+    fn lets_quarto_install_what_is_missing_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut typesetter = Typesetter::new(&env::current_exe().unwrap(), dir.path()).unwrap();
+        let mut ask = |message: &str| {
+            let message = message.to_owned();
+            typesetter.should_install(false, &[Problem { level: Level::Error, message, file: None, line: None }])
+        };
+        let missing = |file: &str| format!("missing packages (automatic installation disabled).\nMissing: {file}");
+        assert!(!ask("something else"));
+        assert!(ask(&missing("a.sty")));
+        assert!(!ask(&missing("a.sty")), "装不上，不再试");
+        assert!(ask(&missing("b.sty")));
+    }
 
     #[test]
     fn reads_what_quarto_asks() {
