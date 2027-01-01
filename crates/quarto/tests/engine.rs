@@ -230,8 +230,15 @@ fn unsaved_text_is_typeset() {
     let dir = tempfile::tempdir().unwrap();
     let mut typesetter =
         Typesetter::new(Path::new(env!("CARGO_BIN_EXE_quarto-tex-stand-in")), &dir.path().join("cache")).unwrap();
-    let folder = dir.path().join("doc/sub");
-    fs::create_dir_all(&folder).unwrap();
+    fs::create_dir_all(dir.path().join("doc/sub")).unwrap();
+    let doc = dir.path().join("doc");
+    // 经过链接打开的，Quarto 看到的是另一个路径
+    #[cfg(unix)]
+    let doc = {
+        std::os::unix::fs::symlink(&doc, dir.path().join("link")).unwrap();
+        dir.path().join("link")
+    };
+    let folder = doc.join("sub");
     fs::write(dir.path().join("doc/_quarto.yml"), "project:\n  type: default\nnumber-sections: true\n").unwrap();
     fs::write(folder.join("_part.qmd"), "An *included* part, see @eq-a.\n").unwrap();
     let file = folder.join("a.qmd");

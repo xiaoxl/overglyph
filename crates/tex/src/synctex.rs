@@ -81,6 +81,12 @@ struct Open {
     first_line: usize,
 }
 
+/// 真正的位置。Quarto 生成的 `.tex` 已经删掉了，就看它所在的文件夹。
+fn real(path: &Path) -> PathBuf {
+    let beside = || Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?));
+    path.canonicalize().ok().or_else(beside).unwrap_or_else(|| path.to_owned())
+}
+
 impl SyncTex {
     /// 读 `pdf` 旁边的 SyncTeX 文件；没有就是 `None`。
     pub fn open(pdf: &Path) -> io::Result<Option<SyncTex>> {
@@ -222,7 +228,7 @@ impl SyncTex {
         for (&tag, path) in &self.files {
             let at = self.index.partition_point(|&(t, ..)| t < tag);
             if self.index.get(at).is_some_and(|&(t, ..)| t == tag) {
-                let real = path.canonicalize().unwrap_or_else(|_| path.clone());
+                let real = real(path);
                 self.tags.entry(real).or_default().push(tag);
             }
         }
@@ -278,7 +284,7 @@ impl SyncTex {
     }
 
     fn tags(&self, file: &Path) -> &[u32] {
-        let real = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+        let real = real(file);
         self.tags.get(&real).map_or(&[], Vec::as_slice)
     }
 

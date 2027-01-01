@@ -147,6 +147,8 @@ pub struct Typesetter {
     pub(crate) capture: Option<Capture>,
     /// 这份文档（文件、格式、设置）换文字的办法可不可靠。
     pub(crate) proven: Option<((PathBuf, String, String), bool)>,
+    /// 正在渲染的文档的 `.tex`，照用户打开时的写法。
+    pub(crate) tex: PathBuf,
     /// 上次渲染用的是哪一代。
     pub(crate) tool: Option<Tool>,
     /// 上次没存盘时排的：编辑器里的样子，和得到的 `.tex`。
@@ -191,6 +193,7 @@ impl Typesetter {
             record: None,
             capture: None,
             proven: None,
+            tex: PathBuf::new(),
             tool: None,
             written: None,
             broken: false,
@@ -209,6 +212,8 @@ impl Typesetter {
     /// 排这一份，把结果放在 `.tex` 旁边。做不好就是 `false`，由真的引擎来。
     fn typeset(&mut self, request: Request, cancel: &Cancel) -> Option<()> {
         let Request { engine, main } = request;
+        // 替身说的是真正的位置，可能经过了链接，或者 Windows 的短名字；同一份文档只能有一种写法
+        let main = if same_place(&main, &self.tex) { self.tex.clone() } else { main };
         let job = job(&main, Some(engine))?;
         let made = fs::read(&main).ok()?;
         let mut text = steady(made.clone());
@@ -341,6 +346,11 @@ impl Typesetter {
 pub(crate) fn job(tex: &Path, engine: Option<Engine>) -> Option<Job> {
     let out = format!(".quarto/overglyph/{}", tex.file_stem()?.to_str()?);
     Some(Job { out, ..Job::new(tex.to_owned(), engine) })
+}
+
+fn same_place(one: &Path, other: &Path) -> bool {
+    let real = |path: &Path| path.parent().and_then(|folder| folder.canonicalize().ok());
+    one.file_name() == other.file_name() && real(one).is_some_and(|folder| real(other) == Some(folder))
 }
 
 /// q2 每次写定理声明的次序都不一样，导言区就像是改过的。排成固定的次序，它们互相没有关系。

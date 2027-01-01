@@ -213,12 +213,15 @@ fn make(
     to: &str,
     execute: bool,
     vars: &Vars,
-    typesetter: Option<&mut Typesetter>,
+    mut typesetter: Option<&mut Typesetter>,
     hook: Option<&Hook>,
     cancel: &Cancel,
 ) -> Result<Output, Failure> {
-    let typesetter = &RefCell::new(typesetter);
     let tex = pdf::tex_file(input, to);
+    if let Some(typesetter) = &mut typesetter {
+        typesetter.tex.clone_from(&tex);
+    }
+    let typesetter = &RefCell::new(typesetter);
     let before = tex.exists();
     // Quarto 会把旁边同名的 `.tex` 覆盖，再删掉
     if before && !pdf::generated(&tex) {
