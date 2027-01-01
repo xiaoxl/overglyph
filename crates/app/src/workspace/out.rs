@@ -331,6 +331,7 @@ pub(super) fn commands(element: Div, workspace: WeakEntity<Workspace>, main: Any
         .on(|this, _: &ToggleWeb, window, cx| this.toggle_web(window, cx))
         .on(|this, _: &ToggleMarkdown, window, cx| this.toggle_markdown(window, cx))
         .on(|this, _: &ToggleSync, window, cx| this.toggle_sync(window, cx))
+        .on(|this, _: &TogglePdfDark, window, cx| this.toggle_pdf_dark(window, cx))
         .on(|this, _: &ToggleProblems, _, cx| this.toggle_problems(cx))
         .on(|this, _: &ShowTerminal, window, cx| this.show_terminal(window, cx))
         .on(|this, _: &NewR, window, cx| this.new_console(Kind::R, window, cx))

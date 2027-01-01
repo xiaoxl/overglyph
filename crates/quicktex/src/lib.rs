@@ -7,6 +7,7 @@
 
 mod bib;
 mod bookmarks;
+mod folders;
 pub mod latexmk;
 pub mod log;
 mod naming;
@@ -24,6 +25,7 @@ mod texts;
 
 use std::path::{Component, Path, PathBuf};
 
+pub use folders::Folders;
 pub use latexmk::Failure;
 pub use naming::{Evidence, Kind, Named, NumberedHeading, Numbers};
 pub use session::{Held, Keep, Mode, Session, Unsaved};

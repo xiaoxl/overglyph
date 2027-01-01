@@ -175,6 +175,7 @@ find = "在 PDF 里搜索"
 previous_page = "上一页"
 next_page = "下一页"
 sync = "同步"
+dark = "暗色页面"
 fit_width = "适合宽度"
 outdated = "编译出错，内容可能不完整或不是最新"
 
@@ -381,6 +382,7 @@ latex_standby_minutes = "等着的引擎多少分钟没有用到就结束，释�
 latex_live = "边写边编译：停下约 0.3 秒，不等保存就把编辑器里的样子排出来；公式没有封口或有新的错误时，接着显示上一份。要打开 latex_standby 和 auto_build，而且 out 文件夹里有上次的结果"
 preview = "打开 Markdown 时自动显示预览"
 sync = "选中时标出正文和 PDF 里对应的行"
+pdf_dark = "界面是暗色时，PDF 的页面也显示成暗色，照片不变。只影响显示，不改文件"
 
 [terminal]
 stale = "项目的环境换了，重新启动以后才用新的"
@@ -492,8 +494,10 @@ quarto = "用哪个 Quarto"
 r = "终端里的 R"
 preview = "打开 Markdown 时显示预览"
 sync = "选中时标出对应的行"
+pdf_dark = "暗色界面里 PDF 页面也用暗色"
 
 [describe]
+pdf_dark = "只影响显示，不改 PDF 文件；照片保持原样"
 latex_engine = "项目里选过的，或者文件开头用 % !TEX program 写明的优先"
 latex_live = "停下约 0.3 秒，不等保存就把编辑器里的样子排出来；公式没有封口或有新的错误时，接着显示上一份。要同时打开“LaTeX 加速”和“保存后自动编译”"
 latex_standby = "编译以后留一个引擎，提前读好宏包等着，下次更快看到结果。多占约五十到二百 MB 内存。关掉后下面几项都不起作用，每次都用 latexmk"

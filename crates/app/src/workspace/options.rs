@@ -131,6 +131,7 @@ where
         Key::UiFontSize | Key::AutoSaveDelay | Key::TabWidth | Key::Preview | Key::Quarto => item,
         Key::EditorFontSize | Key::Sync => item,
         // The text in the file names other settings the way the file does
+        Key::PdfDark => item.description(t(Msg::DescribePdfDark)),
         Key::LatexEngine => item.description(t(Msg::DescribeLatexEngine)),
         Key::LatexLive => item.description(t(Msg::DescribeLatexLive)),
         Key::LatexStandby => item.description(t(Msg::DescribeLatexStandby)),
@@ -168,6 +169,7 @@ fn title(key: Key) -> &'static str {
         Key::Python => return "Python",
         Key::Preview => Msg::OptionPreview,
         Key::Sync => Msg::OptionSync,
+        Key::PdfDark => Msg::OptionPdfDark,
     })
 }
 
@@ -235,6 +237,7 @@ impl SettingsView {
                 ],
                 |s| &mut s.theme,
             ))
+            .item(at.switch(Key::PdfDark, |s| &mut s.pdf_dark))
             .item(at.font(Key::UiFont, fonts, |s| &mut s.ui_font))
             .item(at.number(Key::UiFontSize, (10., 32., 1.), |s| s.ui_font_size, |s, n| s.ui_font_size = n))
             .item(at.font(Key::EditorFont, fonts, |s| &mut s.editor_font))

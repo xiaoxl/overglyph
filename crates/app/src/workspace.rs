@@ -1173,6 +1173,10 @@ impl Workspace {
         self.change_settings(&[Key::Sync], |s| s.sync = !s.sync, window, cx);
     }
 
+    fn toggle_pdf_dark(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_settings(&[Key::PdfDark], |s| s.pdf_dark = !s.pdf_dark, window, cx);
+    }
+
     fn sync_changed(&mut self, sync: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.synced = None;
         if !sync {

@@ -93,6 +93,7 @@ pub fn help(key: Key) -> String {
         Key::Python => Msg::SettingPython,
         Key::Preview => Msg::SettingPreview,
         Key::Sync => Msg::SettingSync,
+        Key::PdfDark => Msg::SettingPdfDark,
     };
     t(msg).to_owned()
 }

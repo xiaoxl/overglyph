@@ -146,6 +146,11 @@ impl Start {
     }
 }
 
+/// The value of an environment variable for programs that work on this main file.
+pub(crate) fn var(main: &Path, name: &str) -> Option<std::ffi::OsString> {
+    Start { shell: false, env: Settings::of(main).env }.var(name)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum Command {
     #[default]

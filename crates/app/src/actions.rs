@@ -79,6 +79,8 @@ actions!(
         ToggleWeb,
         /// Turns marking of the matching lines on selection on or off.
         ToggleSync,
+        /// Shows PDF pages dark or as they are while the app is dark.
+        TogglePdfDark,
         /// Shows or hides the problems panel.
         ToggleProblems,
         /// Shows the terminal, or goes back to the text.

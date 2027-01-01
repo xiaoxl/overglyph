@@ -112,6 +112,9 @@ impl Workspace {
         if new.quarto != old.quarto {
             self.restart_live(window, cx);
         }
+        if (new.pdf_dark, new.theme) != (old.pdf_dark, old.theme) {
+            self.pdfs.iter().for_each(|pdf| pdf.update(cx, |_, cx| cx.notify()));
+        }
         if new.sync != old.sync {
             self.sync_changed(new.sync, window, cx);
         }

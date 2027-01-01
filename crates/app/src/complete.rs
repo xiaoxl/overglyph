@@ -21,6 +21,8 @@ pub struct Library {
     pub index: Arc<Index>,
     /// The folder of the main LaTeX file.
     pub base: Option<PathBuf>,
+    /// Every folder in which LaTeX looks for the files it is told to read.
+    pub folders: Arc<Vec<PathBuf>>,
     /// What each LaTeX label refers to, e.g. "Equation (2.4)".
     pub numbers: Arc<HashMap<String, String>>,
 }
@@ -51,9 +53,9 @@ impl CompletionProvider for Completer {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<anyhow::Result<CompletionResponse>> {
-        let (index, base, numbers) = {
+        let (index, base, folders, numbers) = {
             let library = self.library.borrow();
-            (library.index.clone(), library.base.clone(), library.numbers.clone())
+            (library.index.clone(), library.base.clone(), library.folders.clone(), library.numbers.clone())
         };
         let (language, path) = {
             let place = self.place.borrow();
@@ -70,8 +72,9 @@ impl CompletionProvider for Completer {
             let text = rope.to_string();
             let (path, base) = (path.as_deref(), base.as_deref());
             let (unit, numbers) = (&*unit, &*numbers);
-            let found =
-                complete(&Document { text: &text, cursor: offset, language, path, base, unit, numbers }, &index);
+            let document =
+                Document { text: &text, cursor: offset, language, path, base, folders: &folders, unit, numbers };
+            let found = complete(&document, &index);
             Ok(CompletionResponse::Array(found.into_iter().map(|s| item(s, &rope)).collect()))
         })
     }

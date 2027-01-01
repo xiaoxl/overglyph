@@ -95,6 +95,8 @@ pub struct Settings {
     pub preview: bool,
     /// Highlight the matching lines in the text and the PDF on selection.
     pub sync: bool,
+    /// Show PDF pages dark too when the app is dark.
+    pub pdf_dark: bool,
 }
 
 impl Default for Settings {
@@ -125,6 +127,7 @@ impl Default for Settings {
             python: String::new(),
             preview: true,
             sync: true,
+            pdf_dark: true,
         }
     }
 }
@@ -160,6 +163,7 @@ pub enum Key {
     Python,
     Preview,
     Sync,
+    PdfDark,
 }
 
 const INTERFACES: &[(&str, Interface)] = &[("auto", Interface::Auto), ("zh", Interface::Zh), ("en", Interface::En)];
@@ -222,7 +226,7 @@ impl Problem {
 
 impl Key {
     /// All settings, in the order used in the file.
-    pub const ALL: [Key; 25] = [
+    pub const ALL: [Key; 26] = [
         Key::Language,
         Key::Theme,
         Key::UiFont,
@@ -248,6 +252,7 @@ impl Key {
         Key::Python,
         Key::Preview,
         Key::Sync,
+        Key::PdfDark,
     ];
 
     /// The name used in the file.
@@ -278,6 +283,7 @@ impl Key {
             Key::Python => "python",
             Key::Preview => "preview",
             Key::Sync => "sync",
+            Key::PdfDark => "pdf_dark",
         }
     }
 }
@@ -318,6 +324,7 @@ impl Settings {
             Key::Python => self.python.as_str().into(),
             Key::Preview => self.preview.into(),
             Key::Sync => self.sync.into(),
+            Key::PdfDark => self.pdf_dark.into(),
         }
     }
 
@@ -366,6 +373,7 @@ impl Settings {
             Key::Python => text(&mut self.python, from),
             Key::Preview => flag(&mut self.preview, from),
             Key::Sync => flag(&mut self.sync, from),
+            Key::PdfDark => flag(&mut self.pdf_dark, from),
         }
     }
 

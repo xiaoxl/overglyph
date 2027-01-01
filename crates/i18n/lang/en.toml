@@ -175,6 +175,7 @@ find = "Find in PDF"
 previous_page = "Previous page"
 next_page = "Next page"
 sync = "Sync"
+dark = "Dark pages"
 fit_width = "Fit Width"
 outdated = "Build failed: this may be incomplete or out of date"
 
@@ -381,6 +382,7 @@ latex_standby_minutes = "Minutes until a waiting engine that was not used ends a
 latex_live = "Build while typing: about 0.3 seconds after you pause, typeset what is in the editor without waiting for a save. While a formula is not closed or there is a new error, the last good result stays. Needs latex_standby and auto_build, and an earlier result in the out folder"
 preview = "Show the preview when a Markdown file opens"
 sync = "Highlight matching lines in the source and the PDF on selection"
+pdf_dark = "Show PDF pages dark too when the app is dark; photos stay as they are. Only changes the display, not the file"
 
 [terminal]
 stale = "The project environment changed. Restart to use it"
@@ -492,8 +494,10 @@ quarto = "Which Quarto to use"
 r = "R in the terminal"
 preview = "Show the preview when a Markdown file opens"
 sync = "Highlight matching lines on selection"
+pdf_dark = "Dark PDF pages in the dark theme"
 
 [describe]
+pdf_dark = "Only changes the display, not the PDF file; photos stay as they are"
 latex_engine = "A choice made for the project, or a % !TEX program line at the top of the file, comes first"
 latex_live = "About 0.3 seconds after you pause, typesets what is in the editor without waiting for a save. While a formula is not closed or there is a new error, the last good result stays. Needs both “Speed up LaTeX” and “Build after saving”"
 latex_standby = "After a build, keeps an engine waiting with the packages already read, so the next result shows sooner. Uses about 50 to 200 MB more memory. Without it, the options below have no effect and every build is a plain latexmk run"

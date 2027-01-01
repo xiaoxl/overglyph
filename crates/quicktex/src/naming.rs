@@ -217,4 +217,20 @@ mod tests {
         assert_eq!(numbers.headings.iter().map(|h| &*h.number).collect::<Vec<_>>(), ["1.1"]);
         assert_eq!((&*numbers.labels["a"].number, &*numbers.labels["e"].number), ("I", "1"));
     }
+
+    /// Files found through `TEXINPUTS` count too.
+    #[test]
+    fn numbers_from_other_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let (main, part) = (dir.path().join("a.tex"), dir.path().join("tex/deep/one.tex"));
+        std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+        std::fs::write(dir.path().join("latexmkrc"), "ensure_path('TEXINPUTS', './tex//');\n").unwrap();
+        std::fs::write(&part, "\\section{B}\\label{b}\n").unwrap();
+        let text = "\\documentclass{article}\n\\begin{document}\n\\section{A}\n\\input{one}\n\\end{document}\n";
+        std::fs::write(&main, text).unwrap();
+        let numbers = Numbers::read(&main, HashMap::new(), None).unwrap();
+        assert_eq!(numbers.labels["b"].number, "2");
+        assert_eq!(numbers.headings[1].file, part);
+        assert!(crate::latexmk::sources(&main).contains(&part));
+    }
 }

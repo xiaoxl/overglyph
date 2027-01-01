@@ -81,6 +81,8 @@ pub struct PageText {
     glyphs: Vec<(usize, Area)>,
     /// The positions and targets of links.
     pub links: Vec<(Area, Target)>,
+    /// Where the pictures made of pixels are.
+    pub pictures: Vec<Area>,
 }
 
 impl PageText {
@@ -431,7 +433,13 @@ impl<'a> Device<'a> for Writer {
     fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
     fn push_clip_path(&mut self, _: &ClipPath) {}
     fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode, _: bool, _: bool) {}
-    fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {}
+    fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
+        // A stencil is a shape in one color, like text
+        if let Image::Raster(_) = image {
+            let whole = Rect::new(0., 0., image.width().into(), image.height().into());
+            self.page.pictures.push(props.transform.transform_rect_bbox(whole).into());
+        }
+    }
     fn pop_clip(&mut self) {}
     fn pop_transparency_group(&mut self) {}
 }
