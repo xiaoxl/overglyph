@@ -263,7 +263,15 @@ impl Typesetter {
     fn arrange(&self, path: &OsStr) -> io::Result<()> {
         for name in ENGINES.iter().map(|(name, _)| *name).chain(COMPANIONS) {
             let to = self.folder.join(format!("{name}{}", env::consts::EXE_SUFFIX));
-            match (find(name, path).is_some(), to.exists()) {
+            let real = find(name, path);
+            // Windows 上的 `tlmgr` 是 `.bat`，q2 也只认这个名字
+            if let Some(end) = real.as_ref().and_then(|real| real.extension()).filter(|end| *end != "exe") {
+                let script = self.folder.join(name).with_extension(end);
+                if cfg!(windows) && !script.exists() {
+                    fs::write(script, format!("@\"%~dp0{name}.exe\" %*\r\n"))?;
+                }
+            }
+            match (real.is_some(), to.exists()) {
                 // 别的窗口可能同时在放
                 (true, false) => link(&self.program, &to).or_else(|e| if to.exists() { Ok(()) } else { Err(e) })?,
                 (false, true) => fs::remove_file(&to)?,

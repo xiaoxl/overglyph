@@ -66,6 +66,18 @@ jobs:
           "==== plain"
           (Get-Command q2, lualatex, tlmgr).Source
           cargo test -q -p overglyph-quarto --no-run
+          "==== 对照：q2 认哪个名字。替身没有人可问时会失败，失败就是用了它"
+          $fake = (Get-ChildItem target/debug -Recurse -Filter quarto*tex*stand*in*.exe | Sort-Object Length -Descending | Select-Object -First 1).FullName
+          "替身 $fake"
+          $old = $env:PATH; New-Item -ItemType Directory -Force C:/one, C:/two, C:/doc | Out-Null
+          foreach ($d in "C:/one", "C:/two") { foreach ($n in "tlmgr", "lualatex", "xelatex", "pdflatex", "kpsewhich") { Copy-Item $fake "$d/$n.exe" } }
+          Set-Content C:/two/tlmgr.bat '@"%~dp0tlmgr.exe" %*'
+          Set-Content C:/doc/a.qmd "---`ntitle: T`nformat: pdf`n---`n`nHello."
+          foreach ($d in "C:/one", "C:/two") {
+            $env:PATH = "$d;$old"; "-- $d"
+            q2 render C:/doc/a.qmd --to pdf 2>&1 | Select-Object -Last 4; "退出 $LASTEXITCODE"
+          }
+          $env:PATH = $old
           "==== 测试"
           cargo test --no-fail-fast -p overglyph-quarto -- --nocapture --test-threads 1
           "退出 $LASTEXITCODE"
