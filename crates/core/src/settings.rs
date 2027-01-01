@@ -79,6 +79,8 @@ pub struct Settings {
     pub latex_standby_edit: bool,
     /// Of those engines, also keep one only for saving while the machine is busy.
     pub latex_standby_save: bool,
+    /// While a picture is previewed on its own, keep an engine for it.
+    pub latex_standby_picture: bool,
     /// Minutes until an engine that isn't used ends.
     pub latex_standby_minutes: usize,
     /// Typeset unsaved changes too whenever typing pauses.
@@ -119,6 +121,7 @@ impl Default for Settings {
             latex_standby: true,
             latex_standby_edit: true,
             latex_standby_save: true,
+            latex_standby_picture: true,
             latex_standby_minutes: 10,
             latex_live: true,
             picture_folder: "assets".to_owned(),
@@ -153,6 +156,7 @@ pub enum Key {
     LatexStandby,
     LatexStandbyEdit,
     LatexStandbySave,
+    LatexStandbyPicture,
     LatexStandbyMinutes,
     LatexLive,
     PictureFolder,
@@ -226,7 +230,7 @@ impl Problem {
 
 impl Key {
     /// All settings, in the order used in the file.
-    pub const ALL: [Key; 26] = [
+    pub const ALL: [Key; 27] = [
         Key::Language,
         Key::Theme,
         Key::UiFont,
@@ -244,6 +248,7 @@ impl Key {
         Key::LatexStandby,
         Key::LatexStandbyEdit,
         Key::LatexStandbySave,
+        Key::LatexStandbyPicture,
         Key::LatexStandbyMinutes,
         Key::LatexLive,
         Key::PictureFolder,
@@ -275,6 +280,7 @@ impl Key {
             Key::LatexStandby => "latex_standby",
             Key::LatexStandbyEdit => "latex_standby_edit",
             Key::LatexStandbySave => "latex_standby_save",
+            Key::LatexStandbyPicture => "latex_standby_picture",
             Key::LatexStandbyMinutes => "latex_standby_minutes",
             Key::LatexLive => "latex_live",
             Key::PictureFolder => "picture_folder",
@@ -316,6 +322,7 @@ impl Settings {
             Key::LatexStandby => self.latex_standby.into(),
             Key::LatexStandbyEdit => self.latex_standby_edit.into(),
             Key::LatexStandbySave => self.latex_standby_save.into(),
+            Key::LatexStandbyPicture => self.latex_standby_picture.into(),
             Key::LatexStandbyMinutes => number(self.latex_standby_minutes as f64),
             Key::LatexLive => self.latex_live.into(),
             Key::PictureFolder => self.picture_folder.as_str().into(),
@@ -365,6 +372,7 @@ impl Settings {
             Key::LatexStandby => flag(&mut self.latex_standby, from),
             Key::LatexStandbyEdit => flag(&mut self.latex_standby_edit, from),
             Key::LatexStandbySave => flag(&mut self.latex_standby_save, from),
+            Key::LatexStandbyPicture => flag(&mut self.latex_standby_picture, from),
             Key::LatexStandbyMinutes => whole(&mut self.latex_standby_minutes, from, 1, 1440),
             Key::LatexLive => flag(&mut self.latex_live, from),
             Key::PictureFolder => text(&mut self.picture_folder, from),

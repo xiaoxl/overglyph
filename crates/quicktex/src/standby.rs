@@ -222,7 +222,7 @@ pub(crate) fn carried(dir: &Path) -> io::Result<HashMap<PathBuf, Vec<u8>>> {
             let entry = entry?;
             let path = folder.join(entry.file_name());
             if entry.file_type()?.is_dir() {
-                if path != Path::new(FOLDER) && path != Path::new(TAILS) {
+                if path != Path::new(FOLDER) && !entry.file_name().to_string_lossy().starts_with("overglyph-") {
                     next.push(path);
                 }
             } else if !is_product(&entry.file_name().to_string_lossy()) {

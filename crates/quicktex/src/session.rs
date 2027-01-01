@@ -68,7 +68,7 @@ enum State {
 }
 
 /// An engine prepared on another thread, standing by.
-struct Slot {
+pub(crate) struct Slot {
     state: Arc<(Mutex<State>, Condvar)>,
     cancel: Cancel,
     /// The numbers and bibliography it will read.
@@ -80,7 +80,7 @@ struct Slot {
 }
 
 impl Slot {
-    fn new(
+    pub fn new(
         given: numbers::State,
         list: Option<Vec<u8>>,
         (seen, files): (Arc<Seen>, HashMap<PathBuf, Vec<u8>>),
@@ -111,7 +111,7 @@ impl Slot {
     }
 
     /// Takes a look if it is usable. `wait`: if it is still being prepared, wait for it.
-    fn look<R>(&self, wait: bool, look: impl FnOnce(&Standby) -> Option<R>) -> Option<R> {
+    pub fn look<R>(&self, wait: bool, look: impl FnOnce(&Standby) -> Option<R>) -> Option<R> {
         let (state, changed) = &*self.state;
         let mut now = state.lock().unwrap();
         while wait && matches!(*now, State::Preparing) {
@@ -120,7 +120,7 @@ impl Slot {
         if let State::Ready(standby) = &*now { look(standby) } else { None }
     }
 
-    fn take(self) -> Option<Standby> {
+    pub fn take(self) -> Option<Standby> {
         let mut now = self.state.0.lock().unwrap();
         let taken = std::mem::replace(&mut *now, State::Gone);
         self.state.1.notify_all();

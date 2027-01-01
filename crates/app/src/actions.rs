@@ -57,6 +57,8 @@ actions!(
         ToggleAutoClose,
         /// Finds the line with the cursor in the PDF.
         ShowInPdf,
+        /// Shows the picture around the cursor on its own.
+        PreviewPicture,
         /// Turns auto save on or off.
         ToggleAutoSave,
         /// Searches in the PDF.
@@ -173,6 +175,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("f"), FindPdf, Some("Pdf")),
         KeyBinding::new(main!("c"), CopyPdf, Some("Pdf && !Input")),
         KeyBinding::new(main!("alt-j"), ShowInPdf, None),
+        KeyBinding::new(main!("alt-i"), PreviewPicture, None),
         KeyBinding::new(main!("shift-m"), ToggleProblems, None),
         KeyBinding::new("ctrl-`", ShowTerminal, None),
         // On Windows this key is called ~ while Shift is held.
@@ -272,6 +275,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandBuildByHand, &BuildByHand).checked(!while_typing && !on_save),
                 sep(),
                 item(Msg::CommandShowInPdf, &ShowInPdf),
+                item(Msg::CommandPreviewPicture, &PreviewPicture),
                 item(Msg::CommandToggleSync, &ToggleSync).checked(sync),
                 sep(),
                 item(Msg::CommandCopyBuildReport, &CopyBuildReport),

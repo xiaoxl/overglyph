@@ -160,6 +160,7 @@ fn title(key: Key) -> &'static str {
         Key::LatexStandby => Msg::OptionLatexStandby,
         Key::LatexStandbyEdit => Msg::OptionLatexStandbyEdit,
         Key::LatexStandbySave => Msg::OptionLatexStandbySave,
+        Key::LatexStandbyPicture => Msg::OptionLatexStandbyPicture,
         Key::LatexStandbyMinutes => Msg::OptionLatexStandbyMinutes,
         Key::LatexLive => Msg::OptionLatexLive,
         Key::PictureFolder => Msg::OptionPictureFolder,
@@ -271,6 +272,7 @@ impl SettingsView {
             .item(at.switch(Key::LatexStandby, |s| &mut s.latex_standby))
             .item(at.switch(Key::LatexStandbyEdit, |s| &mut s.latex_standby_edit).disabled(off))
             .item(at.switch(Key::LatexStandbySave, |s| &mut s.latex_standby_save).disabled(off))
+            .item(at.switch(Key::LatexStandbyPicture, |s| &mut s.latex_standby_picture).disabled(off))
             .item(
                 at.number(
                     Key::LatexStandbyMinutes,

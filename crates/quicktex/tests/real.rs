@@ -4,11 +4,11 @@
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use host::process::Cancel;
 use quicktex::log::Level;
-use quicktex::{Engine, Job, Keep, Mode, Session, Unsaved, Why};
+use quicktex::{Drawn, Engine, Job, Keep, Mode, Session, Sketch, Sketcher, Unsaved, Why};
 
 fn has(program: &str) -> bool {
     let found = Command::new(program).arg("--version").output().is_ok();
@@ -896,4 +896,65 @@ fn leaves_other_programs_to_latexmk() {
         let (_dir, _, _, session) = start("\\usepackage{tikz}\\usetikzlibrary{external}", "Text.");
         assert_eq!(session.blocks().unwrap().unwrap().line, 2);
     }
+}
+
+/// A picture on its own looks like in the document, knows its numbers and settings, and leaves the output alone.
+#[test]
+fn draws_one_picture() {
+    for (engine, program) in
+        [(Engine::PdfLatex, "pdflatex"), (Engine::LuaLatex, "lualatex"), (Engine::XeLatex, "xelatex")]
+    {
+        if !has("latexmk") || !has(program) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("my paper.tex");
+        let text = "\\documentclass{article}\n\\usepackage{tikz,hyperref}\n\\begin{document}\n\\section{A}\\label{a}\n\
+            \\tikzset{wide/.style={minimum width=100bp, minimum height=50bp, inner sep=0pt, outer sep=0pt}}\n\
+            \\input{part}\nEnd.\n\\end{document}\n";
+        let part = "Before.\n\n\\newcommand\\word{In section}\n\\begin{tikzpicture}\n  \\node[wide] {\\word\\ \\ref{a}};\n\\end{tikzpicture}\n\nAfter.\n";
+        write(&main, "my paper.tex", text);
+        write(&main, "part.tex", part);
+        let mut whole = session(&main, engine);
+        build(&mut whole, Mode::Quick);
+        let job = whole.job().clone();
+        drop(whole);
+        let before = files(&main.with_file_name("out"));
+        let file = main.with_file_name("part.tex");
+        let mut sketcher = Sketcher::new(&job, Some(Duration::from_secs(60)));
+        let mut draw = |text: &str| {
+            let sketch = Sketch::at(&file, text, text.find("node").unwrap()).unwrap();
+            let begun = Instant::now();
+            let drawn = sketcher.draw(&sketch, [(file.clone(), text.to_owned())].into(), &Cancel::default()).unwrap();
+            eprintln!("{program} {:.2} s", begun.elapsed().as_secs_f32());
+            sketcher.settle();
+            drawn
+        };
+        let Drawn::Made(pdf) = draw(part) else { panic!("{}", quicktex::notes::all().join("\n")) };
+        if has("pdftotext") {
+            let said = Command::new("pdftotext").arg(&pdf).arg("-").output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), "In section 1");
+            let info = Command::new("pdfinfo").arg(&pdf).output().unwrap();
+            let info = String::from_utf8_lossy(&info.stdout).into_owned();
+            assert!(info.contains("Pages:           1\n"), "{info}");
+            assert!(info.contains(" 108 x 58 pts") || info.contains("107.9") || info.contains("108.0"), "{info}");
+        }
+        assert!(matches!(draw(part), Drawn::Same));
+        assert!(matches!(draw(&part.replace("\\word\\", "New\\")), Drawn::Made(_)));
+        let Drawn::Held(problems) = draw(&part.replace("\\word\\", "\\nothing\\")) else { panic!() };
+        assert_eq!((problems[0].file.as_ref(), problems[0].line), (Some(&file), Some(5)));
+        assert!(pdf.is_file());
+        assert!(matches!(draw(&part.replace("\\word\\", "Again\\")), Drawn::Made(_)));
+        assert_eq!(files(&main.with_file_name("out")), before, "the output of the document");
+    }
+}
+
+/// The files in `dir` except in our own folders.
+fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let all = std::fs::read_dir(dir).unwrap().flatten().filter(|entry| entry.path().is_file());
+    let mut all: Vec<_> = all
+        .map(|entry| (entry.file_name().to_string_lossy().into_owned(), std::fs::read(entry.path()).unwrap()))
+        .collect();
+    all.sort();
+    all
 }

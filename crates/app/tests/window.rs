@@ -1154,6 +1154,74 @@ fn continue_writing(out: &str, rc: &str, cx: &mut TestAppContext) {
     assert_eq!(pdf.read_with(cx, |pdf, _| pdf.page_count()), 2);
 }
 
+/// Typing in a picture updates only that picture; the document follows once the cursor has left it.
+#[gpui_kit::test]
+async fn previews_one_picture(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    app.act(cx, ToggleAutoSave);
+    app.act(cx, ToggleAutoClose);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let text = "\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\nText.\n\n\
+                \\begin{tikzpicture}\n\\draw (0,0) -- (1,1);\n\n\\end{tikzpicture}\n\\end{document}\n";
+    let main = app.file("p/main.tex", text);
+    app.open(cx, &[main.parent().unwrap(), &main]);
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    let pause = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+        settle(cx);
+    };
+    let go = |cx: &mut TestAppContext, before: &str| {
+        let at = app.text(cx).find(before).unwrap();
+        editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
+        pause(cx);
+    };
+    let view = |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, _| w.sketch().cloned());
+    app.act(cx, PreviewPicture);
+    assert!(view(cx).is_none(), "光标不在图里");
+    go(cx, "\n\\end{tikz");
+    app.act(cx, PreviewPicture);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    pause(cx);
+    let width = |cx: &mut TestAppContext| {
+        let view = view(cx).expect("没有画出来");
+        view.read_with(cx, |view, _| view.page_width(0).unwrap())
+    };
+    let small = width(cx);
+    assert!(small < 60., "只有这张图：{small}");
+
+    app.act(cx, Build);
+    settle(cx);
+    let record = main.with_file_name("out").join("main.fdb_latexmk");
+    assert!(record.is_file());
+    app.type_text(cx, "\\draw (0,0) -- (5,0);");
+    pause(cx);
+    let large = width(cx);
+    assert!(large > small + 60., "{small} → {large}");
+    assert!(record.is_file(), "整篇还没有重新排");
+    app.type_text(cx, "\\nope");
+    pause(cx);
+    assert_eq!(width(cx), large, "写错时留着原来的图");
+    let note = |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, cx| w.build_notes(cx)).1;
+    assert_eq!(note(cx), None, "光标还在这一行");
+    go(cx, "\\draw (0,0) -- (1,1)");
+    assert_eq!(note(cx), Some(fill(t(Msg::StatusHeld), &[("line", &8)])));
+    go(cx, "\n\\end{tikz");
+    for _ in 0..5 {
+        cx.simulate_keystrokes(app.window, "backspace");
+    }
+    pause(cx);
+    go(cx, "Text.");
+    assert!(!record.is_file(), "离开图以后整篇跟上");
+    let picture = view(cx).unwrap();
+    picture.update(cx, |_, cx| cx.emit(overglyph::preview::PdfEvent::Closed));
+    cx.run_until_parked();
+    assert!(view(cx).is_none(), "关了面板，引擎也跟着结束");
+}
+
 #[gpui_kit::test]
 async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     if !has_tex() {

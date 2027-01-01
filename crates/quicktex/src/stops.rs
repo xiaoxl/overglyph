@@ -78,7 +78,7 @@ pub(crate) fn walk(main: &Path, texts: &Texts) -> Option<Walk> {
 }
 
 /// A line without its comment.
-fn code(line: &str) -> &str {
+pub(crate) fn code(line: &str) -> &str {
     let mut escaped = false;
     for (i, b) in line.bytes().enumerate() {
         match b {

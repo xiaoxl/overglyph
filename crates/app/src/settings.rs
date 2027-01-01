@@ -84,6 +84,7 @@ pub fn help(key: Key) -> String {
         Key::LatexStandby => Msg::SettingLatexStandby,
         Key::LatexStandbyEdit => Msg::SettingLatexStandbyEdit,
         Key::LatexStandbySave => Msg::SettingLatexStandbySave,
+        Key::LatexStandbyPicture => Msg::SettingLatexStandbyPicture,
         Key::LatexStandbyMinutes => Msg::SettingLatexStandbyMinutes,
         Key::LatexLive => Msg::SettingLatexLive,
         Key::AutoClose => Msg::SettingAutoClose,

@@ -63,6 +63,7 @@ pub mod options;
 mod out;
 mod pictures;
 mod settings;
+mod sketch;
 pub mod tools;
 mod wait;
 
@@ -149,6 +150,8 @@ pub struct Workspace {
     installing: Option<EntityId>,
     /// The open PDFs.
     pdfs: Vec<Entity<PdfView>>,
+    /// The preview of a single picture.
+    sketching: Option<sketch::Sketching>,
     markdown: Option<Entity<MarkdownView>>,
     plots: Option<Entity<PlotsView>>,
     web: Option<Entity<WebPanel>>,
@@ -335,6 +338,7 @@ impl Workspace {
             finding: Task::ready(()),
             installing: None,
             pdfs: vec![],
+            sketching: None,
             markdown: None,
             plots: None,
             web: None,
@@ -523,6 +527,7 @@ impl Workspace {
         self.rendered_pdfs.clear();
         self.made_pages.clear();
         self.stop_live(cx);
+        self.close_sketch(cx);
         self.find.update(cx, |find, cx| find.clear(cx));
         for pdf in std::mem::take(&mut self.pdfs) {
             self.dock.update(cx, |dock, cx| dock.remove(pdf.entity_id(), cx));
@@ -777,6 +782,7 @@ impl Workspace {
                     this.sync_selection(&tab, cx);
                     this.sync_markdown(&tab, cx);
                     this.sync_live(&tab, cx);
+                    this.follow_sketch(window, cx);
                 }
                 cx.notify();
             }
@@ -1874,6 +1880,9 @@ impl Workspace {
         let editor = tab.editor.read(cx);
         let (text, cursor) = (editor.text(), editor.cursor_position().line as usize);
         let (first, last) = (cursor.min(held.line - 1), cursor.max(held.line - 1));
+        if self.is_wrong_picture() {
+            return first == last;
+        }
         // If it is too far away, there is no need to check line by line
         last - first < 200 && (first..=last).all(|line| !text.slice_line(line).to_string().trim().is_empty())
     }

@@ -57,6 +57,10 @@ pub struct Writing {
 /// Shows a PDF.
 pub struct PdfView {
     path: PathBuf,
+    /// What the tab says instead of the file name.
+    name: Option<SharedString>,
+    /// The largest zoom for fitting to the width.
+    largest: f32,
     focus: FocusHandle,
     scroll: ScrollHandle,
     document: Option<Document>,
@@ -244,6 +248,8 @@ impl PdfView {
     pub fn new(path: PathBuf, sync: Option<SyncTex>, cx: &mut Context<Self>) -> Self {
         let mut view = PdfView {
             path,
+            name: None,
+            largest: f32::INFINITY,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             document: None,
@@ -276,6 +282,12 @@ impl PdfView {
         view
     }
 
+    /// Gives the tab another name, and fits pages to the width only up to this zoom.
+    pub fn named(mut self, name: &str, largest: f32) -> Self {
+        (self.name, self.largest) = (Some(name.to_owned().into()), largest);
+        self
+    }
+
     /// The file's location.
     pub fn path(&self) -> &Path {
         &self.path
@@ -294,6 +306,11 @@ impl PdfView {
     /// The number of pages; 0 until it is open.
     pub fn page_count(&self) -> usize {
         self.pages.len()
+    }
+
+    /// The width of this page (from 0) in points.
+    pub fn page_width(&self, page: usize) -> Option<f32> {
+        Some(self.pages.get(page)?.0)
     }
 
     /// The user just typed in the text.
@@ -791,7 +808,11 @@ impl PdfView {
     /// Decides which pages to render, from the current size and position.
     fn prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (Rc<Layout>, Range<usize>) {
         let bounds = self.scroll.bounds();
-        let layout = Rc::new(Layout::new(&self.pages, self.zoom, bounds.size.width.into()));
+        let layout = Layout::new(&self.pages, self.zoom, bounds.size.width.into());
+        let too_large = self.zoom.is_none() && layout.scale > self.largest * PIXELS_PER_POINT;
+        let layout =
+            if too_large { Layout::new(&self.pages, Some(self.largest), bounds.size.width.into()) } else { layout };
+        let layout = Rc::new(layout);
         let offset = self.scroll.offset();
         let mut top = -f32::from(offset.y);
         // When zooming with the wheel, the content under the mouse stays in place; otherwise the top and the horizontal
@@ -1004,7 +1025,7 @@ impl Panel for PdfView {
     const ZONE: Zone = Zone::Preview;
 
     fn title(&self) -> SharedString {
-        display_name(&self.path).into()
+        self.name.clone().unwrap_or_else(|| display_name(&self.path).into())
     }
 
     fn on_closed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
