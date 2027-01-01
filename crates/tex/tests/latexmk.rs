@@ -8,7 +8,7 @@ use host::process::Cancel;
 use overglyph_tex::log::Level;
 use overglyph_tex::quicktex::latexmk::{Failure, run};
 use overglyph_tex::quicktex::{Engine, Job};
-use overglyph_tex::synctex::SyncTex;
+use quickfolio::synctex::SyncTex;
 
 fn job(main: &Path, engine: Option<Engine>) -> Job {
     Job::new(main.to_owned(), engine)

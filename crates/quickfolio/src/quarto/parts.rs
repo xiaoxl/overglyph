@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::preview;
+use super::project;
 
 /// Files that include each other don't go on forever.
 const DEEPEST: usize = 8;
@@ -14,11 +14,11 @@ pub struct Parts {
     /// In the order they begin. The first is the document itself, and a file included twice is there twice.
     parts: Vec<Part>,
     /// The whole text. An include that can't be read stays as it is.
-    pub(crate) text: String,
+    pub text: String,
     /// For each line of `text`, the part and the line in it, counting from 1.
     lines: Vec<(u32, u32)>,
     /// Every include could be read.
-    pub(crate) whole: bool,
+    pub whole: bool,
 }
 
 #[derive(Debug)]
@@ -108,7 +108,7 @@ impl Parts {
     }
 
     /// The part and line that a line of the whole text comes from.
-    pub(crate) fn origin(&self, line: u32) -> Option<(u32, u32)> {
+    pub fn origin(&self, line: u32) -> Option<(u32, u32)> {
         self.lines.get((line as usize).checked_sub(1)?).copied()
     }
 
@@ -152,16 +152,16 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The file name of an `include` in a line.
-pub(crate) fn included(line: &str) -> Option<&str> {
+pub fn included(line: &str) -> Option<&str> {
     let (_, rest) = line.split_once("{{< include ")?;
     Some(rest.split(">}}").next()?.trim().trim_matches(['"', '\'']))
 }
 
 /// The file that `name` means inside `file`, which belongs to the document `input`.
-pub(crate) fn find(input: &Path, file: &Path, name: &str) -> PathBuf {
+pub fn find(input: &Path, file: &Path, name: &str) -> PathBuf {
     let beside = |file: &Path| file.parent().unwrap_or(Path::new("")).to_owned();
     if let Some(name) = name.strip_prefix('/') {
-        return plain(preview::project(input).map_or_else(|| beside(input), |(root, _)| root).join(name));
+        return plain(project(input).map_or_else(|| beside(input), |(root, _)| root).join(name));
     }
     let path = beside(file).join(name);
     let other = beside(input).join(name);
@@ -182,7 +182,7 @@ fn plain(path: PathBuf) -> PathBuf {
 }
 
 /// The front matter and the rest.
-pub(crate) fn front(text: &str) -> (&str, &str) {
+pub fn front(text: &str) -> (&str, &str) {
     let text = text.trim_start_matches('\u{feff}');
     let start = text.strip_prefix("---").filter(|rest| rest.starts_with(['\n', '\r']));
     let end = start.and_then(|rest| ["\n---", "\n..."].iter().filter_map(|mark| rest.find(mark)).min());

@@ -1,9 +1,14 @@
-//! Renders PDFs.
+//! Shows PDFs made by LaTeX and Quarto, without depending on any UI: draws the pages ([`Document`]), reads their text
+//! and links ([`text`]), and knows which source line is where on the page and back ([`synctex`], [`quarto`]). The window
+//! itself (scrolling, zooming, keys) belongs to the program that uses it.
 //!
 //! Each document has its own thread: the caches in `hayro` cannot be shared between threads or cleared separately. When
 //! the document is closed, the thread ends and the caches are freed with it.
 
 mod dark;
+mod drag;
+pub mod quarto;
+pub mod synctex;
 pub mod text;
 
 use std::cell::RefCell;
@@ -22,6 +27,7 @@ use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, Tar
 use hayro::{RenderCache, RenderSettings, render_into};
 
 pub use dark::Paper;
+pub use drag::Drag;
 use text::{Area, Entry, PageText, Reader};
 
 /// The most pixels to render at once, to avoid using hundreds of MB; beyond this, the image of a whole page is smaller

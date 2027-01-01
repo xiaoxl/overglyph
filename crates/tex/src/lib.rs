@@ -1,6 +1,6 @@
-//! LaTeX: finds the main file and maps between source and PDF. Building and reading logs are in `quicktex`.
+//! LaTeX: finds the main file and the engine. Building and reading logs are in `quicktex`, the PDF and its mapping to
+//! the source in `quickfolio`.
 
-pub mod synctex;
 pub mod target;
 
 use std::path::Path;

@@ -1,6 +1,6 @@
 [package]
-name = "overglyph-pdf"
-description = "Renders PDF in its own thread, independent of the UI"
+name = "quickfolio"
+description = "Shows PDFs made by LaTeX and Quarto: rendering, text, and the mapping to the source, independent of the UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+flate2 = "1"
 hayro = "=0.10.0"
+similar = "2.7"
 
 [dev-dependencies]
 tempfile = "3"

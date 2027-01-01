@@ -1,10 +1,10 @@
-//! Measures how long reading and querying SyncTeX take: `cargo run --release -p overglyph-tex --example synctex_speed
+//! Measures how long reading and querying SyncTeX take: `cargo run --release -p quickfolio --example synctex_speed
 //! -- file.pdf file.tex`
 
 use std::path::PathBuf;
 use std::time::Instant;
 
-use overglyph_tex::synctex::{Spot, SyncTex};
+use quickfolio::synctex::{Spot, SyncTex};
 
 fn main() {
     let mut args = std::env::args_os().skip(1).map(PathBuf::from);

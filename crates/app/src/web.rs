@@ -11,7 +11,7 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_fl
 use gpui_kit::*;
 use gpui_webview::WebView;
 use i18n::{Msg, fill, t};
-use overglyph_quarto::parts::Sample;
+use quickfolio::quarto::parts::Sample;
 use wry::http::{Request, Response};
 use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebViewBuilder};
 

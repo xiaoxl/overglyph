@@ -4,8 +4,8 @@ use std::process::Command;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use overglyph_pdf::text::{Entry, PageText, Target};
-use overglyph_pdf::{Document, Ready};
+use quickfolio::text::{Entry, PageText, Target};
+use quickfolio::{Document, Ready};
 
 const SOURCE: &str = r"\documentclass{article}
 \usepackage{hyperref}

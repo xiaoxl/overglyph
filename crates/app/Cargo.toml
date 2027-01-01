@@ -31,9 +31,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 overglyph-core = { path = "../core" }
 overglyph-git = { path = "../git" }
 overglyph-math = { path = "../math" }
-overglyph-pdf = { path = "../pdf" }
 overglyph-quarto = { path = "../quarto" }
 overglyph-tex = { path = "../tex" }
+quickfolio = { path = "../quickfolio" }
 overglyph-terminal = { path = "../terminal" }
 serde = "1"
 serde_json = "1"

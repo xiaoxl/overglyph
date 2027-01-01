@@ -4,7 +4,6 @@ mod cells;
 mod draft;
 pub mod engine;
 pub mod jupyter;
-pub mod parts;
 pub mod pdf;
 pub mod preview;
 
@@ -22,7 +21,8 @@ use host::process::{self, Cancel};
 use host::tools;
 use overglyph_tex::log::{Level, Problem};
 use overglyph_tex::quicktex::notes::note;
-use overglyph_tex::synctex::SyncTex;
+use quickfolio::quarto::project;
+use quickfolio::synctex::SyncTex;
 use serde_json::Value;
 
 /// Formats the result may have, looked for in this order.
@@ -264,11 +264,11 @@ fn make(
         typesetter.compare(&text);
     }
     let output = output.map(|output| {
-        let sync = if output.ok { pdf::sync(input, &tex) } else { None };
+        let sync = if output.ok { quickfolio::quarto::sync(input, &tex) } else { None };
         Output { sync, ..output }
     });
     // These two are only kept for the sake of the mapping
-    let config = preview::project(input).and_then(|(_, config)| std::fs::read_to_string(config).ok());
+    let config = project(input).and_then(|(_, config)| std::fs::read_to_string(config).ok());
     let kept = [Some(text), config].into_iter().flatten().any(|text| text.contains("keep-tex: true"));
     if !before && !kept {
         let _ = std::fs::remove_file(&tex);
@@ -382,7 +382,7 @@ fn unsupported(console: &str) -> bool {
 fn prefers_tinytex(input: &Path) -> bool {
     let engine = || engine::find("lualatex", &tools::path().or_else(|| std::env::var_os("PATH"))?);
     let Some(tex) = tools::place(tools::Tool::Latexmk).or_else(engine) else { return true };
-    let config = preview::project(input).map(|(_, config)| config);
+    let config = project(input).map(|(_, config)| config);
     let mut texts = [Some(input.to_owned()), config].into_iter().flatten().map(std::fs::read_to_string);
     tools::is_tinytex(&tex) || texts.any(|text| text.is_ok_and(|text| text.contains("latex-tinytex:")))
 }

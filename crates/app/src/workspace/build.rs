@@ -9,7 +9,7 @@ use overglyph_tex::log::Problem;
 use overglyph_tex::quicktex::notes::note;
 use overglyph_tex::quicktex::queue::{Next, PAUSE, Work};
 use overglyph_tex::quicktex::{self, Mode, Refusal, Unsaved, Why};
-use overglyph_tex::synctex::SyncTex;
+use quickfolio::synctex::SyncTex;
 
 use super::*;
 

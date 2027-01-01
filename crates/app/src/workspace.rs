@@ -25,8 +25,8 @@ use overglyph_core::{comment, complete, folder, outline};
 use overglyph_tex::log::Level;
 use overglyph_tex::quicktex::Evidence;
 use overglyph_tex::quicktex::queue::Queue;
-use overglyph_tex::synctex::SyncTex;
 use overglyph_tex::target;
+use quickfolio::synctex::SyncTex;
 
 use crate::actions::*;
 use crate::complete::Library;

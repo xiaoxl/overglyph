@@ -6069,10 +6069,10 @@ dependencies = [
  "overglyph-core",
  "overglyph-git",
  "overglyph-math",
- "overglyph-pdf",
  "overglyph-quarto",
  "overglyph-terminal",
  "overglyph-tex",
+ "quickfolio",
  "ratex-font",
  "ratex-katex-fonts",
  "ratex-types",
@@ -6137,22 +6137,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "overglyph-pdf"
-version = "0.1.16"
-dependencies = [
- "hayro",
- "tempfile",
-]
-
-[[package]]
 name = "overglyph-quarto"
 version = "0.1.16"
 dependencies = [
  "host",
  "overglyph-core",
  "overglyph-tex",
+ "quickfolio",
  "serde_json",
- "similar",
  "tempfile",
 ]
 
@@ -6169,9 +6161,9 @@ dependencies = [
 name = "overglyph-tex"
 version = "0.1.16"
 dependencies = [
- "flate2",
  "host",
  "overglyph-core",
+ "quickfolio",
  "quicktex",
  "tempfile",
 ]
@@ -6852,6 +6844,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "quickfolio"
+version = "0.1.16"
+dependencies = [
+ "flate2",
+ "hayro",
+ "similar",
+ "tempfile",
 ]
 
 [[package]]

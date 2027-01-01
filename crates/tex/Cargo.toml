@@ -1,6 +1,6 @@
 [package]
 name = "overglyph-tex"
-description = "LaTeX builds, log parsing and SyncTeX, independent of the UI"
+description = "LaTeX builds for this app on top of `quicktex`, independent of the UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,12 +8,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-flate2 = "1"
 host = { path = "../host" }
 overglyph-core = { path = "../core" }
 quicktex = { path = "../quicktex" }
 
 [dev-dependencies]
+quickfolio = { path = "../quickfolio" }
 tempfile = "3"
 
 [lints]

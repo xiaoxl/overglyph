@@ -6,9 +6,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use overglyph_core::language::Language;
-use overglyph_quarto::parts::{Parts, Sample};
 use overglyph_quarto::preview::{self, Preview};
 use overglyph_quarto::{Failure, Tool};
+use quickfolio::quarto::parts::{Parts, Sample};
 
 use super::*;
 
