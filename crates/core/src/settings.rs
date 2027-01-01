@@ -63,6 +63,12 @@ pub struct Settings {
     pub latex_engine: Engine,
     /// After a build, have an engine load the packages and stand by; the next build is faster, but this takes memory.
     pub latex_standby: bool,
+    /// Of those engines, also keep one stopped shortly before the place being edited.
+    pub latex_standby_edit: bool,
+    /// Of those engines, also keep one only for saving while the machine is busy.
+    pub latex_standby_save: bool,
+    /// Minutes until an engine that isn't used ends.
+    pub latex_standby_minutes: usize,
     /// Typeset unsaved changes too whenever typing pauses.
     pub latex_live: bool,
     /// The folder for pasted pictures, relative to the main file or the document.
@@ -95,6 +101,9 @@ impl Default for Settings {
             auto_build: true,
             latex_engine: Engine::LuaLatex,
             latex_standby: true,
+            latex_standby_edit: true,
+            latex_standby_save: true,
+            latex_standby_minutes: 10,
             latex_live: true,
             picture_folder: "assets".to_owned(),
             r: String::new(),
@@ -124,6 +133,9 @@ pub enum Key {
     AutoBuild,
     LatexEngine,
     LatexStandby,
+    LatexStandbyEdit,
+    LatexStandbySave,
+    LatexStandbyMinutes,
     LatexLive,
     PictureFolder,
     /// R in the terminal.
@@ -193,7 +205,7 @@ impl Problem {
 
 impl Key {
     /// All settings, in the order used in the file.
-    pub const ALL: [Key; 21] = [
+    pub const ALL: [Key; 24] = [
         Key::Language,
         Key::Theme,
         Key::UiFont,
@@ -209,6 +221,9 @@ impl Key {
         Key::AutoBuild,
         Key::LatexEngine,
         Key::LatexStandby,
+        Key::LatexStandbyEdit,
+        Key::LatexStandbySave,
+        Key::LatexStandbyMinutes,
         Key::LatexLive,
         Key::PictureFolder,
         Key::R,
@@ -235,6 +250,9 @@ impl Key {
             Key::AutoBuild => "auto_build",
             Key::LatexEngine => "latex_engine",
             Key::LatexStandby => "latex_standby",
+            Key::LatexStandbyEdit => "latex_standby_edit",
+            Key::LatexStandbySave => "latex_standby_save",
+            Key::LatexStandbyMinutes => "latex_standby_minutes",
             Key::LatexLive => "latex_live",
             Key::PictureFolder => "picture_folder",
             Key::R => "r",
@@ -271,6 +289,9 @@ impl Settings {
             Key::AutoBuild => self.auto_build.into(),
             Key::LatexEngine => word(ENGINES, &self.latex_engine),
             Key::LatexStandby => self.latex_standby.into(),
+            Key::LatexStandbyEdit => self.latex_standby_edit.into(),
+            Key::LatexStandbySave => self.latex_standby_save.into(),
+            Key::LatexStandbyMinutes => number(self.latex_standby_minutes as f64),
             Key::LatexLive => self.latex_live.into(),
             Key::PictureFolder => self.picture_folder.as_str().into(),
             Key::R => self.r.as_str().into(),
@@ -295,6 +316,10 @@ impl Settings {
             let n = from.as_float().or(from.as_integer().map(|n| n as f64));
             n.filter(|n| (min..=max).contains(n)).map(|n| *to = n).ok_or(Expected::Number(min, max))
         }
+        fn whole(to: &mut usize, from: &Item, min: usize, max: usize) -> Result<(), Expected> {
+            let n = from.as_integer().and_then(|n| usize::try_from(n).ok()).filter(|n| (min..=max).contains(n));
+            n.map(|n| *to = n).ok_or(Expected::Whole(min, max))
+        }
         match key {
             Key::Language => pick(&mut self.language, from, INTERFACES),
             Key::Theme => pick(&mut self.theme, from, LOOKS),
@@ -302,10 +327,7 @@ impl Settings {
             Key::UiFontSize => amount(&mut self.ui_font_size, from, 10., 32.),
             Key::EditorFont => text(&mut self.editor_font, from),
             Key::EditorFontSize => amount(&mut self.editor_font_size, from, MIN_FONT, MAX_FONT),
-            Key::TabWidth => {
-                let n = from.as_integer().and_then(|n| usize::try_from(n).ok()).filter(|n| (1..=8).contains(n));
-                n.map(|n| self.tab_width = n).ok_or(Expected::Whole(1, 8))
-            }
+            Key::TabWidth => whole(&mut self.tab_width, from, 1, 8),
             Key::LineNumbers => flag(&mut self.line_numbers, from),
             Key::Wrap => flag(&mut self.wrap, from),
             Key::AutoClose => flag(&mut self.auto_close, from),
@@ -314,6 +336,9 @@ impl Settings {
             Key::AutoBuild => flag(&mut self.auto_build, from),
             Key::LatexEngine => pick(&mut self.latex_engine, from, ENGINES),
             Key::LatexStandby => flag(&mut self.latex_standby, from),
+            Key::LatexStandbyEdit => flag(&mut self.latex_standby_edit, from),
+            Key::LatexStandbySave => flag(&mut self.latex_standby_save, from),
+            Key::LatexStandbyMinutes => whole(&mut self.latex_standby_minutes, from, 1, 1440),
             Key::LatexLive => flag(&mut self.latex_live, from),
             Key::PictureFolder => text(&mut self.picture_folder, from),
             Key::R => text(&mut self.r, from),

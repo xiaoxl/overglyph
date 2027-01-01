@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use host::process::Cancel;
 use quicktex::log::Level;
-use quicktex::{Engine, Job, Mode, Session, Unsaved, Why};
+use quicktex::{Engine, Job, Keep, Mode, Session, Unsaved, Why};
 
 fn has(program: &str) -> bool {
     let found = Command::new(program).arg("--version").output().is_ok();
@@ -720,7 +720,7 @@ fn keeps_one_for_saving() {
     build(&mut session, Mode::Quick);
     session.settle();
     assert_eq!(kept().len(), 1, "不忙时只有一个");
-    session.reserve(true);
+    session.keep(Keep { busy: true, ..Keep::default() });
     let mut spare = None;
     for words in ["a b", "a b c", "a b c d"] {
         let unsaved = [(main.clone(), text(words))].into();
@@ -747,4 +747,21 @@ fn keeps_one_for_saving() {
     session.settle();
     assert_eq!(kept().len(), 2);
     same_as_latexmk(&main, Engine::PdfLatex);
+    // Turned off: it ends at once and isn't prepared again
+    let gone = |count| {
+        let begun = std::time::Instant::now();
+        while kept().len() > count && begun.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(kept().len(), count);
+    };
+    session.keep(Keep { busy: true, saving: false, ..Keep::default() });
+    gone(1);
+    // And each one ends after the time given
+    let rest = std::time::Duration::from_millis(300);
+    session.keep(Keep { saving: false, rest, ..Keep::default() });
+    std::fs::write(&main, text("c")).unwrap();
+    assert_eq!(build(&mut session, Mode::Quick), [true]);
+    session.settle();
+    gone(0);
 }

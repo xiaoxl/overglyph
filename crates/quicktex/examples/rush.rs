@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use host::process::Cancel;
-use quicktex::{Engine, Job, Mode, Session, Unsaved, notes};
+use quicktex::{Engine, Job, Keep, Mode, Session, Unsaved, notes};
 
 fn paper(words: &str, place: usize) -> String {
     let filler = "The quick brown fox jumps over the lazy dog while the editor waits for the next page. ".repeat(9);
@@ -72,7 +72,7 @@ fn main() {
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("paper.tex");
     let mut session = Session::new(Job::new(main.clone(), Some(engine)));
-    session.reserve(args.get(4).is_some_and(|word| word == "spare"));
+    session.keep(Keep { busy: args.get(4).is_some_and(|word| word == "spare"), ..Keep::default() });
     save(&mut session, &main, &paper(""));
     session.settle();
     save(&mut session, &main, &paper("Warm."));

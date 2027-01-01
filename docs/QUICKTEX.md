@@ -204,3 +204,18 @@ Windows（GitHub 的机器），同一份长文，LuaLaTeX：`latexmk` 2.75 秒�
 磁盘约 1 MB，用完就删。
 
 类似的项目：`tex-fast-recompile` 也让引擎读完宏包等着；TeXpresso 用改过的 XeTeX 做到真正的增量，但不支持 Windows。
+
+## 附：要不要让 R 和 Python 一直开着等（2027-01-01）
+
+只有一行代码的文档，Linux，渲染成网页，单位秒：
+
+| | 不运行代码 | 运行代码 | 其中启动 |
+|---|---|---|---|
+| q2，Python | 0.14 | 2.1–2.4 | `jupyter --version` 1.14，内核约 0.6 |
+| q2，R | 0.14 | 0.9–1.0 | 载入 knitr、ggplot2、dplyr 约 0.6 |
+| Quarto 1，Python | 2.2 | 4.2–4.7 | 加 `--execute-daemon` 后 2.4 |
+
+- q2 2.0.56 有 `--execute-daemon`，但是加了没有变快。
+- Python 提前载入好 ipykernel 等着，没有变快：载入只要 0.25 秒。
+- q2 先运行 `jupyter --version` 只为看装没装。在 `PATH` 前面放一个同名的程序，拿记住的回答顶替，2.2 → 0.9 秒，网页一字不差，不用留任何程序等着。**已经做了**（`crates/quarto/src/jupyter.rs`）：替身核对真的 `jupyter`、它的文件夹和 `site-packages` 的时间，变了就重新问；失败不记；找不到 Jupyter 时把记录删掉。只用于 q2，渲染和网页预览都用。
+- 所以 R 和 Python 都不留着等。

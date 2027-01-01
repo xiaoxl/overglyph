@@ -104,6 +104,7 @@ cargo run --release -p overglyph
 - **引擎**：默认用 LuaLaTeX。要换别的，在主文件开头写 `% !TEX program = pdflatex`（或 `xelatex`）。
 - **一个文件夹里有几份文档**：编译的是你正在写的那一份。要固定主文件，点右下角的“项目”。
 - **不想这么自动**：在“编译”菜单里选“边写边编译”“只在保存时编译”或“手动编译”。要关掉加速，每次都用 `latexmk`，在“文件 → 设置…”里写 `latex_standby = false`。
+- **想少占内存**：在后台等着的引擎，每个都有自己的设置。`latex_standby_edit` 是停在正在改的地方前面的，`latex_standby_save` 是电脑忙时留给 `Ctrl+S` 的，`latex_standby_minutes` 是多少分钟没用到就结束。
 
 ### 2. 两边分开，拆分窗口
 

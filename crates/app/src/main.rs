@@ -7,6 +7,9 @@ fn main() {
         std::process::exit(code);
     }
     host::dirs::adopt_old();
+    if let (Some(dirs), Ok(program)) = (host::dirs::app_dirs(), std::env::current_exe()) {
+        overglyph_quarto::jupyter::enable(&program, &dirs.cache);
+    }
     if let Some(dirs) = host::dirs::app_dirs()
         && let Ok(journal) = host::journal::Journal::start(&dirs.data.join("logs"), env!("CARGO_PKG_VERSION"), 10)
     {

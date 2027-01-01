@@ -104,6 +104,7 @@ To get the most out of it:
 - **Engine:** LuaLaTeX is the default. To use another one, put `% !TEX program = pdflatex` (or `xelatex`) at the top of the main file.
 - **Several documents in one folder:** Overglyph builds the one you are editing. To fix the main file, click **Project** at the bottom right.
 - **Less automatic:** the **Build** menu offers **Build While Typing**, **Build on Save Only** and **Build Manually**. To turn the speed-up off and always run `latexmk`, set `latex_standby = false` in **File → Settings…**.
+- **Less memory:** every engine that waits in the background has its own setting. `latex_standby_edit` is the one near the place you are editing, `latex_standby_save` the one kept for `Ctrl+S` while the computer is busy, and `latex_standby_minutes` is how long an unused engine waits before it ends.
 
 ### 2. Arrange the two sides and split windows
 

@@ -312,9 +312,9 @@ impl Workspace {
             }
             let page = matches!(job, Job::Quarto { .. }).then(|| main.clone());
             let kept =
-                this.update(cx, |this, cx| Self::speeds_latex(cx).then(|| (this.typesetter.take(), this.is_busy())));
+                this.update(cx, |this, cx| Self::speeds_latex(cx).then(|| (this.typesetter.take(), this.keeps(cx))));
             let kept = kept.ok().flatten();
-            let busy = kept.as_ref().is_some_and(|(_, busy)| *busy);
+            let keeps = kept.as_ref().map(|(_, keeps)| *keeps).unwrap_or_default();
             let result = cx.background_spawn({
                 let cancel = cancel.clone();
                 async move {
@@ -323,7 +323,7 @@ impl Workspace {
                     let mut typesetter = kept.and_then(|(kept, _)| kept.or_else(new));
                     if let Some(typesetter) = &mut typesetter {
                         typesetter.full = asked;
-                        typesetter.reserve = busy;
+                        typesetter.keep(keeps);
                     }
                     (render(&main, to.as_deref(), &vars, typesetter.as_mut(), &cancel), typesetter)
                 }
@@ -358,7 +358,8 @@ impl Workspace {
             let typesetter = learn.await;
             // The speedup may have been turned off while rendering
             let _ = this.update(cx, |this, cx| {
-                this.typesetter = Self::speeds_latex(cx).then_some(typesetter);
+                this.typesetter = Some(typesetter);
+                this.follow_standby(cx);
                 // More was typed while rendering
                 let tab = this.active.as_ref().map(|tab| tab.read(cx)).filter(|tab| tab.dirty());
                 let path = tab.and_then(|tab| tab.path.clone());
@@ -421,8 +422,15 @@ impl Workspace {
         let mut lines = vec![
             format!("Overglyph {} · {} {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH),
             format!(
-                "auto_build {} · latex_live {} · latex_standby {} · auto_save {} · sync {}",
-                settings.auto_build, settings.latex_live, settings.latex_standby, settings.auto_save, settings.sync
+                "auto_build {} · latex_live {} · latex_standby {} (edit {}, save {}, {} min) · auto_save {} · sync {}",
+                settings.auto_build,
+                settings.latex_live,
+                settings.latex_standby,
+                settings.latex_standby_edit,
+                settings.latex_standby_save,
+                settings.latex_standby_minutes,
+                settings.auto_save,
+                settings.sync
             ),
             format!("kind {:?} · engine {:?} (default {:?})", self.kind(), self.engine, settings.latex_engine),
             format!("folder {:?}", self.root(cx)),
@@ -548,7 +556,7 @@ impl Workspace {
                     } else {
                         this.blocked = Some(Blocked::First);
                     }
-                    this.latex = Self::speeds_latex(cx).then_some(session);
+                    this.keep_latex(session, cx);
                     cx.notify();
                 });
                 return;
@@ -556,7 +564,7 @@ impl Workspace {
             let texts = this.update(cx, |this, cx| {
                 this.write_again = false;
                 this.wait.preparing = false;
-                session.reserve(this.is_busy());
+                session.keep(this.keeps(cx));
                 if let Work::Live { fresh } = &mut this.work {
                     *fresh = true;
                 }
@@ -582,7 +590,7 @@ impl Workspace {
                     this.numbers_built(session.job().main.clone(), evidence, cx);
                 }
                 let (main, ready) = (session.job().main.clone(), session.ready_time());
-                this.latex = Self::speeds_latex(cx).then_some(session);
+                this.keep_latex(session, cx);
                 if cancel.cancelled() {
                     return;
                 }
@@ -635,7 +643,9 @@ impl Workspace {
         let cancel = Cancel::default();
         self.cancel = cancel.clone();
         self.start_work(Work::Live { fresh: true }, window, cx, async move |this, cx| {
-            let Ok((kept, busy)) = this.update(cx, |this, _| (this.typesetter.take(), this.is_busy())) else { return };
+            let Ok((kept, keeps)) = this.update(cx, |this, cx| (this.typesetter.take(), this.keeps(cx))) else {
+                return;
+            };
             let started = Instant::now();
             let work = cx.background_spawn({
                 let (path, made, cancel) = (path.clone(), made.clone(), cancel.clone());
@@ -643,7 +653,7 @@ impl Workspace {
                     let new = || Typesetter::of_this_program(&host::dirs::app_dirs()?.cache);
                     let mut typesetter = kept.or_else(new);
                     let live = typesetter.as_mut().map(|typesetter| {
-                        typesetter.reserve = busy;
+                        typesetter.keep(keeps);
                         typesetter.live(&path, &to, &text.to_string(), &made, &vars, &cancel)
                     });
                     (live.unwrap_or(Live::Later(Later::Never)), typesetter)
@@ -651,7 +661,8 @@ impl Workspace {
             });
             let (live, typesetter) = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.typesetter = typesetter.filter(|_| Self::speeds_latex(cx));
+                this.typesetter = typesetter;
+                this.follow_standby(cx);
                 if cancel.cancelled() {
                     return;
                 }
@@ -700,8 +711,8 @@ impl Workspace {
         cancel: Cancel,
         cx: &mut AsyncWindowContext,
     ) {
-        let taken = this.update(cx, |this, cx| (this.latex.take(), Self::speeds_latex(cx), this.is_busy()));
-        let Ok((session, keep, busy)) = taken else { return };
+        let taken = this.update(cx, |this, cx| (this.latex.take(), Self::speeds_latex(cx), this.keeps(cx)));
+        let Ok((session, keep, keeps)) = taken else { return };
         // A build requested by the user is always a full one
         let mode = if asked { Mode::Full } else { Mode::Quick };
         let started = Instant::now();
@@ -713,7 +724,7 @@ impl Workspace {
                 // A build requested by the user is a full one anyway
                 let start = if keep && !asked { quicktex::Session::resume } else { quicktex::Session::new };
                 let mut session = session.unwrap_or_else(|| start(job));
-                session.reserve(busy);
+                session.keep(keeps);
                 let mut ok = false;
                 let mut each = |output: quicktex::Output| {
                     ok = output.ok;
@@ -746,7 +757,7 @@ impl Workspace {
             if let Some(evidence) = evidence {
                 this.numbers_built(session.job().main.clone(), evidence, cx);
             }
-            this.latex = Self::speeds_latex(cx).then_some(session);
+            this.keep_latex(session, cx);
             // Other files are still unsaved, and what was just typeset was their saved version
             this.write_again |= cx.global::<Session>().settings().latex_live && !this.unsaved_latex(cx).is_empty();
         });

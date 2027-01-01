@@ -3,6 +3,7 @@
 mod cells;
 mod draft;
 pub mod engine;
+pub mod jupyter;
 pub mod pdf;
 pub mod preview;
 
@@ -395,6 +396,8 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
         }
         if !execute {
             command.arg("--no-execute");
+        } else if tool == Tool::Q2 {
+            jupyter::apply(&mut command);
         }
         if let Some(to) = to {
             command.args(["--to", to]);
@@ -440,6 +443,9 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
     }
     let result = if ok { find_result(input, to, folder, &console, started) } else { None };
     let no_jupyter = !ok && needs_jupyter(&console);
+    if no_jupyter || !ok && console.contains("runtime is not available") {
+        jupyter::forget();
+    }
     Ok((Output { ok, tool, result, problems, sync: None, no_jupyter, reused: false }, console))
 }
 
