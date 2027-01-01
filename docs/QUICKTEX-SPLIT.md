@@ -142,7 +142,7 @@ Overglyph 也用同一个调度层，所以两边行为一致。
 
 ## 9. PDF 模块 foliosync 和 Quarto
 
-`quicktex` 管从源文件到 PDF，`foliosync` 管 PDF 打开以后的事。两个互不依赖，Overglyph 都直接编译进去。
+`quicktex` 管从源文件到 PDF，`foliosync` 管 PDF 打开以后的事。**`foliosync` 的核心是 PDF 预览和源文件的同步与高亮**；画页面、选字和搜索是为了凑成完整的预览，画页面靠 hayro。两个互不依赖，Overglyph 都直接编译进去。
 
 | `crates/foliosync` | 内容 |
 |---|---|

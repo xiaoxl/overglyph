@@ -1,6 +1,8 @@
-//! Shows PDFs made by LaTeX and Quarto, without depending on any UI: draws the pages ([`Document`]), reads their text
-//! and links ([`text`]), and knows which source line is where on the page and back ([`synctex`], [`quarto`]). The window
-//! itself (scrolling, zooming, keys) belongs to the program that uses it.
+//! Sync and highlighting between a PDF preview and its LaTeX or Quarto source, without depending on any UI.
+//!
+//! The core is knowing which source line is where on the page and back ([`synctex`], [`quarto`]). To be a whole preview,
+//! it also draws the pages with `hayro` ([`Document`]) and reads their text and links ([`text`]). The window itself
+//! (scrolling, zooming, keys) belongs to the program that uses it.
 //!
 //! Each document has its own thread: the caches in `hayro` cannot be shared between threads or cleared separately. When
 //! the document is closed, the thread ends and the caches are freed with it.

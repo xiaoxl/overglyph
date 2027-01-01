@@ -1,6 +1,6 @@
 [package]
 name = "foliosync"
-description = "Shows PDFs made by LaTeX and Quarto: rendering, text, and the mapping to the source, independent of the UI"
+description = "Sync and highlighting between a PDF preview and its LaTeX or Quarto source, independent of the UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
