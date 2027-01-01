@@ -112,6 +112,8 @@ fn code_runs_once(lang: &str, [figure, hidden, table, output, shown]: [&str; 5])
         output
     };
     write("First words", output);
+    // 缺的宏包先让 Quarto 装好，装的那一次不会有记录
+    run(None);
     assert!(!run(Some(&mut typesetter)).reused);
     let begun = Instant::now();
     typesetter.learn(&Cancel::default());
