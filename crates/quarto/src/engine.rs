@@ -223,7 +223,7 @@ impl Typesetter {
         let put = || {
             for end in ["pdf", "log", "synctex.gz"] {
                 let made = job.folder().join(main.file_name()?).with_extension(end);
-                if let Err(e) = fs::copy(made, main.with_extension(end))
+                if let Err(e) = place(&made, &main.with_extension(end))
                     && (end != "synctex.gz" || e.kind() != io::ErrorKind::NotFound)
                 {
                     return None;
@@ -348,6 +348,11 @@ pub(crate) fn job(tex: &Path, engine: Option<Engine>) -> Option<Job> {
     Some(Job { out, ..Job::new(tex.to_owned(), engine) })
 }
 
+/// 放一份新的。Windows 上复制的文件还是原来的时间，看起来就不是刚生成的。
+pub(crate) fn place(from: &Path, to: &Path) -> io::Result<()> {
+    fs::write(to, fs::read(from)?)
+}
+
 fn same_place(one: &Path, other: &Path) -> bool {
     let real = |path: &Path| path.parent().and_then(|folder| folder.canonicalize().ok());
     one.file_name() == other.file_name() && real(one).is_some_and(|folder| real(other) == Some(folder))
@@ -404,6 +409,17 @@ mod tests {
     use overglyph_tex::log::{Level, Problem};
 
     use super::*;
+
+    #[test]
+    fn placed_files_are_new() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("a"), dir.path().join("b"));
+        fs::write(&from, "1").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(1000);
+        fs::File::options().write(true).open(&from).unwrap().set_modified(old).unwrap();
+        place(&from, &to).unwrap();
+        assert!(fs::metadata(to).unwrap().modified().unwrap() > old + Duration::from_secs(500));
+    }
 
     #[test]
     fn theorems_come_in_one_order() {

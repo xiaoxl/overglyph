@@ -185,7 +185,7 @@ impl Typesetter {
             Err(_) => return Err(Stop::Cancelled),
         };
         let pdf = output.pdf.ok_or(NEVER)?;
-        fs::copy(&pdf, made).map_err(|_| NEVER)?;
+        engine::place(&pdf, made).map_err(|_| NEVER)?;
         let lines = lines();
         let sync = pdf::sync_texts(&pdf, input, &tex, &lines);
         let problems = output.problems.into_iter().filter(|problem| problem.level == Level::Error);

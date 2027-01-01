@@ -1,4 +1,4 @@
-# 在真的 Windows 上试一样东西，改了这个文件就会跑。这次：Quarto 的 PDF 边写边更新
+# 在真的 Windows 上试一样东西，改了这个文件就会跑。这次：Quarto 的 PDF 边写边更新，再试
 name: Try
 
 on:
