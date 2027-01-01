@@ -16,7 +16,8 @@ enum Made {
 fn latex_pdf(main: &Path, source: &Path) -> Option<Made> {
     let name = Path::new(main.file_name()?).with_extension("pdf");
     let folder = main.parent()?;
-    [folder.join(overglyph_tex::quicktex::OUT).join(&name), folder.join(&name)].into_iter().find_map(|pdf| {
+    let out = overglyph_tex::quicktex::rc::out(main);
+    [folder.join(out).join(&name), folder.join(&name)].into_iter().find_map(|pdf| {
         let sync = pdf.is_file().then(|| SyncTex::open(&pdf).ok().flatten())?;
         let used = main == source || sync.as_ref().is_some_and(|sync| sync.contains(source));
         used.then_some(Made::Pdf(pdf, sync))

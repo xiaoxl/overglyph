@@ -394,7 +394,7 @@ impl Session {
         self.others.is_none()
     }
 
-    /// Whether it can be accelerated; not with a `latexmkrc`.
+    /// Whether it can be accelerated; not with a `latexmkrc` we don't fully understand.
     pub fn is_plain(&self) -> bool {
         latexmk::is_plain(&self.job)
     }

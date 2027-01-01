@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::numbers::{State, braced};
 use crate::scan::{self, LEVELS, Scan};
-use crate::{OUT, standby};
+use crate::{rc, standby};
 
 /// What a number refers to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,7 +95,7 @@ impl Evidence {
 
     /// Uses an earlier build if it is still there and no source file has changed since.
     pub fn from_disk(main: &Path) -> Option<Self> {
-        let out = main.with_file_name(OUT);
+        let out = main.with_file_name(rc::out(main));
         let job = main.file_stem()?.to_str()?;
         let built = out.join(format!("{job}.aux")).metadata().ok()?.modified().ok()?;
         let (scan, places) = scan::scan_unsaved(main, HashMap::new())?;

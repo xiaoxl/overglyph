@@ -14,6 +14,7 @@ pub mod notes;
 mod numbers;
 mod open;
 mod outside;
+pub mod rc;
 mod scan;
 mod session;
 mod standby;
@@ -97,7 +98,7 @@ pub enum Why {
     Asked,
     /// The first time.
     First,
-    /// There is a `latexmkrc`, or no engine was specified.
+    /// There is a `latexmkrc` we don't fully understand, or no engine was specified.
     Settings,
     /// The preamble or a file it reads changed, or the standby engine could no longer be used.
     Changed,

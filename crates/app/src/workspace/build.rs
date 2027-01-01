@@ -106,8 +106,8 @@ pub(super) enum Blocked {
     Untrusted,
     /// This PDF is not open.
     Closed(String),
-    /// There is a `latexmkrc`.
-    Settings,
+    /// There is a `latexmkrc` that we don't understand; its name, and the line if it is known.
+    Settings(Option<(String, usize)>),
     /// It has never been built successfully.
     First,
     /// The engine could not be prepared, or its output is not reliable.
@@ -123,7 +123,10 @@ impl Blocked {
         let why = match self {
             Blocked::Untrusted => t(Msg::StatusLiveUntrusted).to_owned(),
             Blocked::Closed(name) => fill(t(Msg::StatusLiveClosed), &[("name", name)]),
-            Blocked::Settings => t(Msg::StatusWhySettings).to_owned(),
+            Blocked::Settings(Some((name, line))) => {
+                fill(t(Msg::StatusLiveSettings), &[("name", name), ("line", &line.to_string())])
+            }
+            Blocked::Settings(None) => t(Msg::StatusWhySettings).to_owned(),
             Blocked::First => t(Msg::StatusLiveFirst).to_owned(),
             Blocked::Engine => t(Msg::StatusLiveEngine).to_owned(),
             Blocked::Code => t(Msg::StatusLiveCode).to_owned(),
@@ -441,7 +444,7 @@ impl Workspace {
         ];
         if let Some(main) = &main {
             lines.push(format!("trusted {}", cx.global::<Session>().trusts(main)));
-            lines.push(format!("latexmkrc {:?}", quicktex::latexmk::setting_files(main)));
+            lines.push(format!("latexmkrc {:?} · {:?}", quicktex::rc::files(main), quicktex::rc::Settings::of(main)));
         }
         let latexmk = host::tools::known().0.get(&host::tools::Tool::Latexmk).cloned();
         lines.push(format!("latexmk {:?}", latexmk.map(|spot| (spot.path, spot.version))));
@@ -508,8 +511,13 @@ impl Workspace {
                 target::main_file(entry.as_deref(), Some(&path), search.as_deref(), last.as_deref())
             });
             let Some(main) = main.await else { return note("while typing: no main file") };
+            let out = cx.background_spawn({
+                let main = main.clone();
+                async move { quicktex::rc::out(&main) }
+            });
+            let out = out.await;
             let taken = this.update(cx, |this, cx| {
-                let made = main.with_file_name(quicktex::OUT).join(main.with_extension("pdf").file_name()?);
+                let made = main.with_file_name(out).join(main.with_extension("pdf").file_name()?);
                 // Only worth typesetting if the PDF is being viewed; if there is no PDF yet, make one
                 let shown = this.pdfs.iter().any(|pdf| same_file(pdf.read(cx).path(), &made)) || !made.is_file();
                 let trusted = cx.global::<Session>().trusts(&main);
@@ -533,9 +541,9 @@ impl Workspace {
                     let cancel = cancel.clone();
                     async move {
                         // The project was just opened; continue from the last result
-                        let session = session.filter(|session| session.job().main == main).unwrap_or_else(|| {
-                            quicktex::Session::resume(overglyph_tex::job(&main, target::engine(&main, chosen, usual)))
-                        });
+                        let job = overglyph_tex::job(&main, target::engine(&main, chosen, usual));
+                        let session = session.filter(|session| *session.job() == job);
+                        let session = session.unwrap_or_else(|| quicktex::Session::resume(job));
                         while !session.is_ready() && !cancel.cancelled() {
                             std::thread::sleep(Duration::from_millis(20));
                         }
@@ -546,8 +554,10 @@ impl Workspace {
             if session.is_new() || !session.is_plain() {
                 let _ = this.update(cx, |this, cx| {
                     if !session.is_plain() {
-                        note("while typing: a latexmkrc is in use");
-                        this.blocked = Some(Blocked::Settings);
+                        let job = session.job();
+                        let odd = job.engine.and_then(|engine| quicktex::rc::Settings::of(&job.main).stops(engine));
+                        note(format!("while typing: a latexmkrc needs latexmk: {odd:?}"));
+                        this.blocked = Some(Blocked::Settings(odd.map(|odd| (display_name(&odd.file), odd.line))));
                     } else if this.begun.insert(session.job().main.clone()) {
                         // There is no earlier result, so do a full build first; do this only once on the user's behalf,
                         // and if it fails, wait for them to do it
