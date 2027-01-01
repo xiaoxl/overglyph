@@ -1,7 +1,7 @@
 //! A layer around LaTeX that makes repeated builds of the same document faster. It changes neither the engine nor the
 //! packages; see `docs/QUICKTEX.md` for the design.
 //!
-//! To use it, give each document a [`Session`]. Between builds it has an engine read the packages ahead of time and
+//! To use it, give each document a [`Session`], and let a [`queue::Queue`] decide when to build. Between builds it has an engine read the packages ahead of time and
 //! stand by (`standby`), and before a build it works out the numbers that changed (`numbers`). Whenever it is unsure,
 //! it falls back to [`latexmk`].
 
@@ -15,6 +15,7 @@ pub mod notes;
 mod numbers;
 mod open;
 mod outside;
+pub mod queue;
 pub mod rc;
 mod scan;
 mod session;
@@ -29,7 +30,7 @@ use std::path::{Component, Path, PathBuf};
 pub use folders::Folders;
 pub use latexmk::Failure;
 pub use naming::{Evidence, Kind, Named, NumberedHeading, Numbers};
-pub use session::{Held, Keep, Mode, Session, Unsaved};
+pub use session::{Held, Keep, Mode, Refusal, Session, Unsaved};
 pub use sketch::{Drawn, Sketch, Sketcher};
 
 /// Unless told otherwise, all files produced by a build go in this folder next to the main file.

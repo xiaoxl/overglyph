@@ -205,6 +205,15 @@ pub enum Unsaved {
     Runs,
 }
 
+/// Why unsaved text can't be typeset at all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// There is no complete earlier result to start from; a full build has to come first.
+    First,
+    /// Only `latexmk` can build this, because of these settings, if we can say which.
+    Settings(Option<Odd>),
+}
+
 /// What was last seen with unsaved text, and how it turned out.
 struct Live {
     /// The typeset result.
@@ -390,6 +399,11 @@ impl Session {
         }
     }
 
+    /// Goes on with this session if it builds the same, otherwise [resumes](Self::resume).
+    pub fn go_on(session: Option<Self>, job: Job) -> Self {
+        session.filter(|session| session.job == job).unwrap_or_else(|| Self::resume(job))
+    }
+
     /// What is being built.
     pub fn job(&self) -> &Job {
         &self.job
@@ -416,6 +430,14 @@ impl Session {
         rc::blocks(&self.job)
     }
 
+    /// Why unsaved text can't be typeset; `None` if it can.
+    pub fn refuses(&self) -> Option<Refusal> {
+        if !self.is_plain() {
+            return Some(Refusal::Settings(self.blocks().flatten()));
+        }
+        self.is_new().then_some(Refusal::First)
+    }
+
     /// Chooses which engines stand by from now on. Those no longer wanted end at once.
     pub fn keep(&mut self, keep: Keep) {
         if !keep.near {
@@ -435,6 +457,14 @@ impl Session {
     /// Everything to be prepared ahead of time is ready, apart from the [spare](Keep::saving) one.
     pub fn is_ready(&self) -> bool {
         !self.start.iter().chain(self.deep.iter().map(|(slot, _)| slot)).any(Slot::preparing)
+    }
+
+    /// Waits until it [is ready](Self::is_ready) or cancelled. Take the unsaved text only after this, so that anything
+    /// typed in the meantime is typeset too.
+    pub fn wait_ready(&self, cancel: &Cancel) {
+        while !self.is_ready() && !cancel.cancelled() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Waits until everything to be prepared ahead of time is ready. For tests and benchmarks.

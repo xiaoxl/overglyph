@@ -24,6 +24,7 @@ use overglyph_core::settings::{Interface, Key, Look, Settings};
 use overglyph_core::{comment, complete, folder, outline};
 use overglyph_tex::log::Level;
 use overglyph_tex::quicktex::Evidence;
+use overglyph_tex::quicktex::queue::Queue;
 use overglyph_tex::synctex::SyncTex;
 use overglyph_tex::target;
 
@@ -77,18 +78,6 @@ enum BuildState {
     Failed,
 }
 
-/// What the build side is doing. It does one thing at a time; saving and typing only say "it changed again".
-#[derive(Clone, Copy, PartialEq)]
-enum Work {
-    Idle,
-    /// Building what is saved.
-    Build,
-    /// Typesetting unsaved LaTeX. `fresh`: what is being typeset is exactly the current text.
-    Live {
-        fresh: bool,
-    },
-}
-
 /// How long the last build took.
 struct Spent {
     time: Duration,
@@ -98,8 +87,8 @@ struct Spent {
     old: bool,
     /// Why it was a full build.
     why: Option<overglyph_tex::quicktex::Why>,
-    /// The machine is busy and much slower than usual.
-    slow: Option<wait::Slow>,
+    /// The machine is busy and much slower than usual: how long it usually takes.
+    slow: Option<Duration>,
     /// The code in the Quarto document was not run.
     reused: bool,
 }
@@ -176,32 +165,19 @@ pub struct Workspace {
     /// Which part of which tab was last marked in the preview.
     selected_source: Option<(EntityId, std::ops::Range<usize>)>,
     build: BuildState,
-    /// Cancels the most recent build.
-    cancel: Cancel,
+    /// What is being built and what comes next, for LaTeX as well as Quarto.
+    queue: Queue,
     build_task: Task<()>,
-    /// Saved again during a build, so build once more when it finishes.
-    build_again: bool,
-    /// Typed again while busy, so typeset the unsaved text once more.
-    write_again: bool,
-    /// What is being done, and the sequence number of that work.
-    work: Work,
-    turn: usize,
     /// How long the last build took.
     spent: Option<Spent>,
     /// The half-written place that kept the PDF from being updated.
     held: Option<overglyph_tex::quicktex::Held>,
     /// Why there is no live build while typing.
     blocked: Option<build::Blocked>,
-    /// Main files that have been built once on the user's behalf.
-    begun: HashSet<PathBuf>,
     /// Quarto documents whose PDF can only be updated after saving.
     saved_only: HashSet<PathBuf>,
-    /// The user is waiting for the result, so the build gets a slightly higher priority.
-    hurry: Option<host::urgency::Hurry>,
-    /// How long the current work has taken, and whether the machine is busy.
-    wait: wait::Wait,
-    /// How long an update usually takes for each main file.
-    usual: HashMap<PathBuf, Duration>,
+    /// Looks at how busy the machine is during the current work.
+    watching_load: Task<()>,
     /// Waits for typing to pause.
     pause: Task<()>,
     /// The last LaTeX document built, holding the engine standing by for the next build.
@@ -356,20 +332,13 @@ impl Workspace {
             scrolled: None,
             selected_source: None,
             build: BuildState::Idle,
-            cancel: Cancel::default(),
+            queue: Queue::default(),
             build_task: Task::ready(()),
-            build_again: false,
-            write_again: false,
-            work: Work::Idle,
-            turn: 0,
             spent: None,
             held: None,
             blocked: None,
-            begun: HashSet::new(),
             saved_only: HashSet::new(),
-            hurry: None,
-            wait: wait::Wait::default(),
-            usual: HashMap::new(),
+            watching_load: Task::ready(()),
             pause: Task::ready(()),
             latex: None,
             typesetter: None,
@@ -521,8 +490,7 @@ impl Workspace {
         self.main = project.main.clone();
         self.entry = project.entry.clone();
         self.mains = vec![];
-        self.cancel.cancel();
-        (self.build_again, self.write_again) = (false, false);
+        self.queue.stop();
         self.build = BuildState::Idle;
         (self.spent, self.held, self.blocked) = (None, None, None);
         self.trust_explained = false;
@@ -1825,7 +1793,7 @@ impl Workspace {
         };
         let bar = match self.wait_label() {
             Some(label) => {
-                let tip = fill(t(Msg::StatusWaitTip), &[("cpu", &format!("{:.0}", self.wait.cpu))]);
+                let tip = fill(t(Msg::StatusWaitTip), &[("cpu", &format!("{:.0}", self.queue.cpu()))]);
                 let tip = if cfg!(windows) { format!("{tip}\n{}", t(Msg::StatusBusyAdvice)) } else { tip };
                 let label = Button::new("latex-wait").ghost().xsmall().label(label).tooltip(tip);
                 bar.left(label.on_click(|_, window, cx| window.dispatch_action(Box::new(Save), cx)))
@@ -1989,7 +1957,7 @@ impl Spent {
         let label = fill(t(Msg::StatusSpent), &[("what", &t(what)), ("time", &format!("{time:.1}"))]);
         let label = match &self.slow {
             Some(slow) => {
-                let usual = format!("{:.1}", slow.usual.as_secs_f64());
+                let usual = format!("{:.1}", slow.as_secs_f64());
                 fill(t(Msg::StatusSlow), &[("label", &label), ("usual", &usual)])
             }
             None => label,
@@ -2061,13 +2029,6 @@ fn focus_in_other_window(path: &Path, window: &Window, cx: &mut App) -> bool {
         });
     });
     true
-}
-
-impl Drop for Workspace {
-    /// The window is closed; don't let the build keep running in the background.
-    fn drop(&mut self) {
-        self.cancel.cancel();
-    }
 }
 
 impl Focusable for Workspace {
