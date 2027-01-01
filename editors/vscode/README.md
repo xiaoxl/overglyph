@@ -18,6 +18,8 @@ The status bar shows how long it took, and when you point at it, why something w
 - **From the text to the PDF:** lines you select stay marked in the PDF. `Ctrl+Alt+J` shows the line with the cursor.
 - **From the PDF to the text:** double-click or `Ctrl`+click a place to open the file there. Drag over text to mark its lines in the source; `Ctrl+C` copies it.
 - **Looking around:** `Ctrl`+wheel zooms, the left and right arrow keys turn the page, and `0` fits the width again. Buttons appear while the mouse moves.
+- **Searching and contents:** `Ctrl+F` searches the PDF, `Enter` and `Shift+Enter` go to the next and previous match. `☰` opens the table of contents if the PDF has one (with `hyperref`, for example).
+- **Dark pages:** in a dark theme the pages are dark too, and photos stay as they are. `☾` turns this off.
 
 While you type, the PDF follows the place where you are writing, until you scroll it yourself.
 

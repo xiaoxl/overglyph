@@ -85,6 +85,7 @@ class Builder implements vscode.Disposable {
             command("stop", () => this.server?.say({ stop: {} })),
             command("view", () => this.view()),
             command("showInPdf", () => this.showInPdf()),
+            command("findInPdf", () => this.pdfs.search()),
             command("report", () => this.start()?.say({ report: {} })),
             command("menu", () => this.menu()),
         ];

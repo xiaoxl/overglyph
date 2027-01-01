@@ -4,6 +4,10 @@
 export type ToView =
     /** A new version of the PDF. */
     | { open: { version: number; pdf: Uint8Array<ArrayBuffer>; sync: Uint8Array<ArrayBuffer> | null } }
+    /** Open the search bar. VS Code gives keys to the editor too, so this one has to come from there. */
+    | { search: object }
+    /** Whether pages are dark in a dark theme. */
+    | { dark: boolean }
     /** Mark what these source lines became, and bring it into view if `show`. Without files, nothing is marked any more. */
     | { mark: { files: number[]; from: number; to: number; show: boolean } }
     /** Mark and show the place nearest to this line. */
@@ -20,6 +24,8 @@ export type FromView =
     /** The source lines of what is selected in the PDF. */
     | { selected: { file: number; line: number }[] }
     | { link: string }
+    /** The user wants the pages dark, or not. */
+    | { dark: boolean }
     /** What can be seen now; for the log and the tests. */
     | { shown: Shown }
     | { failed: string };
@@ -34,6 +40,7 @@ export interface Shown {
     /** Marked boxes: page, left, top, width and height in points. */
     marks: number[];
     zoom: number | null;
+    dark: boolean;
     /** From getting the PDF until the visible pages were drawn. */
     milliseconds: number;
 }

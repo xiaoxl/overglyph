@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use foliosync::synctex::{Spot, SyncTex};
-use foliosync::text::{PageText, Target};
-use foliosync::{Drag, Order, Painter, Part, Pdf, Want};
+use foliosync::text::{Entry, PageText, Target};
+use foliosync::{Drag, Order, Painter, Paper, Part, Pdf, Want};
 use wasm_bindgen::prelude::*;
 
 /// An open PDF and its source mapping.
@@ -22,6 +22,7 @@ pub struct Preview {
     files: Vec<PathBuf>,
     texts: HashMap<usize, PageText>,
     drag: Option<Drag>,
+    paper: Option<Paper>,
 }
 
 /// A drawn page or part of one.
@@ -48,6 +49,28 @@ pub struct Selection {
     pub files: Vec<u32>,
     /// The source lines, counting from 1.
     pub lines: Vec<u32>,
+}
+
+/// What was found on a page.
+#[wasm_bindgen(getter_with_clone)]
+pub struct Matches {
+    /// The boxes of all of them, one match after the other.
+    pub areas: Vec<f32>,
+    /// How many boxes each match has: more than one if it goes over the end of a line.
+    pub counts: Vec<u32>,
+}
+
+/// The outline that is in the PDF, as one list for each field.
+#[wasm_bindgen(getter_with_clone)]
+pub struct Outline {
+    /// The titles.
+    pub titles: Vec<String>,
+    /// Their levels, from 0.
+    pub levels: Vec<u8>,
+    /// The pages, from 0; a number that no page has if a title doesn't point anywhere in this PDF.
+    pub pages: Vec<u32>,
+    /// The distances from the top of the page, in points.
+    pub tops: Vec<f32>,
 }
 
 /// A place in the source.
@@ -78,7 +101,7 @@ impl Preview {
         let pdf = Pdf::new(bytes).map_err(|e| format!("{e:?}"))?;
         // Given back with the whole instance, see above
         let painter = Painter::new(Box::leak(Box::new(pdf)));
-        Ok(Preview { painter, sync: SyncTex::default(), files: vec![], texts: HashMap::new(), drag: None })
+        Ok(Preview { painter, sync: SyncTex::default(), files: vec![], texts: HashMap::new(), drag: None, paper: None })
     }
 
     /// The width and height of each page, in points, one after the other.
@@ -88,12 +111,43 @@ impl Preview {
 
     /// Draws a page so that it is `width` pixels wide.
     pub fn paint(&mut self, page: usize, width: u32) -> Option<Picture> {
-        self.draw(Want { page, width, part: None, paper: None })
+        self.draw(Want { page, width, part: None, paper: self.paper })
     }
 
     /// Draws part of a page that would be `whole` pixels wide.
     pub fn paint_part(&mut self, page: usize, whole: u32, x: u32, y: u32, width: u32, height: u32) -> Option<Picture> {
-        self.draw(Want { page, width: whole, part: Some(Part { x, y, width, height }), paper: None })
+        self.draw(Want { page, width: whole, part: Some(Part { x, y, width, height }), paper: self.paper })
+    }
+
+    /// From now on, pages are dark with this color (red, green, blue) as the paper, or with no color as they are.
+    pub fn set_paper(&mut self, color: &[u8]) {
+        self.paper = match *color {
+            [red, green, blue] => Some([blue, green, red]),
+            _ => None,
+        };
+    }
+
+    /// Finds text on a page.
+    pub fn find(&mut self, page: usize, query: &str) -> Matches {
+        let text = self.text(page);
+        let found: Vec<_> = text.find(query).into_iter().map(|range| text.areas(range)).collect();
+        let counts = found.iter().map(|areas| areas.len() as u32).collect();
+        Matches { areas: found.iter().flatten().flat_map(|a| [page as f32, a.x, a.y, a.w, a.h]).collect(), counts }
+    }
+
+    /// The outline that is in the PDF.
+    pub fn outline(&mut self) -> Outline {
+        let all = self.painter.outline();
+        let place = |entry: &Entry| match entry.target {
+            Some(Target::Page(page, y)) => Some((page as u32, y)),
+            _ => None,
+        };
+        Outline {
+            levels: all.iter().map(|entry| entry.level).collect(),
+            pages: all.iter().map(|entry| place(entry).map_or(u32::MAX, |(page, _)| page)).collect(),
+            tops: all.iter().map(|entry| place(entry).map_or(0., |(_, y)| y)).collect(),
+            titles: all.into_iter().map(|entry| entry.title).collect(),
+        }
     }
 
     fn draw(&mut self, want: Want) -> Option<Picture> {
@@ -224,6 +278,13 @@ g1,5:1315635,3289088
         assert!(preview.paint(7, 400).is_none());
         let part = preview.paint_part(0, 400, 150, 0, 100, 50).unwrap();
         assert_eq!((part.width, part.pixels[0], part.pixels[99 * 4 + 1]), (100, 255, 255));
+
+        preview.set_paper(&[30, 31, 32]);
+        assert_eq!(preview.paint(0, 400).unwrap().pixels[300 * 4..][..4], [30, 31, 32, 255]);
+        preview.set_paper(&[]);
+        assert_eq!(preview.paint(0, 400).unwrap().pixels[300 * 4..][..4], [255; 4]);
+        assert_eq!(preview.find(0, "x").counts, []);
+        assert!(preview.outline().titles.is_empty());
 
         let files = preview.read_sync(SYNC.as_bytes()).unwrap();
         let number = |name: &str| files.iter().position(|file| file == name).unwrap() as u32;

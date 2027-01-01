@@ -4,6 +4,9 @@ interface Preview {
     pages(): Float32Array;
     paint(page: number, width: number): Picture | undefined;
     paint_part(page: number, whole: number, x: number, y: number, width: number, height: number): Picture | undefined;
+    set_paper(color: Uint8Array): void;
+    find(page: number, query: string): { areas: Float32Array; counts: Uint32Array; free(): void };
+    outline(): { titles: string[]; levels: Uint8Array; pages: Uint32Array; tops: Float32Array; free(): void };
     read_sync(data: Uint8Array): string[];
     lines(files: Uint32Array, from: number, to: number): Float32Array;
     writing(files: Uint32Array, line: number, part: number): Float32Array;
@@ -47,6 +50,17 @@ const calls = {
     paint: (page: number, width: number) => picture(preview.paint(page, width)),
     part: (page: number, whole: number, x: number, y: number, width: number, height: number) =>
         picture(preview.paint_part(page, whole, x, y, width, height)),
+    paper: (color: number[]) => preview.set_paper(Uint8Array.from(color)),
+    /** For each match its boxes. */
+    find: (page: number, query: string) =>
+        plain(preview.find(page, query), ({ areas, counts }) => {
+            const flat = [...areas];
+            return Array.from(counts, (count) => flat.splice(0, count * 5));
+        }),
+    outline: () =>
+        plain(preview.outline(), ({ titles, levels, pages, tops }) =>
+            titles.map((title, i) => ({ title, level: levels[i]!, page: pages[i]!, y: tops[i]! })),
+        ),
     readSync: (data: Uint8Array) => preview.read_sync(data),
     lines: (files: number[], from: number, to: number) => [...preview.lines(Uint32Array.from(files), from, to)],
     writing: (files: number[], line: number, part: number) => [...preview.writing(Uint32Array.from(files), line, part)],

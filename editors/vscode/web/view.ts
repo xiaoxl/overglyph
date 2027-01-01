@@ -91,10 +91,10 @@ const prepare = () => (spare ??= ready.then(({ url, module }) => new Engine(url,
 
 class Page {
     readonly div = document.createElement("div");
-    /** The picture of the whole page: how wide it was asked for, and of which version. */
-    whole: { canvas: HTMLCanvasElement; width: number; version: number } | undefined;
+    /** The picture of the whole page: how wide it was asked for, and in which round. */
+    whole: { canvas: HTMLCanvasElement; width: number; round: number } | undefined;
     /** What is visible of a page that is too large. */
-    detail: { canvas: HTMLCanvasElement; want: Part; version: number } | undefined;
+    detail: { canvas: HTMLCanvasElement; want: Part; round: number } | undefined;
     /** Could not be drawn. */
     broken = 0;
 
@@ -134,6 +134,8 @@ interface Part {
 
 let engine: Engine | undefined;
 let version = 0;
+/** Changes whenever all pages have to be drawn again. */
+let round = 0;
 /** The newest version that arrived; the one shown may be older. */
 let newest = 0;
 let pages: Page[] = [];
@@ -249,16 +251,16 @@ function missing(): ((engine: Engine) => Promise<void>) | undefined {
     const order = (page: Page) => (seen(page) ? 0 : 1000) + Math.abs(page.number - now);
     near.sort((a, b) => order(a) - order(b));
     for (const page of near) {
-        if (page.broken === version) {
+        if (page.broken === round) {
             continue;
         }
         const most = Math.floor(Math.sqrt((WHOLE * page.w) / Math.max(1, page.h)));
         const width = Math.min(page.full(), most);
-        if (page.whole?.version !== version || page.whole.width !== width) {
+        if (page.whole?.round !== round || page.whole.width !== width) {
             return (engine) => drawWhole(engine, page, width);
         }
         const part = seen(page) && width < page.full() ? partOf(page) : undefined;
-        if (part && (page.detail?.want !== part || page.detail.version !== version)) {
+        if (part && (page.detail?.want !== part || page.detail.round !== round)) {
             return (engine) => drawPart(engine, page, part);
         }
         if (!part) {
@@ -309,17 +311,17 @@ function toCanvas({ width, height, pixels }: Picture, kind: string): HTMLCanvasE
 }
 
 async function picture(engine: Engine, page: Page, call: string, args: number[]): Promise<Picture | undefined> {
-    const mine = version;
+    const mine = round;
     try {
         const found = await engine.ask<Picture | null>(call, args);
         if (found) {
-            return mine === version ? found : undefined;
+            return mine === round ? found : undefined;
         }
     } catch (error) {
         say({ failed: `page ${page.number + 1}: ${error}` });
         if ((error as { dead?: boolean }).dead && bytes) {
             // The others can still be drawn
-            page.broken = version;
+            page.broken = round;
             await revive();
             return undefined;
         }
@@ -329,18 +331,18 @@ async function picture(engine: Engine, page: Page, call: string, args: number[])
 }
 
 async function drawWhole(engine: Engine, page: Page, width: number): Promise<void> {
-    const mine = version;
+    const mine = round;
     const found = await picture(engine, page, "paint", [page.number, width]);
     if (found) {
         const canvas = toCanvas(found, "whole");
         page.whole?.canvas.remove();
         page.div.prepend(canvas);
-        page.whole = { canvas, width, version: mine };
+        page.whole = { canvas, width, round: mine };
     }
 }
 
 async function drawPart(engine: Engine, page: Page, want: Part): Promise<void> {
-    const mine = version;
+    const mine = round;
     const { whole, x, y, width, height } = want;
     const found = await picture(engine, page, "part", [page.number, whole, x, y, width, height]);
     if (found) {
@@ -352,20 +354,20 @@ async function drawPart(engine: Engine, page: Page, want: Part): Promise<void> {
         canvas.style.height = `calc(${share(height)})`;
         page.detail?.canvas.remove();
         page.whole?.canvas.after(canvas);
-        page.detail = { canvas, want, version: mine };
+        page.detail = { canvas, want, round: mine };
     }
 }
 
 function tell(): void {
     const [from, to] = visible();
-    const drawn = pages.slice(from, to + 1).filter((page) => page.whole?.version === version);
+    const drawn = pages.slice(from, to + 1).filter((page) => page.whole?.round === round);
     if (drawn.length > 0 && arrived > 0) {
         took = performance.now() - arrived;
         arrived = 0;
     }
     const numbers = drawn.map((page) => page.number);
-    const shown = { version, pages: pages.length, page: middle(), drawn: numbers, marks, zoom, milliseconds: took };
-    say({ shown });
+    const pictures = { drawn: numbers, marks, zoom, dark: paper.length > 0, milliseconds: took };
+    say({ shown: { version, pages: pages.length, page: middle(), ...pictures } });
 }
 
 // Opening
@@ -379,7 +381,9 @@ async function take(pdf: Uint8Array<ArrayBuffer>): Promise<{ engine: Engine; siz
     spare = undefined;
     try {
         const copy = pdf.slice();
-        return { engine, sizes: await engine.ask<number[]>("open", [copy], [copy.buffer]) };
+        const sizes = await engine.ask<number[]>("open", [copy], [copy.buffer]);
+        void engine.ask("paper", [paper]);
+        return { engine, sizes };
     } catch (error) {
         engine.end();
         throw error;
@@ -409,6 +413,7 @@ async function open(message: { version: number; pdf: Uint8Array<ArrayBuffer>; sy
     engine?.end();
     ({ engine } = found);
     ({ version, pdf: bytes, sync } = message);
+    round++;
     arrived = start;
     const { sizes } = found;
     const first = pages.length === 0;
@@ -432,6 +437,7 @@ async function open(message: { version: number; pdf: Uint8Array<ArrayBuffer>; sy
     select([], "");
     draw();
     await readSync();
+    await Promise.all([find(false), readOutline()]);
 }
 
 async function readSync(): Promise<void> {
@@ -462,6 +468,133 @@ async function revive(): Promise<void> {
     setTimeout(draw);
     await readSync();
 }
+
+// Dark pages
+
+/** The color of the paper (red, green, blue), or empty if pages are shown as they are. */
+let paper: number[] = [];
+let wantDark = false;
+
+function colors(): void {
+    const dark = /vscode-(dark|high-contrast)(?!-light)/.test(document.body.className);
+    byId("dark").hidden = !dark;
+    byId("dark").classList.toggle("on", wantDark);
+    const canvas = document.createElement("canvas").getContext("2d")!;
+    // This way the browser reads the color, however it is written
+    canvas.fillStyle = getComputedStyle(document.body).getPropertyValue("--vscode-editor-background") || "#1e1e1e";
+    canvas.fillRect(0, 0, 1, 1);
+    const now = dark && wantDark ? [...canvas.getImageData(0, 0, 1, 1).data.slice(0, 3)] : [];
+    if (String(now) === String(paper)) {
+        return;
+    }
+    paper = now;
+    holder.classList.toggle("dark", paper.length > 0);
+    holder.style.setProperty("--paper", paper.length > 0 ? `rgb(${paper.join()})` : "white");
+    round++;
+    void engine?.ask("paper", [paper]);
+    draw();
+}
+
+new MutationObserver(colors).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+byId("dark").addEventListener("click", () => say({ dark: !wantDark }));
+
+// The outline
+
+async function readOutline(): Promise<void> {
+    type Entry = { title: string; level: number; page: number; y: number };
+    const entries = (await engine?.ask<Entry[]>("outline", [])) ?? [];
+    const rows = entries.map(({ title, level, page, y }) => {
+        const row = document.createElement("button");
+        row.textContent = title;
+        row.title = title;
+        row.style.paddingLeft = `${8 + level * 14}px`;
+        row.addEventListener("click", () => goTo(page, y));
+        return row;
+    });
+    byId("outline").replaceChildren(...rows);
+    byId("contents").hidden = rows.length === 0;
+    if (rows.length === 0) {
+        byId("outline").hidden = true;
+    }
+}
+
+function goTo(page: number, y: number): void {
+    if (pages[page]) {
+        scroller.scrollTop = pages[page]!.div.offsetTop + y * scale - GAP;
+    }
+}
+
+byId("contents").addEventListener("click", () => {
+    const outline = byId("outline");
+    outline.hidden = !outline.hidden;
+});
+
+// Searching
+
+const query = byId("query") as HTMLInputElement;
+/** The boxes of each match, in the order of the pages. */
+let matches: number[][] = [];
+let match = 0;
+let searching = 0;
+
+/** Searches page by page. Goes to the first match from here on if `go`, otherwise stays at the same one. */
+async function find(go: boolean): Promise<void> {
+    const mine = ++searching;
+    const text = byId("search").hidden ? "" : query.value;
+    const from = middle();
+    const found: number[][] = [];
+    const asking = engine;
+    for (let i = 0; text && i < pages.length && asking; i++) {
+        found.push(...(await asking.ask<number[][]>("find", [i, text])));
+        if (mine !== searching || asking !== engine) {
+            return;
+        }
+    }
+    matches = found;
+    if (go) {
+        match = Math.max(0, found.findIndex((boxes) => boxes[0]! >= from));
+    }
+    match = Math.min(match, Math.max(0, found.length - 1));
+    showMatches(go);
+}
+
+function showMatches(go: boolean): void {
+    boxes("match", matches.flat());
+    boxes("here", matches[match] ?? []);
+    byId("count").textContent = query.value ? `${matches.length > 0 ? match + 1 : 0} / ${matches.length}` : "";
+    if (go && matches[match]) {
+        reveal(matches[match]!);
+    }
+}
+
+function nextMatch(by: 1 | -1): void {
+    if (matches.length > 0) {
+        match = (match + by + matches.length) % matches.length;
+        showMatches(true);
+    }
+}
+
+function openSearch(open: boolean): void {
+    byId("search").hidden = !open;
+    if (open) {
+        query.select();
+        query.focus();
+    } else {
+        scroller.focus();
+    }
+    void find(open);
+}
+
+query.addEventListener("input", () => void find(true));
+query.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+        nextMatch(event.shiftKey ? -1 : 1);
+    }
+});
+byId("find").addEventListener("click", () => openSearch(!!byId("search").hidden));
+byId("before").addEventListener("click", () => nextMatch(-1));
+byId("after").addEventListener("click", () => nextMatch(1));
+byId("close").addEventListener("click", () => openSearch(false));
 
 // Marks
 
@@ -535,6 +668,11 @@ async function follow(files: number[], line: number, part: number): Promise<void
 window.addEventListener("message", ({ data }: MessageEvent<ToView>) => {
     if ("open" in data) {
         void open(data.open);
+    } else if ("search" in data) {
+        openSearch(true);
+    } else if ("dark" in data) {
+        wantDark = data.dark;
+        colors();
     } else if ("mark" in data) {
         const { files, from, to, show } = data.mark;
         if (files.length > 0) {
@@ -645,8 +783,8 @@ window.addEventListener("mouseup", (event) => {
     void engine.ask<{ url?: string; page: number; y: number } | null>("link", at).then((link) => {
         if (link?.url) {
             say({ link: link.url });
-        } else if (link && pages[link.page]) {
-            scroller.scrollTop = pages[link.page]!.div.offsetTop + link.y * scale - GAP;
+        } else if (link) {
+            goTo(link.page, link.y);
         }
     });
 });
@@ -685,7 +823,11 @@ scroller.addEventListener(
 new ResizeObserver(() => pages.length > 0 && keeping(0, 0, arrange)).observe(scroller);
 
 window.addEventListener("keydown", (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) {
+    if (event.key === "Escape") {
+        byId("outline").hidden = true;
+        openSearch(false);
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey || event.target === query) {
         return;
     }
     const keys: Record<string, () => void> = {
@@ -717,6 +859,6 @@ function wake(): void {
     sleeping = window.setTimeout(() => byId("bar").classList.remove("awake"), 1500);
 }
 
-window.addEventListener("focus", () => scroller.focus());
+window.addEventListener("focus", () => document.activeElement === document.body && scroller.focus());
 void prepare();
 say({ ready: {} });

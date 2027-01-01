@@ -177,7 +177,7 @@ Overglyph 也用同一个调度层，所以两边行为一致。
 
 网页里不能开线程，所以画页面的部分分成了不用线程的 `Painter`，Overglyph 的 `Document` 也用它。
 
-做成的样子：`crates/foliosync-web` 是 WebAssembly 接口；`editors/vscode/web/` 是网页，`worker.ts` 在后台线程里画页面、查位置，每个版本的 PDF 一个，下一个提前备好；`src/pdf.ts` 在插件里读文件、对应编辑器。选中、跳转、打字后更新、缩放、翻页都做了；还没有搜索、目录和深色页面。
+做成的样子：`crates/foliosync-web` 是 WebAssembly 接口；`editors/vscode/web/` 是网页，`worker.ts` 在后台线程里画页面、查位置，每个版本的 PDF 一个，下一个提前备好；`src/pdf.ts` 在插件里读文件、对应编辑器。选中、跳转、打字后更新、缩放、翻页、搜索、目录和深色页面都做了。Ctrl+F 由插件声明，不在网页里处理：VS Code 会把网页收到的按键再交给代码编辑器，两边会同时打开查找。
 
 ### 和 Quarto 插件配合
 

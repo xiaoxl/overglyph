@@ -66,6 +66,11 @@
         "category": "QuickTeX"
       },
       {
+        "command": "quicktex.findInPdf",
+        "title": "%command.findInPdf%",
+        "category": "QuickTeX"
+      },
+      {
         "command": "quicktex.report",
         "title": "%command.report%",
         "category": "QuickTeX"
@@ -81,6 +86,10 @@
         {
           "command": "quicktex.showInPdf",
           "when": "quicktex.pdfOpen"
+        },
+        {
+          "command": "quicktex.findInPdf",
+          "when": "activeCustomEditorId == 'quicktex.pdf'"
         }
       ]
     },
@@ -95,6 +104,12 @@
         "command": "quicktex.showInPdf",
         "key": "shift+alt+j",
         "when": "editorTextFocus && quicktex.pdfOpen && quicktex.workshop"
+      },
+      {
+        "command": "quicktex.findInPdf",
+        "key": "ctrl+f",
+        "mac": "cmd+f",
+        "when": "activeCustomEditorId == 'quicktex.pdf'"
       }
     ],
     "customEditors": [
@@ -144,6 +159,12 @@
           "order": 3,
           "markdownDescription": "%setting.pdfWindow%"
         },
+        "quicktex.darkPages": {
+          "type": "boolean",
+          "default": true,
+          "order": 4,
+          "description": "%setting.darkPages%"
+        },
         "quicktex.engine": {
           "type": "string",
           "enum": [
@@ -152,38 +173,38 @@
             "xelatex"
           ],
           "default": "pdflatex",
-          "order": 4,
+          "order": 5,
           "markdownDescription": "%setting.engine%"
         },
         "quicktex.mainFile": {
           "type": "string",
           "default": "",
           "scope": "resource",
-          "order": 5,
+          "order": 6,
           "markdownDescription": "%setting.mainFile%"
         },
         "quicktex.outDir": {
           "type": "string",
           "default": "",
-          "order": 6,
+          "order": 7,
           "markdownDescription": "%setting.outDir%"
         },
         "quicktex.standby": {
           "type": "boolean",
           "default": true,
-          "order": 7,
+          "order": 8,
           "markdownDescription": "%setting.standby%"
         },
         "quicktex.standbyEdit": {
           "type": "boolean",
           "default": true,
-          "order": 8,
+          "order": 9,
           "markdownDescription": "%setting.standbyEdit%"
         },
         "quicktex.standbySave": {
           "type": "boolean",
           "default": true,
-          "order": 9,
+          "order": 10,
           "markdownDescription": "%setting.standbySave%"
         },
         "quicktex.standbyMinutes": {
@@ -191,21 +212,21 @@
           "minimum": 1,
           "maximum": 1440,
           "default": 10,
-          "order": 10,
+          "order": 11,
           "markdownDescription": "%setting.standbyMinutes%"
         },
         "quicktex.texFolder": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "order": 11,
+          "order": 12,
           "markdownDescription": "%setting.texFolder%"
         },
         "quicktex.program": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "order": 12,
+          "order": 13,
           "markdownDescription": "%setting.program%"
         }
       }

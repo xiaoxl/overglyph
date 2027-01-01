@@ -52,6 +52,11 @@ export class Pdfs implements vscode.CustomReadonlyEditorProvider, vscode.Disposa
             vscode.window.registerCustomEditorProvider(VIEWER, this, options),
             vscode.window.onDidChangeTextEditorSelection((change) => this.moved(change)),
             vscode.workspace.onDidChangeTextDocument((change) => this.typed(change)),
+            vscode.workspace.onDidChangeConfiguration((change) => {
+                if (change.affectsConfiguration("quicktex.darkPages")) {
+                    this.views.forEach((view) => view.say({ dark: this.dark() }));
+                }
+            }),
         ];
     }
 
@@ -74,8 +79,18 @@ export class Pdfs implements vscode.CustomReadonlyEditorProvider, vscode.Disposa
         });
     }
 
+    /** Whether pages are dark in a dark theme. */
+    dark(): boolean {
+        return vscode.workspace.getConfiguration("quicktex").get("darkPages", true);
+    }
+
     private count(): void {
         void vscode.commands.executeCommand("setContext", "quicktex.pdfOpen", this.views.size > 0);
+    }
+
+    /** Opens the search bar of the window that is being used. */
+    search(): void {
+        [...this.views].find((view) => view.panel.active)?.say({ search: {} });
     }
 
     /** What the windows show, for the tests. */
@@ -263,6 +278,7 @@ class View {
         if ("ready" in message) {
             // Also when VS Code made the window again, for example after moving it
             this.stamp = "";
+            this.say({ dark: this.all.dark() });
             void this.load();
         } else if ("files" in message) {
             if (message.files.version === this.version) {
@@ -289,6 +305,9 @@ class View {
             if (["http", "https", "mailto"].includes(link.scheme)) {
                 void vscode.env.openExternal(link);
             }
+        } else if ("dark" in message) {
+            const settings = vscode.workspace.getConfiguration("quicktex");
+            void settings.update("darkPages", message.dark, vscode.ConfigurationTarget.Global);
         } else if ("shown" in message) {
             this.shown = message.shown;
             const { marks, ...rest } = message.shown;
@@ -323,9 +342,16 @@ class View {
 <body>
 <div id="scroller" tabindex="0"><div id="pages"></div></div>
 <div id="error" hidden></div>
+<div id="outline" hidden></div>
+<div id="search" hidden>
+<input id="query" type="text" spellcheck="false" placeholder="${t("Find")}" aria-label="${t("Find")}"><span id="count"></span>
+${button("before", "↑", t("Previous Match"))}${button("after", "↓", t("Next Match"))}${button("close", "×", t("Close"))}
+</div>
 <div id="bar">
+${button("contents", "☰", t("Contents"))}
 ${button("previous", "‹", t("Previous Page"))}<span id="page"></span>${button("next", "›", t("Next Page"))}
 ${button("smaller", "−", t("Zoom Out"))}${button("zoom", "", t("Fit to Width"))}${button("larger", "+", t("Zoom In"))}
+${button("find", "⌕", t("Find"))}${button("dark", "☾", t("Dark Pages"))}
 </div>
 <script type="module" src="${web("view.js")}"></script>
 </body>

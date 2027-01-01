@@ -6,6 +6,7 @@
   "command.stop": "停止编译",
   "command.view": "查看 PDF",
   "command.showInPdf": "在 PDF 里显示这一行",
+  "command.findInPdf": "在 PDF 里查找",
   "command.report": "显示最近做了什么、为什么",
   "command.menu": "显示所有操作",
   "setting.buildOnSave": "保存时编译。VS Code 自动保存的不算。",
@@ -22,5 +23,6 @@
   "setting.standbyMinutes": "引擎这么多分钟没用上就结束。",
   "setting.texFolder": "`latexmk`、`pdflatex` 等程序所在的文件夹。留空则在 `PATH` 里找。",
   "setting.program": "改用别处的 `quicktex` 程序，写完整路径。留空则用插件自带的。",
-  "viewer": "QuickTeX PDF"
+  "viewer": "QuickTeX PDF",
+  "setting.darkPages": "用深色主题时，我们自己的 PDF 窗口里页面也是深色。照片保持原样。"
 }

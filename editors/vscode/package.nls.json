@@ -6,6 +6,7 @@
   "command.stop": "Stop Building",
   "command.view": "View PDF",
   "command.showInPdf": "Show This Line in the PDF",
+  "command.findInPdf": "Find in PDF",
   "command.report": "Show What Was Done and Why",
   "command.menu": "Show All Actions",
   "setting.buildOnSave": "Build when you save. Files that VS Code saves by itself don't count.",
@@ -22,5 +23,6 @@
   "setting.standbyMinutes": "Engines end when they haven't been used for this many minutes.",
   "setting.texFolder": "The folder with `latexmk`, `pdflatex` and so on. If empty, they are looked for in `PATH`.",
   "setting.program": "The full path of another `quicktex` program to use instead of the one that comes with this extension.",
-  "viewer": "QuickTeX PDF"
+  "viewer": "QuickTeX PDF",
+  "setting.darkPages": "In a dark theme, make the pages dark in our own PDF window. Photos stay as they are."
 }
