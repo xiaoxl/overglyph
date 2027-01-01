@@ -335,33 +335,32 @@ impl Sketcher {
         let now_files = Now { files: files.clone(), guess, texts };
         let fits = |standby: &Standby| standby.fits(&self.job, &now_files);
         let plan = self.slot.as_ref().and_then(|slot| slot.look(true, fits));
-        let waiting = self.slot.take().filter(|_| plan.is_some()).and_then(Slot::take);
-        let (standby, plan) = match waiting.zip(plan) {
-            Some(found) => found,
-            None => {
-                // The first time a font is used, LuaLaTeX writes its own file about it while starting, which makes that
-                // engine look outdated. The next one only reads it
-                let mut found = None;
-                for _ in 0..2 {
-                    let standby = Standby::prepare(&self.job, &seen, None, files.clone(), cancel).map_err(failure)?;
-                    let Some(standby) = standby else { return Ok(Drawn::Unable) };
-                    found = standby.fits(&self.job, &now_files).map(|plan| (standby, plan));
-                    if found.is_some() {
-                        break;
-                    }
-                }
-                let Some((standby, plan)) = found else { return Ok(Drawn::Unable) };
-                (standby, plan)
+        let mut ready = self.slot.take().filter(|_| plan.is_some()).and_then(Slot::take).zip(plan);
+        let mut finished = Finished::Doubtful;
+        // The first time a font is used, LuaLaTeX writes its own file about it, either while starting or at the end,
+        // which makes that engine look outdated. The next one only reads it
+        for attempt in 0..3 {
+            if ready.is_none() {
+                let standby = Standby::prepare(&self.job, &seen, None, files.clone(), cancel).map_err(failure)?;
+                let Some(standby) = standby else { return Ok(Drawn::Unable) };
+                ready = standby.fits(&self.job, &now_files).map(|plan| (standby, plan));
             }
-        };
-        self.slot = self.rest.map(|rest| {
-            let (job, seen, given) = (self.job.clone(), seen.clone(), files.clone());
-            Slot::new(State::read(&stem, &files), None, (seen.clone(), files), rest, move |cancel| {
-                Standby::prepare(&job, &seen, None, given, cancel).ok().flatten()
-            })
-        });
-        let finished = standby.finish(plan, &now_files, &Others::default(), &|_| false, cancel);
-        let problems = match finished.map_err(failure)? {
+            let Some((standby, plan)) = ready.take() else { continue };
+            if attempt == 0 || self.slot.is_none() {
+                self.slot = self.rest.map(|rest| {
+                    let (job, seen, given) = (self.job.clone(), seen.clone(), files.clone());
+                    let look = (seen.clone(), files.clone());
+                    Slot::new(State::read(&stem, &files), None, look, rest, move |cancel| {
+                        Standby::prepare(&job, &seen, None, given, cancel).ok().flatten()
+                    })
+                });
+            }
+            finished = standby.finish(plan, &now_files, &Others::default(), &|_| false, cancel).map_err(failure)?;
+            if !matches!(finished, Finished::Doubtful) {
+                break;
+            }
+        }
+        let problems = match finished {
             Finished::Made(done) if done.output.ok && made.is_file() => {
                 self.last = Some(now);
                 return Ok(Drawn::Made(made));

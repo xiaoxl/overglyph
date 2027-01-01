@@ -1,5 +1,5 @@
 # Tries something out on real Windows; runs whenever this file changes. This time: the preview of
-# a single TikZ picture, and updating the program.
+# a single TikZ picture, and updating the program (third round).
 name: Try
 
 on:

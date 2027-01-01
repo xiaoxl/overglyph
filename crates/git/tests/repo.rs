@@ -335,7 +335,9 @@ fn clones() {
     let (url, to) = (from.root.to_string_lossy().into_owned(), dir.path().join("to 1"));
     std::fs::create_dir(&to).unwrap();
     let copy = clone(&url, &to, &cancel).unwrap();
-    assert_eq!((copy.root.clone(), read(&copy, "main.tex")), (to.join("paper"), read(&from, "main.tex")));
+    // Git for Windows may be set to change the line ends
+    let text = read(&copy, "main.tex").replace("\r\n", "\n");
+    assert_eq!((copy.root.clone(), text), (to.join("paper"), read(&from, "main.tex")));
     assert!(matches!(clone(&url, &to, &cancel), Err(Error::Exists(path)) if path == copy.root));
     assert!(copy.root.join("main.tex").exists());
     let wrong = dir.path().join("none/nothing");
