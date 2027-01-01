@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use host::process::Cancel;
 use overglyph_tex::log::{Level, Problem};
@@ -19,6 +19,7 @@ use overglyph_tex::quicktex::{Engine, Held, Session, Unsaved};
 use overglyph_tex::synctex::{Origin, SyncTex};
 
 use crate::cells::{self, Draft, Record};
+use crate::parts::Parts;
 use crate::{Failure, Hook, Order, Tool, Typesetter, Vars, engine, pdf, render};
 
 /// Why unsaved content cannot be typeset now.
@@ -126,14 +127,14 @@ impl Typesetter {
             if !same {
                 return Err(SAVE);
             }
-            let mut convert = |text| self.convert(input, to, vars, record.as_ref(), text, cancel);
+            let mut convert = |text: Option<&str>| self.convert(input, to, vars, record.as_ref(), text, cancel);
             let right = convert(None).map_err(|unmade| match unmade {
                 Unmade::Cancelled => Stop::Cancelled,
                 // The saved version already has errors
                 Unmade::Unfinished(..) | Unmade::Stale => SAVE,
                 Unmade::Unable => NEVER,
             })?;
-            let ours = match convert(Some(&old.text)) {
+            let ours = match convert(Some(&old.parts.text)) {
                 Err(Unmade::Cancelled) => return Err(Stop::Cancelled),
                 ours => ours.ok(),
             };
@@ -147,7 +148,7 @@ impl Typesetter {
             return Err(NEVER);
         }
 
-        let (engine, now) = match self.convert(input, to, vars, record.as_ref(), Some(&draft.text), cancel) {
+        let (engine, now) = match self.convert(input, to, vars, record.as_ref(), Some(&draft.parts.text), cancel) {
             Ok(captured) => captured,
             Err(Unmade::Cancelled) => return Err(Stop::Cancelled),
             Err(Unmade::Stale) => return Err(SAVE),
@@ -173,14 +174,14 @@ impl Typesetter {
         }
         let result = session.build_unsaved(HashMap::from([(tex.clone(), now.clone())]), cancel);
         self.session = Some(session);
-        let lines = || pdf::align(text, &now);
+        let lines = || pdf::align(&draft.parts.text, &now);
         let output = match result {
             Ok(Unsaved::Made(output)) => output,
             Ok(Unsaved::Same) => return Ok(Live::Same),
             Ok(Unsaved::Held(held)) => {
                 let held = held.and_then(|held| {
-                    let line = place(&lines(), held.line)?;
-                    Some(Held { file: input.to_owned(), line, ..held })
+                    let (file, line) = place(&draft.parts, &lines(), held.line)?;
+                    Some(Held { file, line, ..held })
                 });
                 return Ok(Live::Held(held));
             }
@@ -190,12 +191,13 @@ impl Typesetter {
         let pdf = output.pdf.ok_or(NEVER)?;
         engine::place(&pdf, made).map_err(|_| NEVER)?;
         let lines = lines();
-        let sync = pdf::sync_texts(&pdf, input, &tex, &lines);
+        let sync = pdf::sync_texts(&pdf, &draft.parts, &tex, &lines);
         let problems = output.problems.into_iter().filter(|problem| problem.level == Level::Error);
         let problems = problems.map(|problem| {
             let here = problem.file.as_ref().is_some_and(|file| file.file_name() == tex.file_name());
-            let line = problem.line.filter(|_| here).and_then(|line| place(&lines, line));
-            Problem { file: Some(input.to_owned()), line, ..problem }
+            let found = problem.line.filter(|_| here).and_then(|line| place(&draft.parts, &lines, line));
+            let (file, line) = found.map_or_else(|| (input.to_owned(), None), |(file, line)| (file, Some(line)));
+            Problem { file: Some(file), line, ..problem }
         });
         let problems = problems.collect();
         self.written = Some((text.to_owned(), now.into_bytes()));
@@ -283,10 +285,11 @@ fn unmade(problems: &[Problem], console: &str) -> Unmade {
     }
 }
 
-/// Returns which line of the `.qmd` this line of the `.tex` came from.
-fn place(lines: &[Origin], line: usize) -> Option<usize> {
+/// Returns which file and line this line of the `.tex` came from.
+fn place(parts: &Parts, lines: &[Origin], line: usize) -> Option<(PathBuf, usize)> {
     let origin = lines.get(line)?;
-    origin.lines.first().copied().or(origin.near).map(|line| line as usize)
+    let (part, line) = parts.origin(origin.lines.first().copied().or(origin.near)?)?;
+    Some((parts.file(part as usize)?.to_owned(), line as usize))
 }
 
 /// Returns the last changed line, counted from 1. Whatever cannot be parsed is most likely there.

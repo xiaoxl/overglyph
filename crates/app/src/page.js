@@ -16,12 +16,33 @@
     }
     return document.querySelector("[data-loc]") ? document : null;
   };
-  // Only accept those in the main text's file; an end at the start of the next line doesn't include that line.
-  const lines = (element) => {
-    const m = /^0:(\d+):\d+-(\d+):(\d+)$/.exec(element.getAttribute("data-loc"));
+  // First and last line and the file's number: 0 is the document itself. Included files have numbers that only mean
+  // something once the program has recognized them. An end at the start of the next line doesn't include that line.
+  const known = new Set([0]);
+  const place = (element) => {
+    const m = /^(\d+):(\d+):\d+-(\d+):(\d+)$/.exec(element.getAttribute("data-loc"));
     if (!m) return null;
-    const [from, to] = [+m[1], +m[2]];
-    return [from, +m[3] <= 1 && to > from ? to - 1 : to];
+    const [part, from, to] = [+m[1], +m[2], +m[3]];
+    return [from, +m[4] <= 1 && to > from ? to - 1 : to, part];
+  };
+  const lines = (element) => {
+    const at = place(element);
+    return at && known.has(at[2]) ? at : null;
+  };
+  // Shows the program some content from every included file.
+  let told = "[]";
+  const tell = (doc) => {
+    const samples = new Map();
+    for (const e of doc.querySelectorAll("[data-loc]")) {
+      const at = place(e);
+      if (!at || !at[2]) continue;
+      if (!samples.has(at[2])) samples.set(at[2], []);
+      const some = samples.get(at[2]);
+      const text = some.length < 4 ? e.textContent.trim().slice(0, 200) : "";
+      if (text || !some.length) some.push([at[2], at[0], at[1], text]);
+    }
+    const text = JSON.stringify([...samples.values()].flat());
+    if (text !== told) send("parts", (told = text));
   };
   // The innermost blocks, not the larger ones around them.
   const blocks = (doc, wanted) => {
@@ -54,8 +75,8 @@
       doc.head.append(style);
     }
     const found = blocks(doc, (e) => {
-      const [from, to] = lines(e);
-      return from <= marked[1] && to >= marked[0];
+      const [from, to, part] = lines(e);
+      return marked[0].includes(part) && from <= marked[2] && to >= marked[1];
     });
     for (const e of found) e.setAttribute(MARK, "");
     if (!show || !found.length) return;
@@ -64,17 +85,17 @@
     if (first.top < 0 || Math.min(last.bottom, first.top + height / 2) > height) scroll(doc, first.top - height / 4);
   };
 
-  // This source line is at the top of the editor.
-  const align = (line) => {
+  // This line of this file is at the top of the editor.
+  const align = (part, line) => {
     const doc = page();
     if (!doc) return;
-    const all = blocks(doc, () => true).map((e) => [lines(e)[0], e.getBoundingClientRect().top]);
+    const all = blocks(doc, (e) => lines(e)[2] === part).map((e) => [lines(e)[0], e.getBoundingClientRect().top]);
     all.sort((a, b) => a[0] - b[0]);
     const next = all.findIndex(([from]) => from > line);
     const [at, after] = [all[(next < 0 ? all.length : next) - 1], all[next]];
-    if (!at) return scroll(doc, -scroller(doc).scrollTop);
-    const part = after ? (line - at[0]) / (after[0] - at[0]) : 0;
-    scroll(doc, at[1] + (after ? (after[1] - at[1]) * part : 0) - 8);
+    if (!at) return scroll(doc, part && after ? after[1] - 8 : -scroller(doc).scrollTop);
+    const share = after ? (line - at[0]) / (after[0] - at[0]) : 0;
+    scroll(doc, at[1] + (after ? (after[1] - at[1]) * share : 0) - 8);
   };
 
   const listen = (doc) => {
@@ -104,11 +125,16 @@
       }).map(lines);
       if (!found.length) return;
       had = true;
-      send("select", Math.min(...found.map((l) => l[0])), Math.max(...found.map((l) => l[1])));
+      const parts = new Map();
+      for (const [from, to, part] of found) {
+        const old = parts.get(part) || [from, to];
+        parts.set(part, [Math.min(old[0], from), Math.max(old[1], to)]);
+      }
+      send("select", ...[...parts].flat(2));
     });
     const jump = (event) => {
       const at = event.target.closest && event.target.closest("[data-loc]");
-      if (at && lines(at)) send("jump", lines(at)[0]);
+      if (at && lines(at)) send("jump", lines(at)[2], lines(at)[0]);
     };
     doc.addEventListener("dblclick", jump);
     doc.addEventListener("click", (event) => (event.ctrlKey || event.metaKey) && jump(event));
@@ -120,15 +146,22 @@
         waiting = false;
         if (Date.now() < quiet) return;
         const seen = blocks(doc, (e) => e.getBoundingClientRect().bottom > 0);
-        if (seen.length) send("scroll", Math.min(...seen.map((e) => lines(e)[0])));
+        if (!seen.length) return;
+        // Of the file whose content is at the top; notes at the side and the like may come first
+        const all = seen.map(lines).filter((at) => at[2] === lines(seen[0])[2]);
+        send("scroll", all[0][2], Math.min(...all.map((at) => at[0])));
       }, 60);
     }, { passive: true, capture: true });
     // After the preview updates the elements are new; mark them again.
     let changed = 0;
     new MutationObserver(() => {
       clearTimeout(changed);
-      changed = setTimeout(() => marked && mark(false), 50);
+      changed = setTimeout(() => {
+        tell(doc);
+        if (marked) mark(false);
+      }, 50);
     }).observe(doc.body, { childList: true, subtree: true });
+    tell(doc);
     if (marked) mark(true);
   };
   setInterval(() => {
@@ -137,9 +170,13 @@
   }, 300);
 
   window.__overglyph = {
-    mark(from, to, show) {
-      marked = from ? [from, to] : null;
+    mark(parts, from, to, show) {
+      marked = from ? [parts, from, to] : null;
       mark(show);
+    },
+    know(parts) {
+      known.clear();
+      for (const part of [0, ...parts]) known.add(part);
     },
     align,
   };

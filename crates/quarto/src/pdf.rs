@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::parts::Parts;
 use overglyph_tex::synctex::{Origin, SyncTex};
 use similar::{Algorithm, DiffOp};
 
@@ -38,16 +39,19 @@ pub(crate) fn uses_latex(text: &str) -> bool {
     engine.is_none_or(|engine| engine.contains("latex"))
 }
 
-/// Reads the SyncTeX next to `tex` and converts it to line numbers in `input`.
+/// Reads the SyncTeX next to `tex` and converts it to line numbers in `input` and the files it includes.
 pub(crate) fn sync(input: &Path, tex: &Path) -> Option<SyncTex> {
     let read = |path: &Path| std::fs::read(path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-    sync_texts(tex, input, tex, &align(&read(input)?, &read(tex)?))
+    let parts = Parts::new(input, &read(input)?);
+    sync_texts(tex, &parts, tex, &align(&parts.text, &read(tex)?))
 }
 
-/// Reads the SyncTeX next to `made`, which came from `tex`; `lines` is the result of [`align`].
-pub(crate) fn sync_texts(made: &Path, input: &Path, tex: &Path, lines: &[Origin]) -> Option<SyncTex> {
+/// Reads the SyncTeX next to `made`, which came from `tex`; `lines` is the result of [`align`] for the whole text of `parts`.
+pub(crate) fn sync_texts(made: &Path, parts: &Parts, tex: &Path, lines: &[Origin]) -> Option<SyncTex> {
     let found = SyncTex::open(made).ok()??;
-    Some(found.redirect(tex, input, |line| lines.get(line as usize).cloned().unwrap_or_default()))
+    let files: Vec<_> = parts.files().collect();
+    let origin = |line| lines.get(line as usize).cloned().unwrap_or_default();
+    Some(found.redirect(tex, &files, origin, |line| parts.origin(line)))
 }
 
 /// The words and the line each is on, counting from 1.

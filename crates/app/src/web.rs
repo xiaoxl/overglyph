@@ -11,6 +11,7 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_fl
 use gpui_kit::*;
 use gpui_webview::WebView;
 use i18n::{Msg, fill, t};
+use overglyph_quarto::parts::Sample;
 use wry::http::{Request, Response};
 use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebViewBuilder};
 
@@ -36,12 +37,15 @@ enum Page {
 pub enum WebEvent {
     /// The page tried to download a file or open another program, and was not allowed to.
     Blocked(String),
-    /// Jump to this source line. All line numbers start from 1.
-    Jump(usize),
+    /// Jump to this source line. All line numbers start from 1, and come with the page's number for the file they are
+    /// in: 0 is the document itself, the others are files it includes.
+    Jump(u32, usize),
     /// Scrolled to this source line.
-    Scrolled(usize),
-    /// The selected content comes from these lines; `None` means the selection was cleared.
-    Selected(Option<RangeInclusive<usize>>),
+    Scrolled(u32, usize),
+    /// The selected content comes from these lines; empty means the selection was cleared.
+    Selected(Vec<(u32, RangeInclusive<usize>)>),
+    /// The page has content from included files, or no longer has.
+    Parts(Vec<Sample>),
     /// The user closed the panel.
     Closed,
 }
@@ -152,15 +156,20 @@ impl WebPanel {
         &self.url
     }
 
-    /// Marks the content that comes from these source lines, scrolling to it if needed.
-    pub fn mark(&self, lines: Option<RangeInclusive<usize>>, cx: &App) {
+    /// Marks the content that comes from these lines of the files with these numbers, scrolling to it if needed.
+    pub fn mark(&self, parts: &[u32], lines: Option<RangeInclusive<usize>>, cx: &App) {
         let (from, to) = lines.map_or((0, 0), |lines| (*lines.start(), *lines.end()));
-        self.script(&format!("window.__overglyph?.mark({from}, {to}, true)"), cx);
+        self.script(&format!("window.__overglyph?.mark({parts:?}, {from}, {to}, true)"), cx);
     }
 
-    /// Scrolls the content that comes from this source line to the top.
-    pub fn align(&self, line: usize, cx: &App) {
-        self.script(&format!("window.__overglyph?.align({line})"), cx);
+    /// Scrolls the content that comes from this line of the file with this number to the top.
+    pub fn align(&self, part: u32, line: usize, cx: &App) {
+        self.script(&format!("window.__overglyph?.align({part}, {line})"), cx);
+    }
+
+    /// Tells the page which included files we know. It doesn't mention content from others.
+    pub fn know(&self, parts: &[u32], cx: &App) {
+        self.script(&format!("window.__overglyph?.know({parts:?})"), cx);
     }
 
     fn script(&self, code: &str, cx: &App) {
@@ -375,14 +384,26 @@ fn build(
 
 /// Interprets messages from `page.js`. Other pages can send messages too, so only these few kinds are accepted.
 fn heard(text: &str) -> Option<WebEvent> {
+    if let Some(parts) = text.strip_prefix("parts ") {
+        let parts: Vec<(u32, usize, usize, String)> = serde_json::from_str(parts).ok()?;
+        let good = parts.iter().all(|(_, from, to, _)| 0 < *from && from <= to);
+        let parts = parts.into_iter().map(|(part, from, to, text)| Sample { part, from, to, text });
+        return good.then(|| WebEvent::Parts(parts.collect()));
+    }
     let mut words = text.split(' ');
     let kind = words.next()?;
-    let lines: Vec<usize> = words.map(|word| word.parse().ok().filter(|&line| line > 0)).collect::<Option<_>>()?;
-    Some(match (kind, &*lines) {
-        ("jump", &[line]) => WebEvent::Jump(line),
-        ("scroll", &[line]) => WebEvent::Scrolled(line),
-        ("select", &[]) => WebEvent::Selected(None),
-        ("select", &[from, to]) if from <= to => WebEvent::Selected(Some(from..=to)),
+    let numbers: Vec<u32> = words.map(|word| word.parse().ok()).collect::<Option<_>>()?;
+    let line = |line: u32| (line > 0).then_some(line as usize);
+    Some(match (kind, &*numbers) {
+        ("jump", &[part, at]) => WebEvent::Jump(part, line(at)?),
+        ("scroll", &[part, at]) => WebEvent::Scrolled(part, line(at)?),
+        ("select", numbers) if numbers.len() % 3 == 0 => {
+            let ranges = numbers.chunks(3).map(|range| {
+                let (from, to) = (line(range[1])?, line(range[2])?);
+                (from <= to).then_some((range[0], from..=to))
+            });
+            WebEvent::Selected(ranges.collect::<Option<_>>()?)
+        }
         _ => return None,
     })
 }
@@ -526,7 +547,34 @@ mod tests {
 
     use wry::http::Request;
 
-    use super::{LOCAL, allowed, decode, encode, full_url, serve};
+    use super::{LOCAL, Sample, WebEvent, allowed, decode, encode, full_url, heard, serve};
+
+    /// One mistake in the script would silently turn all of it off.
+    #[test]
+    fn the_script_can_be_parsed() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/src/page.js");
+        match std::process::Command::new("node").args(["--check", file]).output() {
+            Ok(said) => assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr)),
+            Err(_) => eprintln!("没有 node，跳过"),
+        }
+    }
+
+    #[test]
+    fn understands_the_page() {
+        assert!(matches!(heard("jump 0 3"), Some(WebEvent::Jump(0, 3))));
+        assert!(matches!(heard("scroll 18 1"), Some(WebEvent::Scrolled(18, 1))));
+        assert!(matches!(heard("select"), Some(WebEvent::Selected(all)) if all.is_empty()));
+        assert!(
+            matches!(heard("select 0 1 2 18 4 4"), Some(WebEvent::Selected(all)) if all == [(0, 1..=2), (18, 4..=4)])
+        );
+        let sample = Sample { part: 18, from: 1, to: 2, text: "a \"b\"".into() };
+        assert!(matches!(heard(r#"parts [[18,1,2,"a \"b\""]]"#), Some(WebEvent::Parts(all)) if all == [sample]));
+        for bad in
+            ["", "jump 3", "jump 0 0", "select 0 3 2", "select 0 1", "open 0 1", "parts [[1,0,2,\"\"]]", "parts x"]
+        {
+            assert!(heard(bad).is_none(), "{bad}");
+        }
+    }
 
     #[test]
     fn serves_only_the_site() {

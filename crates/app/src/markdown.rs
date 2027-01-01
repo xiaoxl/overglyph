@@ -20,6 +20,7 @@ use crate::dock::{Panel, Zone};
 use crate::math::{self, MathPlugin, SharedMacros};
 use crate::photos::Photos;
 use crate::preview::mark_color;
+use crate::script::ScriptPlugin;
 use crate::session::Session;
 use crate::web::decode;
 
@@ -275,7 +276,8 @@ impl MarkdownView {
         ];
         let extensions = MarkdownExtensions::default()
             .plugin(MathPlugin { macros: self.macros.clone(), block: false })
-            .plugin(MathPlugin { macros: self.macros.clone(), block: true });
+            .plugin(MathPlugin { macros: self.macros.clone(), block: true })
+            .plugin(ScriptPlugin);
         colors
             .into_iter()
             .fold(extensions, |extensions, (name, color)| {
