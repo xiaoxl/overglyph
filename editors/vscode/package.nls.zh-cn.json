@@ -1,0 +1,21 @@
+{
+  "description": "快速编译 LaTeX：边写边更新 PDF。用你装好的 TeX，可以和 LaTeX Workshop 一起用。",
+  "untrusted": "LaTeX 文档可以运行程序，所以在不信任的文件夹里什么都不编译。",
+  "command.build": "编译",
+  "command.buildFully": "用 latexmk 从头编译",
+  "command.stop": "停止编译",
+  "command.view": "查看 PDF",
+  "command.report": "显示最近做了什么、为什么",
+  "command.menu": "显示所有操作",
+  "setting.buildOnSave": "保存时编译。VS Code 自动保存的不算。",
+  "setting.live": "边写边更新 PDF，不用保存。文档保存或编译过一次以后才开始。需要打开 `#quicktex.standby#`。",
+  "setting.engine": "LaTeX 引擎。文档里有 `% !TEX program = …` 或 `latexmkrc` 指定了的，以它们为准。",
+  "setting.mainFile": "主文件，相对于工作区文件夹。留空则自动找；也可以在文件里写 `% !TEX root = …`。",
+  "setting.outDir": "PDF 和其他结果放在哪里，相对于主文件；`latexmkrc` 指定了的以它为准。留空则和 LaTeX Workshop 的一样，没有就放在主文件旁边。",
+  "setting.standby": "让 LaTeX 引擎读好宏包等着，编译快就靠它。每个占的内存和运行一次 LaTeX 差不多。关掉以后全部交给 `latexmk`。",
+  "setting.standbyEdit": "如果省的时间够多，在正在写的地方附近多留一个引擎。",
+  "setting.standbySave": "电脑忙的时候，多留一个引擎专门给保存用。",
+  "setting.standbyMinutes": "引擎这么多分钟没用上就结束。",
+  "setting.texFolder": "`latexmk`、`pdflatex` 等程序所在的文件夹。留空则在 `PATH` 里找。",
+  "setting.program": "改用别处的 `quicktex` 程序，写完整路径。留空则用插件自带的。"
+}

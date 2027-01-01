@@ -33,7 +33,7 @@ jobs:
             target
           key: exe-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: exe-
-      - run: cargo build --release --locked -p overglyph -p overglyph-cli
+      - run: cargo build --release --locked -p overglyph -p overglyph-cli -p quicktex-cli
       - name: Open the program and take a screenshot
         shell: pwsh
         run: |
@@ -68,6 +68,18 @@ jobs:
         with:
           name: Overglyph-windows-x64
           path: Overglyph
+      - name: Package the VS Code extension
+        working-directory: editors/vscode
+        run: |
+          mkdir bin
+          cp ../../target/release/quicktex.exe bin/
+          cp ../../LICENSE .
+          npm ci --no-audit --no-fund
+          npm run package -- --target win32-x64 -o quicktex-win32-x64.vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quicktex-vscode-win32-x64
+          path: editors/vscode/quicktex-win32-x64.vsix
 
   test:
     runs-on: windows-latest

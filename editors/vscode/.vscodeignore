@@ -1,0 +1,8 @@
+**
+!package.json
+!package.nls*.json
+!l10n/**
+!out/**/*.js
+!bin/**
+!README.md
+!LICENSE

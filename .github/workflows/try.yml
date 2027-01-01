@@ -1,5 +1,5 @@
-# Tries something out on real Windows; runs whenever this file changes. This time: the program that other
-# editors use for the LaTeX speed-up.
+# Tries something out on real Windows; runs whenever this file changes. This time: the extension in
+# VS Code, together with LaTeX Workshop.
 name: Try
 
 on:
@@ -96,9 +96,16 @@ jobs:
             cargo test @arguments 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch "Compiling|Download" }
             if ($LASTEXITCODE) { $script:failed += $name }
           }
-          Tests "the program for editors" @("-p", "quicktex-cli")
-          cargo run -q -p quicktex-cli -- doctor demo/latex.tex
-          Tests "main file, settings, sync" @("-p", "overglyph-tex")
-          Tests "what is shared" @("-p", "quicktex", "--test", "real", "share", "--", "--nocapture")
+          cargo build -q --release -p quicktex-cli
+          Push-Location editors/vscode
+          New-Item -ItemType Directory bin | Out-Null
+          Copy-Item ../../target/release/quicktex.exe bin/
+          npm ci --no-audit --no-fund
+          foreach ($n in 1..2) {
+            npm test
+            if ($LASTEXITCODE) { $failed += "VS Code, round $n" }
+          }
+          Pop-Location
+          Tests "sync" @("-p", "overglyph-tex")
           "failed: $failed"
           if ($failed) { exit 1 }
