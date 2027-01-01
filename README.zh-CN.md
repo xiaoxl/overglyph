@@ -70,7 +70,7 @@ Overglyph 使用你电脑上已有的工具，用到什么装什么就行：
 
 ### 2. 安装 Overglyph
 
-**Windows：** 从 [Releases](https://github.com/xiaoxl/overglyph/releases) 下载 zip，解压到任何地方，运行 `Overglyph.exe`，不需要安装。程序没有签名，第一次运行时 Windows 可能会提醒，点“更多信息 → 仍要运行”。更新时用新的文件替换旧的就行。
+**Windows：** 从 [Releases](https://github.com/xiaoxl/overglyph/releases) 下载 zip，解压到任何地方，运行 `Overglyph.exe`，不需要安装。程序没有签名，第一次运行时 Windows 可能会提醒，点“更多信息 → 仍要运行”。以后升级在程序里就能完成：打开“文件 → 检查更新…”，点一下按钮，它会下载新版本、换掉旧的，然后重启并打开原来的文件。只有你点了才会联网查看。
 
 **Linux：** 还没有现成的安装包，需要自己编译：
 

@@ -70,7 +70,7 @@ Markdown works without any of them.
 
 ### 2. Install Overglyph
 
-**Windows:** download the zip from [Releases](https://github.com/xiaoxl/overglyph/releases), unzip it anywhere and run `Overglyph.exe`. There is no installer. The program is not signed, so Windows may show a warning the first time; choose **More info → Run anyway**. To update, replace the files with the new ones.
+**Windows:** download the zip from [Releases](https://github.com/xiaoxl/overglyph/releases), unzip it anywhere and run `Overglyph.exe`. There is no installer. The program is not signed, so Windows may show a warning the first time; choose **More info → Run anyway**. Later versions can be installed from inside: open **File → Check for Updates…** and press the button. It downloads the new version, replaces the old one and restarts with your files. Overglyph only goes online to look when you ask it to.
 
 **Linux:** there is no ready-made package yet. Build it from source:
 

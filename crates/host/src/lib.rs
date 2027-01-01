@@ -5,7 +5,8 @@
 //! - [`state`]: state the app records itself (window size, recently opened files);
 //! - [`journal`]: the diagnostic log and crash records.
 //! - [`tools`]: where external tools are, so that the same one is always started;
-//! - [`urgency`]: how urgent the programs used for building are.
+//! - [`urgency`]: how urgent the programs used for building are;
+//! - [`update`]: replacing the program with a newer version.
 //!
 //! Adapted from `bg_host` in bg-kit (xiaoxl/bg-kit 2d7a6c8); only the parts we need are kept.
 
@@ -15,4 +16,5 @@ pub mod journal;
 pub mod process;
 pub mod state;
 pub mod tools;
+pub mod update;
 pub mod urgency;

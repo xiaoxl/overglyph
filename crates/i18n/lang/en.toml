@@ -84,6 +84,7 @@ show_commands = "Command Palette…"
 copy_build_report = "Copy Build Report"
 auto_close = "Close Brackets and $ Automatically"
 check_tools = "Check Tools…"
+check_update = "Check for Updates…"
 show_terminal = "Show Terminal"
 new_r = "New R Console"
 new_python = "New Python Console"
@@ -481,6 +482,7 @@ quarto_q2 = "Only q2"
 quarto_quarto1 = "Only Quarto 1"
 
 [option]
+update = "Updates"
 look = "Appearance"
 editing = "Editing"
 latex = "LaTeX"
@@ -526,3 +528,21 @@ r = "A program name or path, such as arf, radian or R. Empty finds one, arf firs
 
 [picture]
 title = "Picture"
+
+[update]
+ask = "Check for updates"
+all = "All versions"
+idle = "Overglyph only goes online to look when you press the button."
+asking = "Looking…"
+newest = "This is the newest version."
+found = "Version {version} is available."
+news = "What's new"
+install = "Update and restart ({size} MB)"
+other = "There is no download for this system."
+loading = "Downloading {version}: {n}%"
+ready = "{version} is in place and will be used after a restart."
+restart = "Restart"
+no_release = "Nothing has been released yet."
+damaged = "The download is incomplete or not the same as on GitHub, so it was not installed. Please try again."
+network = "Could not reach GitHub: {error}"
+files = "The files in {path} can't be replaced, so this version stays: {error}"

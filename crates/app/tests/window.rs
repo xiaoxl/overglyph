@@ -1187,7 +1187,8 @@ async fn previews_one_picture(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
     pause(cx);
     let width = |cx: &mut TestAppContext| {
-        let view = view(cx).expect("没有画出来");
+        let view =
+            view(cx).unwrap_or_else(|| panic!("没有画出来：{}", overglyph_tex::quicktex::notes::all().join("\n")));
         view.read_with(cx, |view, _| view.page_width(0).unwrap())
     };
     let small = width(cx);
@@ -2973,4 +2974,68 @@ async fn goes_back_to_an_earlier_version(cx: &mut TestAppContext) {
     assert!(!dir.join("extra.tex").exists());
     app.git_do(cx, to("nowhere"));
     assert!(app.git_error(cx).is_some() && branch(cx).as_deref() == Some("main"));
+}
+
+/// Finds a newer version, puts it in place, and closes the window to start it.
+#[gpui_kit::test]
+async fn updates_itself(cx: &mut TestAppContext) {
+    use std::io::{BufRead as _, Write as _};
+
+    use host::update::Source;
+    use overglyph::workspace::update::{Step, Updater};
+
+    let app = App0::new(cx);
+    let name = if cfg!(windows) { "Overglyph.exe" } else { "Overglyph" };
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file(format!("Overglyph/{name}"), stored).unwrap();
+    zip.write_all(b"new").unwrap();
+    let zip = zip.finish().unwrap().into_inner();
+    let sum = app.file("sum", "");
+    std::fs::write(&sum, &zip).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let home = format!("http://{}", listener.local_addr().unwrap());
+    let asset = serde_json::json!({"browser_download_url": format!("{home}/new.zip"), "size": zip.len(),
+        "digest": format!("sha256:{}", host::update::sha256(&sum).unwrap())});
+    let newest = serde_json::json!({"tag_name": "v99.0.0", "html_url": "", "assets": [asset]}).to_string();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut lines = std::io::BufReader::new(&stream).lines().map_while(Result::ok);
+            let asked = lines.next().unwrap_or_default();
+            lines.take_while(|line| !line.is_empty()).for_each(drop);
+            let body = if asked.contains("new.zip") { &zip[..] } else { newest.as_bytes() };
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body));
+        }
+    });
+    let program = app.file(name, "old");
+    let updater = cx.update(Updater::global);
+    let source = Source { newest: format!("{home}/newest"), downloads: home.clone(), ending: "new.zip".into() };
+    updater.update(cx, |updater, _| updater.use_source(source, program.clone()));
+    let wait = |cx: &mut TestAppContext, done: fn(&Step) -> bool| {
+        for _ in 0..50 {
+            settle(cx);
+            if updater.read_with(cx, |updater, _| done(updater.step())) {
+                return;
+            }
+        }
+        panic!("{:?}", updater.read_with(cx, |updater, _| updater.step().clone()));
+    };
+    app.act(cx, CheckUpdate);
+    wait(cx, |step| matches!(step, Step::Found(release) if release.version == "99.0.0"));
+    // Something is unsaved: cancelling keeps the window, and the new version waits for the next start
+    app.act(cx, ToggleAutoSave);
+    app.update(cx, |workspace, window, cx| {
+        gpui_kit::component::WindowExt::close_all_dialogs(window, cx);
+        workspace.focus_handle(cx).focus(window, cx);
+    });
+    app.act(cx, NewFile);
+    app.type_text(cx, "x");
+    updater.update(cx, |updater, cx| updater.install(cx));
+    wait(cx, |step| matches!(step, Step::Ready(_)));
+    assert_eq!(read(&program), "new");
+    assert!(updater.read_with(cx, |updater, _| updater.restarts()));
+    cx.simulate_prompt_answer(t(Msg::PromptCancel));
+    settle(cx);
+    assert!(!updater.read_with(cx, |updater, _| updater.restarts()) && !cx.windows().is_empty());
 }

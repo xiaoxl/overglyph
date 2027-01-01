@@ -84,6 +84,7 @@ show_commands = "命令面板…"
 copy_build_report = "复制编译记录"
 auto_close = "自动补上右边的括号和 $"
 check_tools = "检查工具…"
+check_update = "检查更新…"
 show_terminal = "显示终端"
 new_r = "新建 R 控制台"
 new_python = "新建 Python 控制台"
@@ -481,6 +482,7 @@ quarto_q2 = "只用 q2"
 quarto_quarto1 = "只用 Quarto 1"
 
 [option]
+update = "更新"
 look = "外观"
 editing = "编辑"
 latex = "LaTeX"
@@ -526,3 +528,21 @@ r = "程序的名字或路径，例如 arf、radian、R。留空自动找，装�
 
 [picture]
 title = "图"
+
+[update]
+ask = "检查更新"
+all = "所有版本"
+idle = "只有点了按钮才会联网查看。"
+asking = "正在查看…"
+newest = "已经是最新版本。"
+found = "有新版本 {version}。"
+news = "有哪些变化"
+install = "升级并重启（{size} MB）"
+other = "没有给这个系统的安装文件。"
+loading = "正在下载 {version}：{n}%"
+ready = "{version} 已经装好，重启以后就用它。"
+restart = "重启"
+no_release = "还没有发布过任何版本。"
+damaged = "下载的文件不完整，或者和 GitHub 上的不一致，所以没有安装。请再试一次。"
+network = "连不上 GitHub：{error}"
+files = "没法替换“{path}”里的文件，现在的版本没有变：{error}"

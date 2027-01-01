@@ -934,6 +934,8 @@ fn draws_one_picture() {
         if has("pdftotext") {
             let said = Command::new("pdftotext").arg(&pdf).arg("-").output().unwrap();
             assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), "In section 1");
+        }
+        if has("pdfinfo") {
             let info = Command::new("pdfinfo").arg(&pdf).output().unwrap();
             let info = String::from_utf8_lossy(&info.stdout).into_owned();
             assert!(info.contains("Pages:           1\n"), "{info}");

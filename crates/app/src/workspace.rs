@@ -65,6 +65,7 @@ mod pictures;
 mod settings;
 mod sketch;
 pub mod tools;
+pub mod update;
 mod wait;
 
 /// How far the build has got.

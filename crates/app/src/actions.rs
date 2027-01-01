@@ -71,6 +71,8 @@ actions!(
         FindInFiles,
         /// Opens the Git panel.
         ShowGit,
+        /// Looks for a newer version.
+        CheckUpdate,
         /// Lists the earlier versions of the current file.
         ShowHistory,
         /// Shows the file tree.
@@ -249,6 +251,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandCloseTab, &CloseTab),
                 item(Msg::CommandQuit, &Quit),
                 sep(),
+                item(Msg::CommandCheckUpdate, &CheckUpdate),
                 version(),
             ]),
             Menu::new(t(Msg::MenuEdit)).items([
