@@ -356,6 +356,8 @@ pub struct Document<'a> {
     pub path: Option<&'a Path>,
     /// What relative paths in LaTeX start from: the folder of the main file.
     pub base: Option<&'a Path>,
+    /// Every folder in which LaTeX looks for files, in that order.
+    pub folders: &'a [PathBuf],
     /// One level of indentation.
     pub unit: &'a str,
     /// What the LaTeX labels refer to, for example "Equation (2.4)".
@@ -444,7 +446,7 @@ pub fn worth_asking(line: &str, language: Language) -> bool {
 
 /// What can be completed at the cursor, best matches first.
 pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
-    let Document { text, cursor, language, path, base, unit, numbers } = *document;
+    let Document { text, cursor, language, path, base, folders, unit, numbers } = *document;
     let line_start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
     let Some((want, start)) = want(&text[line_start..cursor], language) else { return vec![] };
     let start = line_start + start;
@@ -535,9 +537,12 @@ pub fn complete(document: &Document, index: &Index) -> Vec<Suggestion> {
             };
             for file in index.paths.iter().filter(fits).filter(|file| path != Some(file)) {
                 let Some(from) = from else { break };
+                // With a folder typed, the user is going there step by step
+                let short = (language == Language::Latex && !typed.contains('/')).then_some(file);
+                let short = short.and_then(|file| found_as(file, folders, &index.paths));
+                let name = short.unwrap_or_else(|| relative(from, file));
                 // By convention `\input` leaves out .tex
-                let file = if extensions == ["tex"] { file.with_extension("") } else { file.clone() };
-                let name = relative(from, &file);
+                let name = name.strip_suffix(".tex").map(str::to_owned).unwrap_or(name);
                 add(name.clone(), String::new(), name, close.to_owned(), start..cursor);
             }
         }
@@ -630,6 +635,17 @@ fn rank(found: Vec<Suggestion>, typed: &str) -> Vec<Suggestion> {
     found.into_iter().map(|(_, s)| s).take(LIMIT).collect()
 }
 
+/// The shortest name by which LaTeX finds `file` when it looks in `folders` one after the other. `paths` are all files.
+fn found_as(file: &Path, folders: &[PathBuf], paths: &[PathBuf]) -> Option<String> {
+    let first = |name: &Path| {
+        let all = folders.iter().map(|folder| folder.join(name));
+        all.into_iter().find(|path| paths.binary_search(path).is_ok())
+    };
+    let names = folders.iter().filter_map(|folder| file.strip_prefix(folder).ok());
+    let names = names.filter(|name| first(name).as_deref() == Some(file));
+    names.min_by_key(|name| name.components().count()).map(|name| relative(Path::new(""), name))
+}
+
 /// The relative path from the folder `from` to `to`, separated by `/`.
 pub(crate) fn relative(from: &Path, to: &Path) -> String {
     let (a, b): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
@@ -672,6 +688,7 @@ mod tests {
             language,
             path: Some(Path::new("/p/ch/a.tex")),
             base: Some(Path::new("/p")),
+            folders: &[],
         };
         let found = complete(&document, index);
         let done = found.first().map_or(String::new(), |s| {
@@ -715,6 +732,9 @@ mod tests {
         };
         file("ch/one.tex", "\\section{开头}\\label{sec:one}\n% \\label{no}\n");
         file("图/a.png", "");
+        for name in ["tex/deep/two.tex", "tex/deep/same.tex", "tex/same.tex"] {
+            file(name, "");
+        }
         file(
             "refs.bib",
             "@string{x = 1}\n@article{knuth84,\n author = {Knuth, Donald and Other, A},\n title = \"Literate {P}rogramming\",\n year = 1984\n}\n@book{b, title={{X} y}}",
@@ -722,6 +742,7 @@ mod tests {
         let index = Index::default().refresh(dir.path());
         let path = dir.path().join("main.tex");
         let numbers = HashMap::from([("sec:one".to_owned(), "第 2 节".to_owned())]);
+        let folders = ["tex/deep", "tex", ""].map(|name| dir.path().join(name));
         let ask = |text: &str, language| {
             let document = Document {
                 text,
@@ -729,6 +750,7 @@ mod tests {
                 language,
                 path: Some(&path),
                 base: Some(dir.path()),
+                folders: &folders,
                 unit: "  ",
                 numbers: &numbers,
             };
@@ -743,8 +765,13 @@ mod tests {
         );
         let cite = &ask("\\citep[p. 1]{b,literate", Language::Latex)[0];
         assert_eq!((&*cite.label, &*cite.detail), ("knuth84", "Knuth et al. 1984 Literate Programming"));
+        // Found through `TEXINPUTS`, except for one that another file with the same name hides
+        let mut inputs: Vec<_> = ask("\\input{", Language::Latex).into_iter().map(|s| s.label).collect();
+        inputs.sort();
+        assert_eq!(inputs, ["ch/one", "same", "tex/same", "two"]);
+        assert_eq!(ask("\\input{tex/deep/t", Language::Latex)[0].label, "tex/deep/two");
         let names = |text, language| ask(text, language).into_iter().map(|s| s.label).collect::<Vec<_>>();
-        assert_eq!(names("\\input{", Language::Latex), ["ch/one"]);
+        assert_eq!(names("\\input{on", Language::Latex), ["ch/one"]);
         assert_eq!(names("\\includegraphics[width=1cm]{", Language::Latex), ["图/a.png"]);
         assert_eq!(names("![x](", Language::Quarto), ["图/a.png"]);
         assert_eq!(names("$$x$$ {#eq-y}\n见 @eq", Language::Quarto), ["eq-y"]);

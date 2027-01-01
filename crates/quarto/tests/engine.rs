@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use host::process::Cancel;
 use overglyph_quarto::engine::Typesetter;
-use overglyph_quarto::{Output, Setup, Vars, run};
+use overglyph_quarto::{Output, Setup, Tool, Vars, prefer, run};
 use overglyph_tex::quicktex::Why;
 
 fn has(program: &str) -> bool {
@@ -124,8 +124,18 @@ fn code_runs_once(lang: &str, [figure, hidden, table, output, shown]: [&str; 5])
     write("Other *words* and a list:\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nThen", output);
     fs::remove_dir_all(dir.path().join("doc/cells_files")).ok();
     let ours = run(Some(&mut typesetter));
-    assert!(ours.reused, "改文字不用运行代码");
     assert!(ours.sync.is_some());
+    if ours.tool == Tool::Quarto1 {
+        // It can't put the output back, so it runs the code each time, and unsaved text has to wait
+        let found = text(ours.result.as_ref().unwrap());
+        assert!(!ours.reused && (found.is_empty() || found.contains("42") && found.contains("Other words")), "{found}");
+        let unsaved = fs::read_to_string(&file).unwrap().replace("Other *words*", "Unsaved *words*");
+        let pdf = file.with_extension("pdf");
+        let live = typesetter.live(&file, "pdf", &unsaved, &pdf, &Vars::new(), &Cancel::default());
+        assert!(matches!(live, overglyph_quarto::Live::Later(overglyph_quarto::Later::Save)), "{live:?}");
+        return;
+    }
+    assert!(ours.reused, "改文字不用运行代码");
     let ours = text(&ours.result.unwrap());
     assert!(ours.contains("42") || ours.is_empty(), "{ours}");
     assert_eq!(ours, text(&run(None).result.unwrap()), "和真正运行的一样");
@@ -224,10 +234,20 @@ fn quarto_uses_tex_live() {
 /// Unsaved text is typeset too: the document on disk is left alone, and so is the PDF while something is half-written.
 #[test]
 fn unsaved_text_is_typeset() {
-    use overglyph_quarto::{Later, Live};
-    if !has("q2") || !has("lualatex") {
-        return;
+    if has("q2") && has("lualatex") {
+        write_unsaved(Tool::Q2);
     }
+}
+
+#[test]
+fn quarto_1_typesets_unsaved_text() {
+    if has("quarto") && has("lualatex") {
+        write_unsaved(Tool::Quarto1);
+    }
+}
+
+fn write_unsaved(tool: Tool) {
+    use overglyph_quarto::{Later, Live};
     let dir = tempfile::tempdir().unwrap();
     let mut typesetter =
         Typesetter::new(Path::new(env!("CARGO_BIN_EXE_quarto-tex-stand-in")), &dir.path().join("cache")).unwrap();
@@ -251,7 +271,8 @@ fn unsaved_text_is_typeset() {
     };
     let saved = doc("Old", "Before.");
     fs::write(&file, &saved).unwrap();
-    let (vars, cancel) = (Vars::new(), Cancel::default());
+    let (mut vars, cancel) = (Vars::new(), Cancel::default());
+    prefer(&mut vars, Some(tool));
     let save = |typesetter: &mut Typesetter| {
         let setup = Setup { execute: true, vars: &vars, typesetter: Some(typesetter) };
         let output = run(&file, Some("pdf"), setup, &cancel).unwrap();
@@ -299,6 +320,10 @@ fn unsaved_text_is_typeset() {
     let settings = new.replace("format: pdf", "format: pdf\ntoc: true");
     assert!(matches!(live(&mut typesetter, &settings), Live::Later(Later::Save)));
     assert!(matches!(live(&mut typesetter, &doc("New", "Again.")), Live::Made { .. }));
+    if tool == Tool::Quarto1 {
+        let code = doc("New", "Again.") + "\n```{python}\n1 + 1\n```\n";
+        assert!(matches!(live(&mut typesetter, &code), Live::Later(Later::Save)), "一代跑代码要等存盘");
+    }
 
     // After saving it is the same as when unsaved, and typing can go on
     fs::write(&file, doc("New", "Again.")).unwrap();

@@ -36,18 +36,19 @@ The first build is as slow as usual, and changing the preamble means loading the
 
 ### Quarto PDFs too
 
-Quarto uses LaTeX to make PDFs, so Overglyph hands that step to the same waiting engines. Quarto itself is not modified. With Quarto 2 (`q2`), the PDF also updates while you type, and if only the text has changed, your R and Python code is not run again.
+Quarto uses LaTeX to make PDFs, so Overglyph hands that step to the same waiting engines. Quarto itself is not modified. The PDF also updates while you type. With Quarto 2 (`q2`) this includes documents with R and Python code, which is not run again if only the text has changed; with Quarto 1 it is for documents without code.
 
 ## Other features
 
 - **PDF and source in sync** – select text on either side and the matching lines light up on the other; search, copy, links and table of contents
 - **LaTeX editing** – completes commands, environments, citations, file names and references, with their real numbers; errors are underlined in the text
+- **One TikZ picture at a time** – preview just the picture you are drawing; it updates in about 0.1 s (`Ctrl+Alt+I`)
 - **Markdown** – instant preview with math
 - **Quarto** – live web preview and PDF, both in sync with the source
 - **R and Python consoles** – run the current statement, selection or chunk with `Ctrl+Enter`; no Jupyter needed. Plots appear beside the text
 - **Project environments** – finds the project's `.venv`, conda environment or `renv` and uses it for the consoles and Quarto alike
 - **Images** – paste a screenshot and it is saved into the project with the right syntax inserted
-- **Git** – commit, push, pull and review changes; changed lines are marked beside the line numbers
+- **Git** – clone, commit, push and pull; create, switch, merge and delete branches; review changes; compare a file with any earlier version and bring it back; changed lines are marked beside the line numbers
 - **Two sides kept apart** – source files on the left, previews on the right; each side can be split, and tabs move into their own windows
 - Command palette, project-wide search, a terminal, autosave and crash recovery
 
@@ -69,7 +70,7 @@ Markdown works without any of them.
 
 ### 2. Install Overglyph
 
-**Windows:** download the zip from [Releases](https://github.com/xiaoxl/overglyph/releases), unzip it anywhere and run `Overglyph.exe`. There is no installer. The program is not signed, so Windows may show a warning the first time; choose **More info → Run anyway**. To update, replace the files with the new ones.
+**Windows:** download the zip from [Releases](https://github.com/xiaoxl/overglyph/releases), unzip it anywhere and run `Overglyph.exe`. There is no installer. The program is not signed, so Windows may show a warning the first time; choose **More info → Run anyway**. Later versions can be installed from inside: open **File → Check for Updates…** and press the button. It downloads the new version, replaces the old one and restarts with your files. Overglyph only goes online to look when you ask it to.
 
 **Linux:** there is no ready-made package yet. Build it from source:
 
@@ -100,11 +101,12 @@ The speed-up is on by default; there is nothing to add to your document.
 To get the most out of it:
 
 - **Changes near each other are fastest**, because the pages above are already typeset.
+- **Drawing with TikZ:** put the cursor in the picture and press `Ctrl+Alt+I`. While you work on the picture, only that picture is typeset, in a tab of its own; the document follows when the cursor leaves it.
 - **Changing the preamble is slower**: the packages have to be loaded again. Add packages and macros in one go when you can.
-- **Engine:** LuaLaTeX is the default. To use another one, put `% !TEX program = pdflatex` (or `xelatex`) at the top of the main file. A `latexmkrc` that names an engine, an output folder or the main file is followed too; if it does anything more, builds still work but go through `latexmk` every time.
+- **Engine:** LuaLaTeX is the default. To use another one, put `% !TEX program = pdflatex` (or `xelatex`) at the top of the main file. A `latexmkrc` that sets the engine, the output folder, the main file, `TEXINPUTS` or `-shell-escape` is followed too, without losing the speed-up; if it does anything more, builds still work but go through `latexmk` every time.
 - **Several documents in one folder:** Overglyph builds the one you are editing. To fix the main file, click **Project** at the bottom right.
 - **Less automatic:** the **Build** menu offers **Build While Typing**, **Build on Save Only** and **Build Manually**. To turn the speed-up off and always run `latexmk`, turn off **Speed up LaTeX** in **File → Settings…**.
-- **Less memory:** every engine that waits in the background has its own setting. `latex_standby_edit` is the one near the place you are editing, `latex_standby_save` the one kept for `Ctrl+S` while the computer is busy, and `latex_standby_minutes` is how long an unused engine waits before it ends.
+- **Less memory:** every engine that waits in the background has its own setting. `latex_standby_edit` is the one near the place you are editing, `latex_standby_save` the one kept for `Ctrl+S` while the computer is busy, `latex_standby_picture` the one for a picture previewed on its own, and `latex_standby_minutes` is how long an unused engine waits before it ends.
 
 ### 2. Arrange the two sides and split windows
 
@@ -118,7 +120,7 @@ The window has two sides that are **kept strictly apart**: source files on the l
 
 ### 3. Write Quarto and Markdown
 
-- Open a `.qmd` file and save it to get a web preview. For a PDF, choose **Build → Render as PDF** (`Ctrl+Shift+B`). While that PDF is open, it updates as you type (Quarto 2 only); after changing code or settings, press `Ctrl+S`.
+- Open a `.qmd` file and save it to get a web preview. For a PDF, choose **Build → Render as PDF** (`Ctrl+Shift+B`). While that PDF is open, it updates as you type (with Quarto 1, only if there is no code in the document); after changing code or settings, press `Ctrl+S`.
 - Open a `.md` file and press `Ctrl+Shift+V` for the preview.
 
 ### 4. Run R and Python
@@ -133,6 +135,7 @@ Put the cursor on a statement or select some code and press `Ctrl+Enter`. The co
 | `Ctrl+S` | Save and build |
 | `Ctrl+Shift+B` | Render Quarto as PDF |
 | `Ctrl+Alt+J` | Show the cursor's place in the PDF |
+| `Ctrl+Alt+I` | Preview the TikZ picture at the cursor |
 | `Ctrl+Shift+M` | Show errors and warnings |
 | `Ctrl+Enter` / `Ctrl+Shift+Enter` | Run the statement or selection / the whole chunk or file |
 | `Ctrl+/` | Comment or uncomment |

@@ -28,6 +28,7 @@ use host::tools;
 use crate::notes::{note, seconds};
 use crate::numbers::{Changes, Guess, State};
 use crate::outside::{self, Others, Tool};
+use crate::rc::{SEPARATOR, Start};
 use crate::scan::Scan;
 use crate::stops::{Deep, head};
 use crate::texts::{Texts, plain};
@@ -109,6 +110,7 @@ pub(crate) struct Seen {
 pub(crate) struct Standby {
     held: Held,
     job: Job,
+    start: Start,
     /// Its own folder, deleted after use.
     own: Folder,
     /// The preamble it read.
@@ -220,7 +222,7 @@ pub(crate) fn carried(dir: &Path) -> io::Result<HashMap<PathBuf, Vec<u8>>> {
             let entry = entry?;
             let path = folder.join(entry.file_name());
             if entry.file_type()?.is_dir() {
-                if path != Path::new(FOLDER) && path != Path::new(TAILS) {
+                if path != Path::new(FOLDER) && !entry.file_name().to_string_lossy().starts_with("overglyph-") {
                     next.push(path);
                 }
             } else if !is_product(&entry.file_name().to_string_lossy()) {
@@ -235,6 +237,33 @@ pub(crate) fn carried(dir: &Path) -> io::Result<HashMap<PathBuf, Vec<u8>>> {
 /// exists.
 fn is_note(name: &Path) -> bool {
     name.to_string_lossy().ends_with(".run.xml")
+}
+
+/// What `minted` keeps about the code it has coloured. It sees to that itself: what is missing is made again.
+fn is_cache(name: &Path) -> bool {
+    name.extension().is_some_and(|x| x == "minted")
+}
+
+/// Which pieces of code the kept files belong to; rewritten when the code changes.
+fn is_index(name: &Path) -> bool {
+    name.to_string_lossy().ends_with(".index.minted")
+}
+
+/// For each place inside the project, looks first at the same place in `folder`, where the unsaved files are.
+fn with_copies(places: &str, folder: &str) -> String {
+    let mut all = vec![];
+    for place in places.split(SEPARATOR) {
+        let name = place.strip_prefix("./").unwrap_or(place);
+        let inside = name.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+            && !name.contains("..")
+            && !name.contains(':')
+            && !name.contains('$');
+        if inside {
+            all.push(format!("{folder}/{name}"));
+        }
+        all.push(place.to_owned());
+    }
+    all.join(&SEPARATOR.to_string())
 }
 
 /// On Windows, antivirus software and cloud drives open a file to look at it just after another program has written it,
@@ -402,12 +431,26 @@ impl Standby {
             copied.push(name.clone());
         }
 
+        let start = Start::of(job);
         let mut command = tools::command(engine.program());
+        command.args(start.shell.then_some("-shell-escape"));
         command
             .args(["-recorder", "-synctex=1", "-interaction=nonstopmode", "-file-line-error"])
             .args([format!("-jobname={stem}"), format!("-output-directory={folder}"), format!("{folder}/{COPY}")])
             .current_dir(dir)
+            .envs(&start.env)
+            // Newer engines set this themselves, for the programs they start
+            .env("TEXMF_OUTPUT_DIRECTORY", &folder)
             .env("max_print_line", "2000");
+        if let Some(places) = start.var("TEXINPUTS").and_then(|places| places.into_string().ok()) {
+            command.env("TEXINPUTS", with_copies(&places, &folder));
+            // The engine only looks once at which folders there are
+            let record = fs::read(job.folder().join(format!("{stem}.fls"))).unwrap_or_default();
+            let read = direct(&String::from_utf8_lossy(&record), dir, &job.out);
+            for folder in read.iter().filter_map(|path| path.strip_prefix(dir).ok()?.parent()) {
+                let _ = fs::create_dir_all(own.0.join(folder));
+            }
+        }
         let (started, since) = (SystemTime::now(), Instant::now());
         let held = process::hold(command, MARK, cancel)?;
         let (job, preamble) = (job.clone(), preamble.to_vec());
@@ -433,6 +476,7 @@ impl Standby {
         Ok(Some(Self {
             held,
             job,
+            start,
             own,
             preamble,
             started,
@@ -460,6 +504,7 @@ impl Standby {
     pub fn fits(&self, job: &Job, now: &Now) -> Option<Plan> {
         let dir = job.main.parent()?;
         let same = self.job == *job
+            && self.start == Start::of(job)
             && self.since.elapsed() < OLD
             && preamble(&now.texts.bytes(Path::new(job.main.file_name()?))?) == Some(&self.preamble);
         if !same {
@@ -492,7 +537,7 @@ impl Standby {
         let changes = self.state.changes(&mut expected)?;
         // The table of contents or similar changed too: if not read yet, replace it with the new one
         let is_aux = |name: &Path| name.extension().is_some_and(|x| x == "aux");
-        if self.given.keys().any(|name| !is_aux(name) && !now.files.contains_key(name)) {
+        if self.given.keys().any(|name| !is_aux(name) && !is_cache(name) && !now.files.contains_key(name)) {
             return None;
         }
         let mut files = now.files.clone();
@@ -507,6 +552,10 @@ impl Standby {
         }
         // Deferred bookmarks always have to be written out
         files.retain(|name, bytes| {
+            if is_cache(name) {
+                // Saves colouring what an earlier pass has coloured
+                return !is_index(name) && !self.given.contains_key(name) && !self.used.contains(name);
+            }
             !is_aux(name) && !is_note(name) && (deferred(name) || self.given.get(name) != Some(bytes))
         });
         if files.keys().any(|name| self.used.contains(name) && !deferred(name)) {
@@ -634,6 +683,9 @@ impl Standby {
         for (name, bytes) in &changed {
             put(&out, name, bytes).map_err(Failure::Io)?;
         }
+        for name in now.files.keys().filter(|name| is_cache(name) && !after.contains_key(*name)) {
+            let _ = fs::remove_file(out.join(name));
+        }
         for end in ["synctex.gz", "log", "pdf"] {
             patient(|| fs::rename(made(end), out.join(format!("{stem}.{end}")))).map_err(Failure::Io)?;
         }
@@ -641,8 +693,9 @@ impl Standby {
         // For .aux files the meaning counts: citing the same entry once more, or numbers that match what we worked out,
         // need no new build
         let is_aux = |name: &Path| name.extension().is_some_and(|x| x == "aux");
-        let moved =
-            after.iter().filter(|(name, bytes)| !is_aux(name) && !is_note(name) && given.get(*name) != Some(bytes));
+        let moved = after.iter().filter(|(name, bytes)| {
+            !is_aux(name) && !is_note(name) && !is_cache(name) && given.get(*name) != Some(bytes)
+        });
         let moved: Vec<_> = moved.map(|(name, _)| name).collect();
         let state = State::read(&stem, &after);
         let before = State::read(&stem, &now.files);
@@ -748,6 +801,14 @@ mod tests {
         let text = b"\\documentclass{a}\n% \\begin{document}\n50\\% \\begin{document}x";
         assert_eq!(preamble(text), Some(&text[..text.len() - 17]));
         assert_eq!(preamble(b"\\input{setup}\n"), None);
+    }
+
+    #[test]
+    fn looks_for_unsaved_files_first() {
+        let list = |places: &[&str]| places.join(&super::SEPARATOR.to_string());
+        let places = list(&["./sty//", "../up", "/abs", "", "in"]);
+        let all = list(&["o/1/sty//", "./sty//", "../up", "/abs", "", "o/1/in", "in"]);
+        assert_eq!(super::with_copies(&places, "o/1"), all);
     }
 
     #[test]

@@ -11,6 +11,7 @@ use overglyph_core::project::Engine;
 use overglyph_core::settings::{Interface, Key, Look, MAX_FONT, MIN_FONT, Quarto, Settings};
 
 use super::tools::ToolsView;
+use super::update::{Step, Updater};
 use super::*;
 
 /// The pages, in order.
@@ -18,6 +19,7 @@ use super::*;
 pub(super) enum Page {
     Look,
     Tools = 4,
+    Update,
 }
 
 /// The content of the window.
@@ -25,6 +27,7 @@ pub struct SettingsView {
     at: At,
     state: Entity<SettingsState>,
     tools: Entity<ToolsView>,
+    updater: Entity<Updater>,
     fonts: Vec<(SharedString, SharedString)>,
 }
 
@@ -131,6 +134,7 @@ where
         Key::UiFontSize | Key::AutoSaveDelay | Key::TabWidth | Key::Preview | Key::Quarto => item,
         Key::EditorFontSize | Key::Sync => item,
         // The text in the file names other settings the way the file does
+        Key::PdfDark => item.description(t(Msg::DescribePdfDark)),
         Key::LatexEngine => item.description(t(Msg::DescribeLatexEngine)),
         Key::LatexLive => item.description(t(Msg::DescribeLatexLive)),
         Key::LatexStandby => item.description(t(Msg::DescribeLatexStandby)),
@@ -159,6 +163,7 @@ fn title(key: Key) -> &'static str {
         Key::LatexStandby => Msg::OptionLatexStandby,
         Key::LatexStandbyEdit => Msg::OptionLatexStandbyEdit,
         Key::LatexStandbySave => Msg::OptionLatexStandbySave,
+        Key::LatexStandbyPicture => Msg::OptionLatexStandbyPicture,
         Key::LatexStandbyMinutes => Msg::OptionLatexStandbyMinutes,
         Key::LatexLive => Msg::OptionLatexLive,
         Key::PictureFolder => Msg::OptionPictureFolder,
@@ -168,6 +173,7 @@ fn title(key: Key) -> &'static str {
         Key::Python => return "Python",
         Key::Preview => Msg::OptionPreview,
         Key::Sync => Msg::OptionSync,
+        Key::PdfDark => Msg::OptionPdfDark,
     })
 }
 
@@ -196,13 +202,15 @@ impl SettingsView {
         let state = cx.new(|cx| SettingsState::new(window, cx));
         let tools = cx.new(|cx| ToolsView::new(workspace.clone(), handle, cx));
         cx.observe(&tools, |_, _, cx| cx.notify()).detach();
+        let updater = Updater::global(cx);
+        cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         let mut names = cx.text_system().all_font_names();
         names.retain(|name| !name.starts_with(['.', '@']));
         names.sort_unstable_by_key(|name| name.to_lowercase());
         names.dedup();
         let own = (SharedString::default(), SharedString::from(t(Msg::ChoiceSystemFont)));
         let fonts = std::iter::once(own).chain(names.into_iter().map(|name| (name.clone().into(), name.into())));
-        let view = Self { at: At { workspace, window: handle }, state, tools, fonts: fonts.collect() };
+        let view = Self { at: At { workspace, window: handle }, state, tools, updater, fonts: fonts.collect() };
         view.show(page, cx);
         view
     }
@@ -217,7 +225,7 @@ impl SettingsView {
         &self.tools
     }
 
-    fn pages(&self, cx: &App) -> [SettingPage; 5] {
+    fn pages(&self, cx: &App) -> [SettingPage; 6] {
         let (at, fonts) = (&self.at, &self.fonts[..]);
         let system = |name| (name, t(Msg::ChoiceAuto));
         let look = SettingGroup::new()
@@ -235,6 +243,7 @@ impl SettingsView {
                 ],
                 |s| &mut s.theme,
             ))
+            .item(at.switch(Key::PdfDark, |s| &mut s.pdf_dark))
             .item(at.font(Key::UiFont, fonts, |s| &mut s.ui_font))
             .item(at.number(Key::UiFontSize, (10., 32., 1.), |s| s.ui_font_size, |s, n| s.ui_font_size = n))
             .item(at.font(Key::EditorFont, fonts, |s| &mut s.editor_font))
@@ -268,6 +277,7 @@ impl SettingsView {
             .item(at.switch(Key::LatexStandby, |s| &mut s.latex_standby))
             .item(at.switch(Key::LatexStandbyEdit, |s| &mut s.latex_standby_edit).disabled(off))
             .item(at.switch(Key::LatexStandbySave, |s| &mut s.latex_standby_save).disabled(off))
+            .item(at.switch(Key::LatexStandbyPicture, |s| &mut s.latex_standby_picture).disabled(off))
             .item(
                 at.number(
                     Key::LatexStandbyMinutes,
@@ -289,6 +299,7 @@ impl SettingsView {
             page(Msg::OptionLatex).group(latex).group(waiting),
             page(Msg::OptionDocuments).group(documents),
             page(Msg::OptionTools).group(which).group(ToolsView::group(&self.tools, cx)).group(console),
+            page(Msg::OptionUpdate).group(Updater::group(&self.updater)),
         ]
     }
 }
@@ -332,6 +343,16 @@ impl Workspace {
             dialog.w(px(860.)).title(t(Msg::CommandSettings).trim_end_matches('…')).child(shown.clone())
         });
         (Some(id), view)
+    }
+
+    /// Asks for a newer version and shows the answer on the settings page.
+    pub(super) fn check_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(Page::Update, window, cx);
+        Updater::global(cx).update(cx, |updater, cx| {
+            if matches!(updater.step(), Step::Idle | Step::Newest | Step::Failed(_)) {
+                updater.ask(cx);
+            }
+        });
     }
 
     /// Opens the settings page where the tools are.

@@ -4,11 +4,11 @@
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use host::process::Cancel;
 use quicktex::log::Level;
-use quicktex::{Engine, Job, Keep, Mode, Session, Unsaved, Why};
+use quicktex::{Drawn, Engine, Job, Keep, Mode, Session, Sketch, Sketcher, Unsaved, Why};
 
 fn has(program: &str) -> bool {
     let found = Command::new(program).arg("--version").output().is_ok();
@@ -764,4 +764,225 @@ fn keeps_one_for_saving() {
     assert_eq!(build(&mut session, Mode::Quick), [true]);
     session.settle();
     gone(0);
+}
+
+fn write(main: &Path, name: &str, text: &str) {
+    let path = main.with_file_name(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// `TEXINPUTS` from a `latexmkrc` holds for the waiting engine, and so do unsaved files in those folders.
+#[test]
+fn follows_texinputs() {
+    for (engine, program) in [(Engine::PdfLatex, "pdflatex"), (Engine::LuaLatex, "lualatex")] {
+        if !has("latexmk") || !has(program) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("my paper.tex");
+        let text = |more: &str| {
+            format!(
+                "\\documentclass{{article}}\n\\usepackage{{own}}\n\\begin{{document}}\n\\section{{A}}\\label{{a}}\n\\own, \\ref{{a}}.{more}\n\n\\input{{part}}\n\\end{{document}}\n"
+            )
+        };
+        write(&main, "latexmkrc", "ensure_path('TEXINPUTS', './tex//');\n");
+        write(&main, "tex/sty/own.sty", "\\newcommand\\own{Own}\n");
+        write(&main, "tex/part.tex", "One.\n");
+        write(&main, "my paper.tex", &text(""));
+        let mut session = session(&main, engine);
+        build(&mut session, Mode::Quick);
+        assert!(used_latexmk(&main) && session.is_plain());
+        write(&main, "my paper.tex", &text(" More."));
+        build(&mut session, Mode::Quick);
+        assert!(!used_latexmk(&main), "{program}");
+
+        // Not saved yet, and found through the variable
+        let part = (main.with_file_name("tex/part.tex"), "Two \\ref{a}.\n".to_owned());
+        let typed = session.build_unsaved([part].into(), &Cancel::default()).unwrap();
+        assert!(matches!(&typed, Unsaved::Made(output) if output.ok), "{program} {typed:?}");
+        let shown = String::from_utf8(pages(&main)).unwrap();
+        assert!(!has("pdftotext") || shown.contains("Two 1.") && !shown.contains("One."), "{shown}");
+        // The package is read before the stop
+        session.settle();
+        write(&main, "tex/sty/own.sty", "\\newcommand\\own{New}\n");
+        write(&main, "tex/part.tex", "Two \\ref{a}.\n");
+        build(&mut session, Mode::Quick);
+        assert!(!has("pdftotext") || String::from_utf8(pages(&main)).unwrap().contains("New, 1."));
+        // Another place from now on
+        write(&main, "other/part.tex", "Three.\n");
+        write(&main, "latexmkrc", "ensure_path('TEXINPUTS', './tex//', './other');\n");
+        build(&mut session, Mode::Quick);
+        assert!(!has("pdftotext") || String::from_utf8(pages(&main)).unwrap().contains("Three."));
+        same_as_latexmk(&main, engine);
+    }
+}
+
+/// With `-shell-escape`, code is coloured by `minted` 3 in the waiting engine too.
+#[test]
+fn runs_minted() {
+    for (engine, program) in [(Engine::PdfLatex, "pdflatex"), (Engine::LuaLatex, "lualatex")] {
+        if !has("latexmk") || !has(program) || !has("latexminted") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("my paper.tex");
+        let text = |code: &str| {
+            format!(
+                "\\documentclass{{article}}\n\\usepackage{{minted}}\n\\begin{{document}}\nText.\n\\begin{{minted}}{{python}}\n{code}\n\\end{{minted}}\n\\mintinline{{python}}{{def}}\n\\end{{document}}\n"
+            )
+        };
+        // Older engines don't set the variable
+        write(&main, "latexmkrc", "set_tex_cmds('-shell-escape %O %S');\n$ENV{'TEXMF_OUTPUT_DIRECTORY'} = 'out';\n");
+        write(&main, "my paper.tex", &text("x = 1"));
+        let mut session = session(&main, engine);
+        build(&mut session, Mode::Quick);
+        assert!(session.is_plain(), "{:?}", session.blocks());
+        let kept = || {
+            let mut names: Vec<_> = std::fs::read_dir(main.with_file_name("out/_minted")).unwrap().flatten().collect();
+            names.sort_by_key(|entry| entry.file_name());
+            names.into_iter().map(|entry| entry.file_name()).collect::<Vec<_>>()
+        };
+        let first = kept();
+        for (code, unsaved) in [("x = 23", false), ("x = 23\ny = 45", true), ("def f(): return 67", false)] {
+            let output = if unsaved {
+                let typed = session.build_unsaved([(main.clone(), text(code))].into(), &Cancel::default()).unwrap();
+                let Unsaved::Made(output) = typed else { panic!("{program} {typed:?}") };
+                output
+            } else {
+                write(&main, "my paper.tex", &text(code));
+                let mut last = None;
+                session.build(Mode::Quick, true, &Cancel::default(), &mut |output| last = Some(output)).unwrap();
+                last.unwrap()
+            };
+            assert!(output.ok && output.last && output.why.is_none(), "{program} {code} {output:?}");
+            let shown = String::from_utf8(pages(&main)).unwrap();
+            assert!(!has("pdftotext") || shown.contains(code.lines().last().unwrap()), "{shown}");
+            assert_eq!(kept().len(), first.len(), "没有用的不留下");
+        }
+        same_as_latexmk(&main, engine);
+    }
+}
+
+/// What typesets the document again, or carries out what is being typed, stays with `latexmk`.
+#[test]
+fn leaves_other_programs_to_latexmk() {
+    if !has("latexmk") || !has("pdflatex") {
+        return;
+    }
+    let start = |preamble: &str, body: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("my paper.tex");
+        write(&main, "latexmkrc", "\n$pdflatex = 'pdflatex -shell-escape %O %S';\n");
+        let text = format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        write(&main, "my paper.tex", &text);
+        let mut session = session(&main, Engine::PdfLatex);
+        build(&mut session, Mode::Quick);
+        (dir, main, text, session)
+    };
+    let (_dir, main, text, mut session) = start("", "Text.");
+    assert_eq!(session.blocks(), None);
+    let typed = text.replace("Text.", "Text. \\immediate\\write18{echo x > made}");
+    let result = session.build_unsaved([(main.clone(), typed.clone())].into(), &Cancel::default()).unwrap();
+    assert!(matches!(result, Unsaved::Runs), "{result:?}");
+    assert!(!main.with_file_name("made").exists());
+    // Saving is the user's decision, and the program is known from then on
+    write(&main, "my paper.tex", &typed);
+    build(&mut session, Mode::Quick);
+    assert!(main.with_file_name("made").exists());
+    assert_eq!(session.blocks().unwrap().unwrap().line, 2);
+
+    if Command::new("kpsewhich").arg("tikzlibraryexternal.code.tex").output().is_ok_and(|o| !o.stdout.is_empty()) {
+        let (_dir, _, _, session) = start("\\usepackage{tikz}\\usetikzlibrary{external}", "Text.");
+        assert_eq!(session.blocks().unwrap().unwrap().line, 2);
+    }
+}
+
+/// A picture on its own looks like in the document, knows its numbers and settings, and leaves the output alone.
+#[test]
+fn draws_one_picture() {
+    for (engine, program) in
+        [(Engine::PdfLatex, "pdflatex"), (Engine::LuaLatex, "lualatex"), (Engine::XeLatex, "xelatex")]
+    {
+        if !has("latexmk") || !has(program) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("my paper.tex");
+        let text = "\\documentclass{article}\n\\usepackage{tikz,hyperref}\n\\begin{document}\n\\section{A}\\label{a}\n\
+            \\tikzset{wide/.style={minimum width=100bp, minimum height=50bp, inner sep=0pt, outer sep=0pt}}\n\
+            \\input{part}\nEnd.\n\\end{document}\n";
+        let part = "Before.\n\n\\newcommand\\word{In section}\n\\begin{tikzpicture}\n  \\node[wide] {\\word\\ \\ref{a}};\n\\end{tikzpicture}\n\nAfter.\n";
+        write(&main, "my paper.tex", text);
+        write(&main, "part.tex", part);
+        let mut whole = session(&main, engine);
+        build(&mut whole, Mode::Quick);
+        let job = whole.job().clone();
+        drop(whole);
+        let before = files(&main.with_file_name("out"));
+        let file = main.with_file_name("part.tex");
+        let mut sketcher = Sketcher::new(&job, Some(Duration::from_secs(60)));
+        let mut draw = |text: &str| {
+            let sketch = Sketch::at(&file, text, text.find("node").unwrap()).unwrap();
+            let begun = Instant::now();
+            let drawn = sketcher.draw(&sketch, [(file.clone(), text.to_owned())].into(), &Cancel::default()).unwrap();
+            eprintln!("{program} {:.2} s", begun.elapsed().as_secs_f32());
+            sketcher.settle();
+            drawn
+        };
+        let Drawn::Made(pdf) = draw(part) else { panic!("{}", quicktex::notes::all().join("\n")) };
+        if has("pdftotext") {
+            let said = Command::new("pdftotext").arg(&pdf).arg("-").output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), "In section 1");
+        }
+        if has("pdfinfo") {
+            let info = Command::new("pdfinfo").arg(&pdf).output().unwrap();
+            let info = String::from_utf8_lossy(&info.stdout).into_owned();
+            assert!(info.contains("Pages:           1\n"), "{info}");
+            assert!(info.contains(" 108 x 58 pts") || info.contains("107.9") || info.contains("108.0"), "{info}");
+        }
+        assert!(matches!(draw(part), Drawn::Same));
+        assert!(matches!(draw(&part.replace("\\word\\", "New\\")), Drawn::Made(_)));
+        let Drawn::Held(problems) = draw(&part.replace("\\word\\", "\\nothing\\")) else { panic!() };
+        assert_eq!((problems[0].file.as_ref(), problems[0].line), (Some(&file), Some(5)));
+        assert!(pdf.is_file());
+        assert!(matches!(draw(&part.replace("\\word\\", "Again\\")), Drawn::Made(_)));
+        assert_eq!(files(&main.with_file_name("out")), before, "the output of the document");
+    }
+}
+
+/// LuaLaTeX writes down what it finds out about a font the first time it is used.
+#[test]
+fn draws_a_picture_with_a_new_font() {
+    if !has("latexmk") || !has("lualatex") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.tex");
+    let text = "\\documentclass{article}\n\\begin{document}\n\\begin{pgfpicture}x\\end{pgfpicture}\n\\end{document}\n"
+        .replace(
+            "\n\\begin{document}",
+            "\n\\usepackage{pgf}\\font\\new{file:lmromandunh10-regular.otf}\n\\begin{document}",
+        );
+    write(&main, "main.tex", &text);
+    // A font that no other test uses, since they run at the same time
+    let cache = Command::new("kpsewhich").args(["-var-value", "TEXMFVAR"]).output().unwrap();
+    let cache = PathBuf::from(String::from_utf8_lossy(&cache.stdout).trim()).join("luatex-cache/generic/fonts/otl");
+    for end in ["lua", "luc"] {
+        let _ = std::fs::remove_file(cache.join(format!("lmromandunh10-regular.{end}")));
+    }
+    let mut sketcher = Sketcher::new(session(&main, Engine::LuaLatex).job(), None);
+    let sketch = Sketch::at(&main, &text, text.find("x\\end").unwrap()).unwrap();
+    let drawn = sketcher.draw(&sketch, Default::default(), &Cancel::default()).unwrap();
+    assert!(matches!(drawn, Drawn::Made(_)), "{drawn:?} {}", quicktex::notes::all().join("\n"));
+}
+
+/// The files in `dir` except in our own folders.
+fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let all = std::fs::read_dir(dir).unwrap().flatten().filter(|entry| entry.path().is_file());
+    let mut all: Vec<_> = all
+        .map(|entry| (entry.file_name().to_string_lossy().into_owned(), std::fs::read(entry.path()).unwrap()))
+        .collect();
+    all.sort();
+    all
 }

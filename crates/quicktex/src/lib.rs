@@ -7,6 +7,7 @@
 
 mod bib;
 mod bookmarks;
+mod folders;
 pub mod latexmk;
 pub mod log;
 mod naming;
@@ -17,15 +18,19 @@ mod outside;
 pub mod rc;
 mod scan;
 mod session;
+mod shell;
+mod sketch;
 mod standby;
 mod stops;
 mod texts;
 
 use std::path::{Component, Path, PathBuf};
 
+pub use folders::Folders;
 pub use latexmk::Failure;
 pub use naming::{Evidence, Kind, Named, NumberedHeading, Numbers};
 pub use session::{Held, Keep, Mode, Session, Unsaved};
+pub use sketch::{Drawn, Sketch, Sketcher};
 
 /// Unless told otherwise, all files produced by a build go in this folder next to the main file.
 pub const OUT: &str = "out";

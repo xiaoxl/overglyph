@@ -4,6 +4,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::Folders;
+
 /// The segments of a number, e.g. `2.1a` is `["2", "1a"]`.
 pub(crate) type Number = Vec<String>;
 
@@ -95,7 +97,7 @@ struct Open {
 
 #[derive(Default)]
 struct Scanner {
-    dir: PathBuf,
+    folders: Folders,
     counters: HashMap<String, Counter>,
     /// Which counter each theorem-like environment uses.
     theorems: HashMap<String, String>,
@@ -129,7 +131,7 @@ pub(crate) fn scan(main: &Path) -> Option<Scan> {
 
 /// Scans `main` and the files it includes; those in `unsaved` are not read from disk.
 pub(crate) fn scan_unsaved(main: &Path, unsaved: HashMap<PathBuf, String>) -> Option<(Scan, Places)> {
-    let mut scanner = Scanner { dir: main.parent()?.to_owned(), depth: 3, unsaved, ..Scanner::default() };
+    let mut scanner = Scanner { folders: Folders::of(main), depth: 3, unsaved, ..Scanner::default() };
     let text = scanner.load(main)?;
     for (name, within) in [
         ("part", None),
@@ -272,11 +274,7 @@ impl Scanner {
     }
 
     fn read(&mut self, name: &str, extension: &str) {
-        let name = name.trim().trim_matches('"');
-        let mut path = self.dir.join(name);
-        if path.extension().is_none_or(|x| x != extension) {
-            path = self.dir.join(format!("{name}.{extension}"));
-        }
+        let path = self.folders.find(name, extension, |path| self.unsaved.contains_key(path) || path.is_file());
         if self.files < MAX_FILES
             && let Some(text) = self.load(&path)
             && self.reading.insert(path.clone())

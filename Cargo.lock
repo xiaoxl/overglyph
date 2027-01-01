@@ -4160,12 +4160,14 @@ dependencies = [
 
 [[package]]
 name = "host"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "serde_json",
+ "sha2 0.11.3",
  "sysinfo 0.37.2",
  "tempfile",
  "win32job",
+ "zip",
 ]
 
 [[package]]
@@ -4308,7 +4310,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "toml 1.2.3+spec-1.1.0",
 ]
@@ -6048,7 +6050,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6084,11 +6086,12 @@ dependencies = [
  "tree-sitter-r",
  "ttf-parser",
  "wry",
+ "zip",
 ]
 
 [[package]]
 name = "overglyph-cli"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "host",
  "i18n",
@@ -6101,7 +6104,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-core"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "encoding_rs",
  "host",
@@ -6115,7 +6118,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-git"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "host",
  "overglyph-core",
@@ -6125,7 +6128,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-math"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "ratex-layout",
  "ratex-parser",
@@ -6134,7 +6137,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-pdf"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "hayro",
  "tempfile",
@@ -6142,7 +6145,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-quarto"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "host",
  "overglyph-core",
@@ -6154,7 +6157,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-terminal"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "alacritty_terminal",
  "host",
@@ -6163,7 +6166,7 @@ dependencies = [
 
 [[package]]
 name = "overglyph-tex"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "flate2",
  "host",
@@ -6339,7 +6342,7 @@ dependencies = [
 
 [[package]]
 name = "phase0"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "codebook-tree-sitter-latex",
  "gpui-kit",
@@ -6852,7 +6855,7 @@ dependencies = [
 
 [[package]]
 name = "quicktex"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "flate2",
  "host",
@@ -8508,7 +8511,7 @@ dependencies = [
 
 [[package]]
 name = "theme"
-version = "0.1.15"
+version = "0.1.16"
 
 [[package]]
 name = "thiserror"
@@ -9056,6 +9059,12 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 dependencies = [
  "core_maths",
 ]
+
+[[package]]
+name = "typed-path"
+version = "0.12.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54ec2755506471f54baf5e4bb5499d8e510cc1caf271270e778a736bd2d7336c"
 
 [[package]]
 name = "typenum"
@@ -11135,6 +11144,19 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "zbus_utils",
+]
+
+[[package]]
+name = "zip"
+version = "8.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d04a6b5381502aa6087c94c669499eb1602eb9c5e8198e534de571f7154809b"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "indexmap",
+ "memchr",
+ "typed-path",
 ]
 
 [[package]]

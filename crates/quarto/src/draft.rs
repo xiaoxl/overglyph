@@ -1,12 +1,14 @@
 //! Typesets an unsaved `.qmd` to PDF too.
 //!
-//! The conversion is still done by q2: it reads the document and project on disk as usual, and our filter replaces the
+//! The conversion is still done by Quarto: it reads the document and project on disk as usual, and our filter replaces the
 //! text with the editor's right after it has been read, using the recorded output for the code. It stops once there is
 //! a `.tex`, which the standby engine typesets. The `.qmd` and PDF on disk are left alone, and the PDF is replaced only
 //! once typesetting has really succeeded.
 //!
 //! Whether replacing the text is reliable is first tested with the version on disk: the `.tex` must be identical to the
 //! letter with and without the replacement.
+//!
+//! With Quarto 1 this only works for documents without code.
 
 use std::collections::HashMap;
 use std::fs;
@@ -25,11 +27,11 @@ use crate::{Failure, Hook, Order, Tool, Typesetter, Vars, engine, pdf, preferred
 /// Why unsaved content cannot be typeset now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Later {
-    /// Code or settings changed, so it can only update after a save.
+    /// Code or settings changed, or there is code and only Quarto 1, so it can only update after a save.
     Save,
     /// There is no result from a saved version yet.
     First,
-    /// This document cannot do it, for example because it only works with Quarto 1 or the engine cannot be used.
+    /// This document cannot do it, for example because the engine cannot be used.
     Never,
 }
 
@@ -98,12 +100,25 @@ impl Typesetter {
             return Ok(Live::Same);
         }
         let saved = fs::read_to_string(input).map_err(|_| SAVE)?;
-        let (draft, old) = (Draft::new(input, text).ok_or(SAVE)?, Draft::new(input, &saved).ok_or(SAVE)?);
+        let tool = preferred(vars).or(self.tool).unwrap_or(Tool::Q2);
+        let draft = Draft::new(input, text, tool).ok_or(SAVE)?;
+        let old = Draft::new(input, &saved, tool).ok_or(SAVE)?;
         if draft.settings != old.settings {
             return Err(SAVE);
         }
-        if !pdf::uses_latex(text) || self.tool == Some(Tool::Quarto1) || preferred(vars) == Some(Tool::Quarto1) {
+        if !pdf::uses_latex(text) {
             return Err(NEVER);
+        }
+        if tool == Tool::Quarto1 {
+            if draft.runs || old.runs {
+                return Err(SAVE);
+            }
+            // Pandoc would print it as it is, and the PDF would jump around while a formula is being written
+            if let Some(line) = open_formula(&draft.parts.text) {
+                let (file, line) = draft.parts.origin(line as u32).map_or((0, line), |(p, l)| (p as usize, l as usize));
+                let file = draft.parts.file(file).unwrap_or(input).to_owned();
+                return Ok(Live::Held(Some(Held { file, line, open: Some("$".into()), message: String::new() })));
+            }
         }
         let tex = pdf::tex_file(input, to);
         let record = draft.runs.then(|| {
@@ -117,7 +132,7 @@ impl Typesetter {
             record.restore(&out, input.parent().unwrap_or(Path::new(""))).map_err(|_| SAVE)?;
         }
 
-        let id = (input.to_owned(), to.to_owned(), draft.settings.clone());
+        let id = (input.to_owned(), to.to_owned(), draft.settings.clone(), tool);
         if self.proven.as_ref().is_none_or(|(known, _)| *known != id) {
             // If the saved version uses different code, there is no output for it and nothing to compare with
             let same = !old.runs
@@ -127,11 +142,14 @@ impl Typesetter {
             if !same {
                 return Err(SAVE);
             }
-            let mut convert = |text: Option<&str>| self.convert(input, to, vars, record.as_ref(), text, cancel);
+            let unknown = preferred(vars).or(self.tool).is_none();
+            let mut convert = |text: Option<&str>| self.convert(tool, input, to, vars, record.as_ref(), text, cancel);
             let right = convert(None).map_err(|unmade| match unmade {
                 Unmade::Cancelled => Stop::Cancelled,
                 // The saved version already has errors
                 Unmade::Unfinished(..) | Unmade::Stale => SAVE,
+                // Saving will show whether the other Quarto can do it
+                Unmade::Unable if unknown => Stop::Later(Later::First),
                 Unmade::Unable => NEVER,
             })?;
             let ours = match convert(Some(&old.parts.text)) {
@@ -148,7 +166,8 @@ impl Typesetter {
             return Err(NEVER);
         }
 
-        let (engine, now) = match self.convert(input, to, vars, record.as_ref(), Some(&draft.parts.text), cancel) {
+        let (engine, now) = match self.convert(tool, input, to, vars, record.as_ref(), Some(&draft.parts.text), cancel)
+        {
             Ok(captured) => captured,
             Err(Unmade::Cancelled) => return Err(Stop::Cancelled),
             Err(Unmade::Stale) => return Err(SAVE),
@@ -185,7 +204,7 @@ impl Typesetter {
                 });
                 return Ok(Live::Held(held));
             }
-            Ok(Unsaved::Unable) => return Err(NEVER),
+            Ok(Unsaved::Unable | Unsaved::Runs) => return Err(NEVER),
             Err(_) => return Err(Stop::Cancelled),
         };
         let pdf = output.pdf.ok_or(NEVER)?;
@@ -204,10 +223,12 @@ impl Typesetter {
         Ok(Live::Made { sync, problems })
     }
 
-    /// Has q2 produce the `.tex` without typesetting it or touching other files. `record` stands in for the code, and
+    /// Has Quarto produce the `.tex` without typesetting it or touching other files. `record` stands in for the code, and
     /// `text` for the text on disk.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn convert(
         &mut self,
+        tool: Tool,
         input: &Path,
         to: &str,
         vars: &Vars,
@@ -228,6 +249,9 @@ impl Typesetter {
             None => Hook::new(&out, "text", "unused.json"),
         }
         .map_err(unable)?;
+        if tool == Tool::Quarto1 {
+            fs::write(&hook.filter, cells::TEXT_FILTER).map_err(unable)?;
+        }
         if let Some(text) = text {
             let file = out.join("unsaved.qmd");
             fs::write(&file, text).map_err(unable)?;
@@ -238,7 +262,7 @@ impl Typesetter {
         self.capture = Some(None);
         let typesetter = &std::cell::RefCell::new(Some(&mut *self));
         let order = Order { input, to: Some(to), execute: false, sync: true, vars, typesetter, hook: Some(&hook) };
-        let result = render(Tool::Q2, &order, cancel);
+        let result = render(tool, &order, cancel);
         let captured = self.capture.take().flatten();
         let _ = match kept {
             Some(old) => fs::write(&tex, old),
@@ -269,7 +293,7 @@ impl Typesetter {
     }
 }
 
-/// Why q2 did not produce it. Auto-save also saves half-written text, so errors in the version on disk count as
+/// Why Quarto did not produce it. Auto-save also saves half-written text, so errors in the version on disk count as
 /// unfinished too.
 fn unmade(problems: &[Problem], console: &str) -> Unmade {
     if let Some((_, message)) = console.split_once("overglyph: unfinished: ") {
@@ -283,6 +307,56 @@ fn unmade(problems: &[Problem], console: &str) -> Unmade {
         Some(problem) => Unmade::Unfinished(problem.message.clone(), problem.line),
         None => Unmade::Unable,
     }
+}
+
+/// The line (from 1) of a `$` that starts a formula without an end, by Pandoc's rules: a formula ends within its
+/// paragraph, and `$5` is money.
+fn open_formula(text: &str) -> Option<usize> {
+    let (mut open, mut fence): (Option<(usize, usize)>, usize) = (None, 0);
+    for (number, line) in text.lines().enumerate() {
+        let ticks = line.trim_start().bytes().take_while(|b| *b == b'`').count();
+        if fence > 0 || ticks >= 3 {
+            fence = match fence {
+                0 => ticks,
+                _ if ticks >= fence => 0,
+                _ => fence,
+            };
+            continue;
+        }
+        if line.trim().is_empty() {
+            if open.is_some() {
+                break;
+            }
+            continue;
+        }
+        let bytes = line.as_bytes();
+        let space = |at: Option<&u8>| at.is_none_or(u8::is_ascii_whitespace);
+        let digit = |at: Option<&u8>| at.is_some_and(u8::is_ascii_digit);
+        let (mut at, mut code) = (0, false);
+        while at < bytes.len() {
+            let here = at;
+            at += 1;
+            match bytes[here] {
+                b'\\' => at += 1,
+                b'`' if open.is_none() => code = !code,
+                b'$' if !code => {
+                    let double = bytes.get(at) == Some(&b'$');
+                    at += usize::from(double);
+                    let before = here.checked_sub(1).and_then(|at| bytes.get(at));
+                    match open {
+                        Some((_, 2)) if double => open = None,
+                        Some((_, 1)) if !double && !space(before) && !digit(bytes.get(at)) => open = None,
+                        Some(_) => {}
+                        None if double => open = Some((number + 1, 2)),
+                        None if !space(bytes.get(at)) && !digit(bytes.get(at)) => open = Some((number + 1, 1)),
+                        None => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    open.map(|(line, _)| line)
 }
 
 /// Returns which file and line this line of the `.tex` came from.
@@ -303,6 +377,14 @@ fn changed_line(old: &str, new: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_formulas_without_an_end() {
+        let fine = "It is $5, or \\$x, `$x`, $x^2$, $3$ and $x$.\n\n$$\na^2\n$$ {#eq-a}\n\n```\n$y\n```\n$a\nb$\n";
+        assert_eq!(open_formula(fine), None);
+        assert_eq!(open_formula(&format!("{fine}\nIs $x^2 so.\n\nMore $y$.\n")), Some(13));
+        assert_eq!(open_formula("a\n\n$$\nx^2\n\nb\n"), Some(3));
+    }
 
     #[test]
     fn finds_the_changed_line() {

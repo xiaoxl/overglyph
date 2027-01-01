@@ -1,4 +1,5 @@
-# Tries something out on real Windows; runs whenever this file changes. This time: the settings page and the tools.
+# Tries something out on real Windows; runs whenever this file changes. This time: the preview of
+# a single TikZ picture, and updating the program (third round).
 name: Try
 
 on:
@@ -15,8 +16,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      # Whether this run's script needs TeX and Quarto.
+      # What this run's script needs.
       TOOLS: "true"
+      QUARTO: "false"
     steps:
       - uses: actions/checkout@v4
       - name: Install TeX
@@ -52,6 +54,7 @@ jobs:
             Start-Sleep 10
           }
       - name: q2 and Python
+        if: env.QUARTO == 'true'
         shell: pwsh
         run: |
           pip install -q quarto2==2.0.56 jupyter matplotlib 2>&1 | Select-Object -Last 3
@@ -61,17 +64,45 @@ jobs:
           $exe = (Get-ChildItem C:/pandoc -Recurse -Filter pandoc.exe | Select-Object -First 1)
           if (-not $exe) { throw "no pandoc" }
           $exe.DirectoryName >> $env:GITHUB_PATH
+      - name: R and Quarto 1
+        if: env.QUARTO == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $r = Get-ChildItem "C:/Program Files/R" -Recurse -Filter Rscript.exe -ErrorAction Ignore | Select-Object -First 1
+          if (-not $r) {
+            choco install r.project -y --no-progress | Select-Object -Last 3
+            $r = Get-ChildItem "C:/Program Files/R" -Recurse -Filter Rscript.exe | Select-Object -First 1
+          }
+          if (-not $r) { throw "no R" }
+          $r.DirectoryName >> $env:GITHUB_PATH
+          & $r.FullName --version
+          & $r.FullName -e "dir.create(Sys.getenv('R_LIBS_USER'), recursive=TRUE, showWarnings=FALSE); install.packages(c('knitr','rmarkdown'), lib=Sys.getenv('R_LIBS_USER'), repos='https://cloud.r-project.org', type='binary')" 2>&1 | Select-Object -Last 3
+          & $r.FullName -e "packageVersion('rmarkdown')"
+          $asset = (Invoke-RestMethod https://api.github.com/repos/quarto-dev/quarto-cli/releases/latest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }).assets | Where-Object { $_.name -match 'win\.zip$' } | Select-Object -First 1
+          curl.exe -fsSL -o quarto.zip $asset.browser_download_url
+          7z x quarto.zip -oC:/quarto -y | Select-Object -Last 1
+          (Get-ChildItem C:/quarto -Recurse -Filter quarto.exe | Select-Object -First 1).FullName
       - name: Run
         shell: pwsh
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
         run: |
-          "==== tools"
-          cargo run -q -p overglyph-cli -- tools demo
-          $one = $LASTEXITCODE
-          cargo test -p overglyph-terminal -p overglyph-cli -p host tools
-          $one += $LASTEXITCODE
-          "==== window"
-          cargo test -p overglyph --test window -- settings tools
-          $one += $LASTEXITCODE
-          "exit $one"; exit $one
+          $PSNativeCommandUseErrorActionPreference = $false
+          $failed = @()
+          function Tests($name, $arguments) {
+            "==== $name"
+            cargo test @arguments 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch "Compiling|Download" }
+            if ($LASTEXITCODE) { $script:failed += $name }
+          }
+          Tests "a single picture in the window" @("-p", "overglyph", "--test", "window", "previews_one_picture")
+          Tests "a single picture" @("-p", "quicktex", "--test", "real", "picture", "--", "--nocapture")
+          Tests "updating" @("-p", "host", "update")
+          Tests "updating in the window" @("-p", "overglyph", "--test", "window", "updates_itself")
+          $env:OVERGLYPH_UPDATES = "http://127.0.0.1:8123"
+          cargo build -q -p overglyph
+          ./.github/try/update.ps1
+          if ($LASTEXITCODE) { $failed += "updating for real" }
+          "failed: $failed"
+          if ($failed) { exit 1 }

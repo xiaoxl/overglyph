@@ -17,10 +17,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
 use overglyph_pdf::text::{Area, Entry, PageText, Target};
-use overglyph_pdf::{Bitmap, Document, Part, Ready, Want};
+use overglyph_pdf::{Bitmap, Document, Paper, Part, Ready, Want};
 use overglyph_tex::synctex::{Spot, SyncTex};
 
-use crate::actions::{CopyPdf, FindPdf, ToggleSync};
+use crate::actions::{CopyPdf, FindPdf, TogglePdfDark, ToggleSync};
 use crate::dock::{Panel, Zone};
 use crate::session::Session;
 use crate::sidebar::display_name;
@@ -57,6 +57,10 @@ pub struct Writing {
 /// Shows a PDF.
 pub struct PdfView {
     path: PathBuf,
+    /// What the tab says instead of the file name.
+    name: Option<SharedString>,
+    /// The largest zoom for fitting to the width.
+    largest: f32,
     focus: FocusHandle,
     scroll: ScrollHandle,
     document: Option<Document>,
@@ -66,7 +70,7 @@ pub struct PdfView {
     pages: Vec<(f32, f32)>,
     /// Rendered pages, and the width each was requested at; a width of 0 means the content is outdated and only fills
     /// in for now.
-    images: HashMap<usize, (u32, Arc<RenderImage>)>,
+    images: HashMap<usize, (u32, Option<Paper>, Arc<RenderImage>)>,
     /// The part drawn separately when zoomed in, laid on top of the whole-page picture.
     details: HashMap<usize, Detail>,
     wanted: Vec<Want>,
@@ -204,7 +208,7 @@ impl Layout {
         };
         let same = before.iter().find(|want| want.page == page && want.width == width);
         let same = same.filter(|want| want.part.is_some_and(holds));
-        Some(same.copied().unwrap_or(Want { page, width, part: Some(area(0.25)) }))
+        Some(same.copied().unwrap_or(Want { page, width, part: Some(area(0.25)), paper: None }))
     }
 
     fn left(&self, page: usize) -> f32 {
@@ -244,6 +248,8 @@ impl PdfView {
     pub fn new(path: PathBuf, sync: Option<SyncTex>, cx: &mut Context<Self>) -> Self {
         let mut view = PdfView {
             path,
+            name: None,
+            largest: f32::INFINITY,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             document: None,
@@ -276,6 +282,12 @@ impl PdfView {
         view
     }
 
+    /// Gives the tab another name, and fits pages to the width only up to this zoom.
+    pub fn named(mut self, name: &str, largest: f32) -> Self {
+        (self.name, self.largest) = (Some(name.to_owned().into()), largest);
+        self
+    }
+
     /// The file's location.
     pub fn path(&self) -> &Path {
         &self.path
@@ -294,6 +306,11 @@ impl PdfView {
     /// The number of pages; 0 until it is open.
     pub fn page_count(&self) -> usize {
         self.pages.len()
+    }
+
+    /// The width of this page (from 0) in points.
+    pub fn page_width(&self, page: usize) -> Option<f32> {
+        Some(self.pages.get(page)?.0)
     }
 
     /// The user just typed in the text.
@@ -389,7 +406,7 @@ impl PdfView {
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
         let old = match want.part {
             Some(part) => self.details.insert(want.page, Detail { want, part, image }).map(|old| old.image),
-            None => self.images.insert(want.page, (want.width, image)).map(|old| old.1),
+            None => self.images.insert(want.page, (want.width, want.paper, image)).map(|old| old.2),
         };
         if let Some(old) = old {
             cx.drop_image(old, None);
@@ -656,7 +673,7 @@ impl PdfView {
     /// Frees the pictures on the GPU.
     fn release(&mut self, cx: &mut App) {
         let details = self.details.drain().map(|(_, detail)| detail.image);
-        for image in self.images.drain().map(|(_, (_, image))| image).chain(details) {
+        for image in self.images.drain().map(|(_, (.., image))| image).chain(details) {
             cx.drop_image(image, None);
         }
         self.document = None;
@@ -791,7 +808,11 @@ impl PdfView {
     /// Decides which pages to render, from the current size and position.
     fn prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (Rc<Layout>, Range<usize>) {
         let bounds = self.scroll.bounds();
-        let layout = Rc::new(Layout::new(&self.pages, self.zoom, bounds.size.width.into()));
+        let layout = Layout::new(&self.pages, self.zoom, bounds.size.width.into());
+        let too_large = self.zoom.is_none() && layout.scale > self.largest * PIXELS_PER_POINT;
+        let layout =
+            if too_large { Layout::new(&self.pages, Some(self.largest), bounds.size.width.into()) } else { layout };
+        let layout = Rc::new(layout);
         let offset = self.scroll.offset();
         let mut top = -f32::from(offset.y);
         // When zooming with the wheel, the content under the mouse stays in place; otherwise the top and the horizontal
@@ -813,17 +834,18 @@ impl PdfView {
         let seen = layout.visible(top..top + f32::from(bounds.size.height));
         // Prepare one more page on either side; visible ones are drawn first.
         let near = seen.start.saturating_sub(1)..(seen.end + 1).min(self.pages.len());
-        let scale = window.scale_factor();
+        let (scale, paper) = (window.scale_factor(), paper(cx));
         let left = -f32::from(self.scroll.offset().x);
         let view = [left, top, left + f32::from(bounds.size.width), top + f32::from(bounds.size.height)];
-        let details: Vec<_> = seen.clone().filter_map(|page| layout.detail(page, view, scale, &self.wanted)).collect();
-        let whole = |page: usize| Want { page, width: layout.whole_width(page, scale), part: None };
+        let details = seen.clone().filter_map(|page| layout.detail(page, view, scale, &self.wanted));
+        let details: Vec<_> = details.map(|want| Want { paper, ..want }).collect();
+        let whole = |page: usize| Want { page, width: layout.whole_width(page, scale), part: None, paper };
         let before = near.clone().filter(|page| !seen.contains(page));
         let wanted: Vec<_> = details.iter().copied().chain(seen.clone().chain(before).map(whole)).collect();
         if bounds.size.width > px(0.) && wanted != self.wanted {
             let missing = |want: &&Want| match want.part {
                 Some(_) => self.details.get(&want.page).is_none_or(|detail| detail.want != **want),
-                None => self.images.get(&want.page).is_none_or(|(width, _)| *width != want.width),
+                None => self.images.get(&want.page).is_none_or(|old| (old.0, old.1) != (want.width, want.paper)),
             };
             let mut missing: Vec<_> = wanted.iter().filter(missing).copied().collect();
             // If a page has nothing yet, draw the whole page first, so that it isn't blank around the edges when zoomed
@@ -843,7 +865,7 @@ impl PdfView {
                 self.wanted = wanted;
             }
             let far: Vec<_> = self.images.keys().filter(|page| !near.contains(*page)).copied().collect();
-            let far = far.into_iter().filter_map(|page| self.images.remove(&page)).map(|(_, image)| image);
+            let far = far.into_iter().filter_map(|page| self.images.remove(&page)).map(|(.., image)| image);
             let unused: Vec<_> =
                 self.details.keys().filter(|page| !details.iter().any(|want| want.page == **page)).copied().collect();
             let unused = unused.into_iter().filter_map(|page| self.details.remove(&page)).map(|detail| detail.image);
@@ -899,6 +921,11 @@ impl PdfView {
                     .selected(cx.global::<Session>().settings().sync)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSync), cx)),
             )
+            .when(cx.theme().mode.is_dark(), |bar| {
+                let button = button("pdf-dark").icon(IconName::Moon).tooltip(t(Msg::PdfDark));
+                let button = button.selected(cx.global::<Session>().settings().pdf_dark);
+                bar.child(button.on_click(|_, window, cx| window.dispatch_action(Box::new(TogglePdfDark), cx)))
+            })
             .child(
                 button("pdf-fit")
                     .label(t(Msg::PdfFitWidth))
@@ -957,8 +984,8 @@ impl PdfView {
             .w(px(w))
             .h(px(h))
             .overflow_hidden()
-            .bg(white())
-            .children(self.images.get(&page).map(|(_, image)| img(image.clone()).size_full()))
+            .bg(if paper(cx).is_some() { cx.theme().background } else { white() })
+            .children(self.images.get(&page).map(|(.., image)| img(image.clone()).size_full()))
             .children(self.details.get(&page).filter(|detail| detail.want.width > 0).map(|detail| {
                 // While zooming, the old one grows and shrinks along.
                 let scale = w / detail.want.width as f32;
@@ -976,6 +1003,13 @@ impl PdfView {
     }
 }
 
+/// The paper of dark pages; `None` if the pages are shown as they are.
+fn paper(cx: &App) -> Option<Paper> {
+    let dark = cx.theme().mode.is_dark() && cx.global::<Session>().settings().pdf_dark;
+    let color = Rgba::from(cx.theme().background);
+    dark.then(|| [color.b, color.g, color.r].map(|v| (v * 255.).round() as u8))
+}
+
 /// The color that marks matching lines on both sides.
 pub fn mark_color(cx: &App) -> Hsla {
     cx.theme().yellow.opacity(0.3)
@@ -991,7 +1025,7 @@ impl Panel for PdfView {
     const ZONE: Zone = Zone::Preview;
 
     fn title(&self) -> SharedString {
-        display_name(&self.path).into()
+        self.name.clone().unwrap_or_else(|| display_name(&self.path).into())
     }
 
     fn on_closed(&mut self, _: &mut Window, cx: &mut Context<Self>) {

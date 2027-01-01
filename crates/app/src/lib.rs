@@ -77,7 +77,7 @@ pub fn init(session: Session, cx: &mut App) {
     actions::set_menus(cx);
 
     cx.on_action(|_: &actions::NewWindow, cx| open_window(cx, |_, _, _| {}));
-    cx.on_action(|_: &actions::Quit, cx| quit(cx));
+    cx.on_action(|_: &actions::Quit, cx| quit(|_| {}, cx));
     cx.on_window_closed(|cx, closed| {
         cx.global_mut::<Session>().windows.retain(|(handle, _)| handle.window_id() != closed);
         if cx.windows().is_empty() {
@@ -95,8 +95,8 @@ pub fn init(session: Session, cx: &mut App) {
     .detach();
 }
 
-/// Closes the windows one by one; if the user cancels in one of them, it stops there.
-fn quit(cx: &mut App) {
+/// Closes the windows one by one; if the user cancels in one of them, it stops there and calls `stayed`.
+pub(crate) fn quit(stayed: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     let windows = cx.global::<Session>().windows.clone();
     cx.spawn(async move |cx| {
         for (handle, workspace) in windows {
@@ -107,7 +107,7 @@ fn quit(cx: &mut App) {
             if let Ok(Ok(closed)) = closed
                 && !closed.await
             {
-                return;
+                return cx.update(stayed);
             }
         }
     })

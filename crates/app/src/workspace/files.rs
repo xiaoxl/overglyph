@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use overglyph_core::folder;
+use overglyph_tex::quicktex::Folders;
 
 use super::*;
 use crate::watch::Watch;
@@ -45,13 +46,14 @@ impl Workspace {
         let work = cx.background_spawn(async move {
             let index = root.as_ref().map(|root| old.refresh(root)).unwrap_or_default();
             let main = main.or_else(|| project::main_files(root.as_ref()?).into_iter().next());
-            (index.into(), main.and_then(|main| Some(main.parent()?.to_owned())).or(root))
+            let folders = main.as_ref().map(|main| Folders::of(main).all().to_vec()).unwrap_or_default();
+            (index.into(), main.and_then(|main| Some(main.parent()?.to_owned())).or(root), folders.into())
         });
         self.indexing = cx.spawn(async move |this, cx| {
-            let (index, base) = work.await;
+            let (index, base, folders) = work.await;
             let _ = this.update(cx, |this, _| {
                 let mut library = this.library.borrow_mut();
-                (library.index, library.base) = (index, base);
+                (library.index, library.base, library.folders) = (index, base, folders);
             });
         });
     }

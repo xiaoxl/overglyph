@@ -63,7 +63,9 @@ pub mod options;
 mod out;
 mod pictures;
 mod settings;
+mod sketch;
 pub mod tools;
+pub mod update;
 mod wait;
 
 /// How far the build has got.
@@ -149,6 +151,8 @@ pub struct Workspace {
     installing: Option<EntityId>,
     /// The open PDFs.
     pdfs: Vec<Entity<PdfView>>,
+    /// The preview of a single picture.
+    sketching: Option<sketch::Sketching>,
     markdown: Option<Entity<MarkdownView>>,
     plots: Option<Entity<PlotsView>>,
     web: Option<Entity<WebPanel>>,
@@ -226,8 +230,11 @@ pub struct Workspace {
     /// Checking for changes right now; whether to check again afterwards.
     git_looking: bool,
     git_look_again: bool,
+    /// A commit waits for the name and email.
+    git_commit_waits: bool,
     diff: Option<Entity<DiffView>>,
     diff_task: Task<()>,
+    history_task: Task<()>,
     /// Labels, references and files used for completion.
     library: Rc<RefCell<Library>>,
     indexing: Task<()>,
@@ -335,6 +342,7 @@ impl Workspace {
             finding: Task::ready(()),
             installing: None,
             pdfs: vec![],
+            sketching: None,
             markdown: None,
             plots: None,
             web: None,
@@ -378,8 +386,10 @@ impl Workspace {
             git_cancel: Cancel::default(),
             git_looking: false,
             git_look_again: false,
+            git_commit_waits: false,
             diff: None,
             diff_task: Task::ready(()),
+            history_task: Task::ready(()),
             library: Rc::default(),
             indexing: Task::ready(()),
             watch: None,
@@ -523,6 +533,7 @@ impl Workspace {
         self.rendered_pdfs.clear();
         self.made_pages.clear();
         self.stop_live(cx);
+        self.close_sketch(cx);
         self.find.update(cx, |find, cx| find.clear(cx));
         for pdf in std::mem::take(&mut self.pdfs) {
             self.dock.update(cx, |dock, cx| dock.remove(pdf.entity_id(), cx));
@@ -777,6 +788,7 @@ impl Workspace {
                     this.sync_selection(&tab, cx);
                     this.sync_markdown(&tab, cx);
                     this.sync_live(&tab, cx);
+                    this.follow_sketch(window, cx);
                 }
                 cx.notify();
             }
@@ -1171,6 +1183,10 @@ impl Workspace {
 
     fn toggle_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.change_settings(&[Key::Sync], |s| s.sync = !s.sync, window, cx);
+    }
+
+    fn toggle_pdf_dark(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_settings(&[Key::PdfDark], |s| s.pdf_dark = !s.pdf_dark, window, cx);
     }
 
     fn sync_changed(&mut self, sync: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1870,6 +1886,9 @@ impl Workspace {
         let editor = tab.editor.read(cx);
         let (text, cursor) = (editor.text(), editor.cursor_position().line as usize);
         let (first, last) = (cursor.min(held.line - 1), cursor.max(held.line - 1));
+        if self.is_wrong_picture() {
+            return first == last;
+        }
         // If it is too far away, there is no need to check line by line
         last - first < 200 && (first..=last).all(|line| !text.slice_line(line).to_string().trim().is_empty())
     }

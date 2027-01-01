@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::Folders;
 use crate::texts::Texts;
 
 /// A place to stop.
@@ -41,6 +42,7 @@ pub(crate) struct Walk {
 
 struct Walker<'a> {
     dir: PathBuf,
+    folders: Folders,
     texts: &'a Texts,
     walk: Walk,
     chain: Vec<(PathBuf, usize)>,
@@ -59,6 +61,7 @@ const RAW: [&str; 6] = ["verbatim", "verbatim*", "lstlisting", "minted", "commen
 pub(crate) fn walk(main: &Path, texts: &Texts) -> Option<Walk> {
     let mut walker = Walker {
         dir: main.parent()?.to_owned(),
+        folders: Folders::of(main),
         texts,
         walk: Walk::default(),
         chain: vec![],
@@ -75,7 +78,7 @@ pub(crate) fn walk(main: &Path, texts: &Texts) -> Option<Walk> {
 }
 
 /// A line without its comment.
-fn code(line: &str) -> &str {
+pub(crate) fn code(line: &str) -> &str {
     let mut escaped = false;
     for (i, b) in line.bytes().enumerate() {
         match b {
@@ -101,9 +104,8 @@ impl Walker<'_> {
 
     /// The file that `\input{name}` refers to.
     fn name(&self, name: &str) -> PathBuf {
-        let name = name.trim_matches('"').trim_start_matches("./");
-        let full = PathBuf::from(format!("{name}.tex"));
-        if self.dir.join(&full).is_file() { full } else { PathBuf::from(name) }
+        let path = self.folders.find(name, "tex", Path::is_file);
+        path.strip_prefix(&self.dir).map(Path::to_owned).unwrap_or(path)
     }
 
     fn file(&mut self, name: &Path) {
@@ -164,7 +166,9 @@ impl Walker<'_> {
         if code.trim().is_empty() {
             return;
         }
-        if self.blank && self.in_body && self.depth == 0 {
+        // The engine can't be given a copy of a file outside the project
+        let inside = self.chain.iter().all(|(file, _)| file.is_relative());
+        if self.blank && self.in_body && self.depth == 0 && inside {
             self.walk.stops.push(Stop { at: self.walk.lines.len(), chain: self.chain.clone() });
         }
         self.blank = false;

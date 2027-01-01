@@ -13,6 +13,7 @@ use host::process::{self, Cancel, Failure};
 use host::tools;
 
 use crate::Job;
+use crate::rc::Start;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tool {
@@ -45,6 +46,8 @@ impl Tool {
         let dir = std::path::absolute(job.main.parent().unwrap_or(Path::new(""))).map_err(Failure::Io)?;
         let stem = job.main.file_stem().unwrap_or_default().to_string_lossy();
         let mut command = tools::command(self.program());
+        let start = Start::of(job);
+        command.envs(&start.env);
         match self {
             // It finds things in the output folder by itself
             Tool::Biber => {
@@ -54,12 +57,12 @@ impl Tool {
             Tool::Bibtex => {
                 command.arg(format!("{stem}.aux")).current_dir(dir.join(&job.out));
                 for name in ["BIBINPUTS", "BSTINPUTS"] {
-                    command.env(name, search(&dir, env::var_os(name)));
+                    command.env(name, search(&dir, start.var(name)));
                 }
             }
             Tool::Makeindex => {
                 command.args(["-o", &format!("{stem}.ind"), &format!("{stem}.idx")]).current_dir(dir.join(&job.out));
-                command.env("INDEXSTYLE", search(&dir, env::var_os("INDEXSTYLE")));
+                command.env("INDEXSTYLE", search(&dir, start.var("INDEXSTYLE")));
             }
         }
         Ok(process::run_paced(command, cancel)?.0)

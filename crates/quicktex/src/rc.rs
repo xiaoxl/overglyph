@@ -4,9 +4,10 @@
 //! though, and those we can read. Anything we don't know for sure makes the whole file unknown, and then `latexmk` has
 //! to do every build.
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
-use crate::{Engine, OUT};
+use crate::{Engine, Job, OUT, shell};
 
 /// Variables that only matter for viewing, cleaning up or what `latexmk` says.
 const HARMLESS: &[&str] = &[
@@ -68,6 +69,28 @@ const OPTIONS: &[&str] = &[
     "-recorder",
     "-synctex=1",
 ];
+/// Options that let the document run any program.
+const SHELL: &[&str] = &["-shell-escape", "-enable-write18"];
+/// Environment variables that only matter to the programs `latexmk` starts.
+const ENVIRONMENT: &[&str] = &[
+    "BIBINPUTS",
+    "BSTINPUTS",
+    "FORCE_SOURCE_DATE",
+    "INDEXSTYLE",
+    "LUAINPUTS",
+    "OPENTYPEFONTS",
+    "OSFONTDIR",
+    "SOURCE_DATE_EPOCH",
+    "TEXFONTS",
+    "TEXINPUTS",
+    "TEXMFHOME",
+    "TEXMF_OUTPUT_DIRECTORY",
+    "TTFONTS",
+    "TZ",
+    "max_print_line",
+    "openin_any",
+    "openout_any",
+];
 const ENGINES: [Engine; 3] = [Engine::LuaLatex, Engine::XeLatex, Engine::PdfLatex];
 
 /// A place in a settings file.
@@ -98,13 +121,46 @@ pub struct Settings {
     commands: [Command; 3],
     /// The folder for the other files and where it is set. If it is another one, we can't do the build.
     aux: Option<(String, Odd)>,
+    /// Environment variables they set.
+    env: BTreeMap<String, String>,
+}
+
+/// How to start the programs for a document, apart from the options every document gets.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Start {
+    /// The document may run any program.
+    pub shell: bool,
+    pub env: BTreeMap<String, String>,
+}
+
+impl Start {
+    pub fn of(job: &Job) -> Self {
+        let settings = Settings::of(&job.main);
+        let command = job.engine.map(|engine| settings.command(engine));
+        Self { shell: matches!(command, Some(Command::Other { shell: true, .. })), env: settings.env }
+    }
+
+    /// The value the programs get, no matter where it is set.
+    pub fn var(&self, name: &str) -> Option<std::ffi::OsString> {
+        self.env.get(name).map(Into::into).or_else(|| std::env::var_os(name))
+    }
+}
+
+/// The value of an environment variable for programs that work on this main file.
+pub(crate) fn var(main: &Path, name: &str) -> Option<std::ffi::OsString> {
+    Start { shell: false, env: Settings::of(main).env }.var(name)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum Command {
     #[default]
     Usual,
-    Other(Engine, Odd),
+    /// This engine, set at this place. `shell`: with one of [`SHELL`].
+    Other {
+        engine: Engine,
+        odd: Odd,
+        shell: bool,
+    },
     Odd(Odd),
 }
 
@@ -121,7 +177,8 @@ impl Settings {
 
     fn finish(mut self) -> Self {
         // With `$pdflatex = 'lualatex …'`, choosing pdfLaTeX means LuaLaTeX
-        if let Some(Command::Other(engine, _)) = self.engine.map(|engine| self.command(engine)) {
+        // but it isn't started with the options written there
+        if let Some(Command::Other { engine, shell: false, .. }) = self.engine.map(|engine| self.command(engine)) {
             self.engine = Some(*engine);
         }
         if let Some((_, odd)) = self.aux.take_if(|(aux, _)| self.out.as_ref() != Some(aux)) {
@@ -136,7 +193,7 @@ impl Settings {
             _ if self.odd.is_some() => self.odd.clone(),
             Command::Usual => None,
             // `latexmk` would run something else for this engine
-            Command::Other(to, odd) => (*to != engine).then(|| odd.clone()),
+            Command::Other { engine: to, odd, .. } => (*to != engine).then(|| odd.clone()),
             Command::Odd(odd) => Some(odd.clone()),
         }
     }
@@ -171,6 +228,21 @@ impl Settings {
                 };
                 *command = Command::new(&whole, odd);
             }
+            return Some(());
+        }
+        if let Some(rest) = text.strip_prefix("ensure_path") {
+            let list = values(rest)?;
+            let (name, places) = list.split_first()?;
+            return self.ensure(name.meaning()?, places);
+        }
+        if let Some((name, rest)) = variable(text) {
+            let (more, value) = match rest.trim_start().strip_prefix(".=") {
+                Some(value) => (true, value),
+                None => (false, rest.trim_start().strip_prefix('=')?),
+            };
+            let old = if more { self.var(name)? } else { String::new() };
+            let value = old + &self.joined(value)?;
+            self.env.insert(known(name)?, value);
             return Some(());
         }
         if let Some(rest) = text.strip_prefix("push") {
@@ -225,6 +297,67 @@ impl Settings {
         }
     }
 
+    /// The value of an environment variable at this point; empty if it isn't set.
+    fn var(&self, name: &str) -> Option<String> {
+        match (self.env.get(name), std::env::var_os(name)) {
+            (Some(value), _) => Some(value.clone()),
+            (None, Some(value)) => value.into_string().ok(),
+            (None, None) => Some(String::new()),
+        }
+    }
+
+    /// `latexmk`'s `ensure_path`: puts these in front, unless they are already there.
+    fn ensure(&mut self, name: &str, places: &[Value]) -> Option<()> {
+        let name = known(name)?;
+        let mut all = self.var(&name)?;
+        let before: Vec<_> = all.split(SEPARATOR).map(str::to_owned).collect();
+        for place in places {
+            let place = place.meaning()?;
+            if !place.is_empty() && !before.iter().any(|old| old == place) {
+                all = format!("{place}{SEPARATOR}{all}");
+            }
+        }
+        self.env.insert(name, all);
+        Some(())
+    }
+
+    /// The value of `'a' . $ENV{'B'} . "c$ENV{D}"`.
+    fn joined(&self, text: &str) -> Option<String> {
+        const BETWEEN: &str = "$search_path_separator";
+        let (mut all, mut rest) = (String::new(), text.trim());
+        loop {
+            if let Some((name, after)) = variable(rest) {
+                all += &self.var(name)?;
+                rest = after;
+            } else if let Some(after) = rest.strip_prefix(BETWEEN) {
+                all.push(SEPARATOR);
+                rest = after;
+            } else {
+                let (value, after) = Value::read(rest)?;
+                let quoted = rest.starts_with('"');
+                let mut inner = value.text;
+                while let Some(at) = inner.find(if quoted { &['\\', '$', '@'][..] } else { &['\\'][..] }) {
+                    all += &inner[..at];
+                    inner = &inner[at..];
+                    if let Some((name, after)) = variable(inner) {
+                        all += &self.var(name)?;
+                        inner = after;
+                    } else {
+                        all.push(SEPARATOR);
+                        inner = inner.strip_prefix(BETWEEN)?;
+                    }
+                }
+                all += inner;
+                rest = after;
+            }
+            rest = rest.trim_start();
+            if rest.is_empty() {
+                return Some(all);
+            }
+            rest = rest.strip_prefix('.')?.trim_start();
+        }
+    }
+
     /// Like [`of`](Self::of), for one text.
     #[cfg(test)]
     fn from_text(text: &str) -> Self {
@@ -239,13 +372,51 @@ impl Command {
         let mut words = text.split_whitespace();
         let engine = words.next().and_then(|name| ENGINES.into_iter().find(|engine| engine.program() == name));
         let words: Vec<_> = words.map(|word| word.trim_matches('"')).collect();
-        let known = |word: &&str| OPTIONS.contains(&word.replacen("--", "-", 1).as_str());
+        let among = |list: &[&str], word: &str| list.contains(&word.replacen("--", "-", 1).as_str());
+        let known = |word: &&str| among(OPTIONS, word) || among(SHELL, word);
+        let shell = words.iter().any(|word| among(SHELL, word));
         // Without these two it wouldn't be given the output folder or the file
         match engine.filter(|_| words.iter().all(known) && words.contains(&"%O") && words.contains(&"%S")) {
-            Some(engine) => Command::Other(engine, odd()),
+            Some(engine) => Command::Other { engine, odd: odd(), shell },
             None => Command::Odd(odd()),
         }
     }
+}
+
+/// What stands between places in a variable like `TEXINPUTS`.
+pub(crate) const SEPARATOR: char = if cfg!(windows) { ';' } else { ':' };
+
+/// A variable we can pass on.
+fn known(name: &str) -> Option<String> {
+    ENVIRONMENT.contains(&name).then(|| name.to_owned())
+}
+
+/// `$ENV{NAME}` at the start, and the rest.
+fn variable(text: &str) -> Option<(&str, &str)> {
+    let (name, rest) = text.strip_prefix("$ENV")?.trim_start().strip_prefix('{')?.split_once('}')?;
+    let name = name.trim();
+    let bare = ['"', '\''].iter().find_map(|quote| name.strip_prefix(*quote)?.strip_suffix(*quote)).unwrap_or(name);
+    bare.chars().all(|c| c.is_ascii_alphanumeric() || c == '_').then_some((bare, rest))
+}
+
+/// What stops us from building this document ourselves. The place is missing if it isn't about a settings file.
+pub fn blocks(job: &Job) -> Option<Option<Odd>> {
+    let engine = match job.engine {
+        Some(engine) => engine,
+        None => return Some(None),
+    };
+    let settings = Settings::of(&job.main);
+    if let Some(odd) = settings.stops(engine) {
+        return Some(Some(odd));
+    }
+    let set = match settings.command(engine) {
+        Command::Other { odd, shell: true, .. } => Some(odd.clone()),
+        _ => None,
+    };
+    // Searching everywhere below the main file also finds the copies our engines work with
+    let all = Start::of(job).var("TEXINPUTS").unwrap_or_default();
+    let all = all.to_string_lossy().split(SEPARATOR).any(|place| place == ".//");
+    (all || shell::needs_latexmk(job)).then_some(set)
 }
 
 /// The folder that the results for this main file go in, relative to its folder.
@@ -400,9 +571,40 @@ mod tests {
         let all = Settings::from_text("set_tex_cmds('-synctex=1 %O %S');\n$pdf_mode = 5;");
         assert!(ENGINES.iter().all(|engine| all.stops(*engine).is_none()));
         // Only matters with that engine
-        let all = Settings::from_text("\n$pdflatex = 'pdflatex -shell-escape %O %S';\n$pdf_mode = 4;");
+        let all = Settings::from_text("\n$pdflatex = 'pdflatex -8bit %O %S';\n$pdf_mode = 4;");
         assert_eq!(all.stops(Engine::LuaLatex), None);
         assert_eq!(all.stops(Engine::PdfLatex).unwrap().line, 2);
+    }
+
+    #[test]
+    fn knows_when_programs_may_run() {
+        let shell = |text: &str, engine| {
+            let all = Settings::from_text(text);
+            assert_eq!(all.odd, None);
+            (all.stops(engine).is_none(), matches!(all.command(engine), Command::Other { shell: true, .. }))
+        };
+        let one = "$pdflatex = 'pdflatex --shell-escape -synctex=1 %O %S';";
+        assert_eq!(shell(one, Engine::PdfLatex), (true, true));
+        assert_eq!(shell(one, Engine::LuaLatex), (true, false));
+        assert_eq!(shell("set_tex_cmds('-shell-escape %O %S');", Engine::LuaLatex), (true, true));
+        // `latexmk -lualatex` wouldn't use this option
+        let other = "$pdf_mode = 1; $pdflatex = 'lualatex -shell-escape %O %S';";
+        assert_eq!(Settings::from_text(other).engine, Some(Engine::PdfLatex));
+        assert_eq!(shell(other, Engine::PdfLatex), (false, true));
+    }
+
+    #[test]
+    fn follows_environment_variables() {
+        let s = SEPARATOR;
+        let all = Settings::from_text(
+            "$ENV{'TZ'} = 'a';\n$ENV{TZ} = \"b/$ENV{'TZ'}$search_path_separator\" . $ENV{\"TZ\"} . '$x';\n\
+             $ENV{'TTFONTS'} .= 'c';\n$ENV{TTFONTS} .= 'd';\nensure_path('BSTINPUTS', './x//', 'y');\n\
+             ensure_path( 'BSTINPUTS', 'y' );",
+        );
+        assert_eq!(all.odd, None);
+        assert_eq!(all.env["TZ"], format!("b/a{s}a$x"));
+        assert_eq!(all.env["TTFONTS"], "cd");
+        assert_eq!(all.env["BSTINPUTS"], format!("y{s}./x//{s}"));
     }
 
     #[test]
@@ -410,8 +612,11 @@ mod tests {
         for text in [
             "add_cus_dep('glo', 'gls', 0, 'run');",
             "sub run { system('x') }",
-            "$ENV{'TEXINPUTS'} = './sty//:';",
-            "ensure_path('TEXINPUTS', './sty//');",
+            "$ENV{'PATH'} = 'x';",
+            "$ENV{'TEXINPUTS'} = $x;",
+            "$ENV{'TEXINPUTS'} = \"a$x\";",
+            "$ENV{'TEXINPUTS'} = 'a' if 1;",
+            "ensure_path('PATH', 'x');",
             "$pdf_mode = 4 if $^O eq 'linux';",
             "if (1) { $pdf_mode = 4; }",
             "$pdf_mode = $x;",

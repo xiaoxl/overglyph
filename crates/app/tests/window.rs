@@ -12,7 +12,7 @@ use i18n::{Lang, Msg, fill, t};
 use overglyph::actions::*;
 use overglyph::dock::{Beside, Edge, PanelId};
 use overglyph::editor::Tab;
-use overglyph::git::{GitEvent, GitPanel, State};
+use overglyph::git::{DiffEvent, GitEvent, GitPanel, State};
 use overglyph::session::Session;
 use overglyph::sidebar::FilesEvent;
 use overglyph::workspace::Workspace;
@@ -1154,6 +1154,75 @@ fn continue_writing(out: &str, rc: &str, cx: &mut TestAppContext) {
     assert_eq!(pdf.read_with(cx, |pdf, _| pdf.page_count()), 2);
 }
 
+/// Typing in a picture updates only that picture; the document follows once the cursor has left it.
+#[gpui_kit::test]
+async fn previews_one_picture(cx: &mut TestAppContext) {
+    if !has_tex() {
+        return;
+    }
+    let app = App0::new(cx);
+    app.act(cx, ToggleAutoSave);
+    app.act(cx, ToggleAutoClose);
+    std::fs::create_dir(app.dir.path().join("p")).unwrap();
+    let text = "\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\nText.\n\n\
+                \\begin{tikzpicture}\n\\draw (0,0) -- (1,1);\n\n\\end{tikzpicture}\n\\end{document}\n";
+    let main = app.file("p/main.tex", text);
+    app.open(cx, &[main.parent().unwrap(), &main]);
+    let editor = app.active(cx).read_with(cx, |t, _| t.editor.clone());
+    let pause = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+        settle(cx);
+    };
+    let go = |cx: &mut TestAppContext, before: &str| {
+        let at = app.text(cx).find(before).unwrap();
+        editor.update(cx, |e, cx| e.set_selected_range(at..at, cx));
+        pause(cx);
+    };
+    let view = |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, _| w.sketch().cloned());
+    app.act(cx, PreviewPicture);
+    assert!(view(cx).is_none(), "光标不在图里");
+    go(cx, "\n\\end{tikz");
+    app.act(cx, PreviewPicture);
+    cx.simulate_prompt_answer(t(Msg::PromptTrustOk));
+    pause(cx);
+    let width = |cx: &mut TestAppContext| {
+        let view =
+            view(cx).unwrap_or_else(|| panic!("没有画出来：{}", overglyph_tex::quicktex::notes::all().join("\n")));
+        view.read_with(cx, |view, _| view.page_width(0).unwrap())
+    };
+    let small = width(cx);
+    assert!(small < 60., "只有这张图：{small}");
+
+    app.act(cx, Build);
+    settle(cx);
+    let record = main.with_file_name("out").join("main.fdb_latexmk");
+    assert!(record.is_file());
+    app.type_text(cx, "\\draw (0,0) -- (5,0);");
+    pause(cx);
+    let large = width(cx);
+    assert!(large > small + 60., "{small} → {large}");
+    assert!(record.is_file(), "整篇还没有重新排");
+    app.type_text(cx, "\\nope");
+    pause(cx);
+    assert_eq!(width(cx), large, "写错时留着原来的图");
+    let note = |cx: &mut TestAppContext| app.workspace.read_with(cx, |w, cx| w.build_notes(cx)).1;
+    assert_eq!(note(cx), None, "光标还在这一行");
+    go(cx, "\\draw (0,0) -- (1,1)");
+    assert_eq!(note(cx), Some(fill(t(Msg::StatusHeld), &[("line", &8)])));
+    go(cx, "\n\\end{tikz");
+    for _ in 0..5 {
+        cx.simulate_keystrokes(app.window, "backspace");
+    }
+    pause(cx);
+    go(cx, "Text.");
+    assert!(!record.is_file(), "离开图以后整篇跟上");
+    let picture = view(cx).unwrap();
+    picture.update(cx, |_, cx| cx.emit(overglyph::preview::PdfEvent::Closed));
+    cx.run_until_parked();
+    assert!(view(cx).is_none(), "关了面板，引擎也跟着结束");
+}
+
 #[gpui_kit::test]
 async fn builds_quietly_while_writing(cx: &mut TestAppContext) {
     if !has_tex() {
@@ -1700,6 +1769,73 @@ async fn shares_a_paper_through_a_remote(cx: &mut TestAppContext) {
     assert_eq!(app.git_error(cx), None);
     git(&other, &["pull", "-q"]);
     assert_eq!(read(&other.join("x.md")), "一起写的");
+}
+
+/// Merges a branch, with and without conflicts, deletes it, and clones the whole thing.
+#[gpui_kit::test]
+async fn merges_deletes_and_clones(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    let (dir, to) = (app.projects().a, app.dir.path().join("to"));
+    std::fs::create_dir(&to).unwrap();
+    app.open(cx, &[&dir, &dir.join("x.md")]);
+    settle(cx);
+    app.git_do(cx, GitEvent::Init);
+    git(&dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    sign(&dir, "甲");
+    app.git_commit(cx, "第一次");
+    let branch = |name: &str| overglyph_git::Branch { name: name.into(), remote: false };
+    let write = |cx: &mut TestAppContext, text: &str| {
+        app.type_text(cx, text);
+        app.act(cx, Save);
+        settle(cx);
+        app.git_commit(cx, text);
+        assert_eq!(app.git_error(cx), None);
+    };
+    app.git_do(cx, GitEvent::NewBranch("draft".into()));
+    write(cx, "草稿");
+    app.git_do(cx, GitEvent::Switch(branch("main")));
+    assert_eq!(app.text(cx), "x");
+    let delete = |cx: &mut TestAppContext, detail: &str, answer: Msg| {
+        app.git_do(cx, GitEvent::DeleteBranch("draft".into()));
+        let (_, said) = cx.pending_prompt().expect("先问");
+        assert_eq!(said, detail);
+        cx.simulate_prompt_answer(t(answer));
+        app.git_done(cx);
+    };
+    delete(cx, &fill(t(Msg::GitDeleteLost), &[("n", &1)]), Msg::PromptCancel);
+    app.git_do(cx, GitEvent::Merge(branch("draft")));
+    assert_eq!((app.git_error(cx), app.text(cx)), (None, "草稿x".into()), "打开的文件跟着变");
+
+    app.git_do(cx, GitEvent::Switch(branch("draft")));
+    write(cx, "甲");
+    app.git_do(cx, GitEvent::Switch(branch("main")));
+    write(cx, "乙");
+    app.git_do(cx, GitEvent::Merge(branch("draft")));
+    assert_eq!(app.git_files(cx), [("x.md".to_owned(), Change::Conflict)]);
+    let message = |cx: &mut TestAppContext| app.git(cx).read_with(cx, |git, cx| git.message(cx));
+    assert_eq!(message(cx), fill(t(Msg::GitMergeBranchMessage), &[("name", &"draft")]));
+    app.git(cx).update(cx, |_, cx| cx.emit(GitEvent::AbortMerge));
+    settle(cx);
+    cx.simulate_prompt_answer(t(Msg::GitAbort));
+    app.git_done(cx);
+    assert_eq!(message(cx), "");
+    git(&dir, &["merge", "-q", "-X", "ours", "draft"]);
+    delete(cx, t(Msg::GitDeleteSafe), Msg::GitDeleteOk);
+    assert_eq!(app.git_error(cx), None);
+    assert_eq!(git(&dir, &["branch", "--format=%(refname:short)"]), "main");
+
+    app.act(cx, CloneRepository);
+    assert!(app.git(cx).read_with(cx, |git, _| git.asking() == Some(overglyph::git::Form::Clone)));
+    app.git_do(cx, GitEvent::Clone("nothing".into()));
+    assert_eq!(app.git_error(cx).as_deref(), Some(t(Msg::GitNoAddress)));
+    app.git_do(cx, GitEvent::Clone(format!("git clone {}", dir.display())));
+    let place = to.clone();
+    cx.simulate_path_prompt_response(move |_| Some(vec![place]));
+    app.git_done(cx);
+    settle(cx);
+    assert_eq!(app.git_error(cx), None);
+    let root = app.git(cx).read_with(cx, |git, _| git.ready().expect("直接可用").0.root.clone());
+    assert_eq!(root, to.join("a"));
 }
 
 /// Lines that differ from the last commit are marked next to the line numbers; the marks change while typing and are
@@ -2849,4 +2985,124 @@ async fn remembers_where_tools_are(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.check(cx));
     settle(cx);
     assert_eq!(tools::known().0[&Tool::Latexmk], mine, "指定的不换掉");
+}
+
+#[gpui_kit::test]
+async fn goes_back_to_an_earlier_version(cx: &mut TestAppContext) {
+    let app = App0::new(cx);
+    app.act(cx, ToggleAutoSave);
+    let dir = app.projects().a;
+    let main = dir.join("main.tex");
+    app.open(cx, &[&dir, &main]);
+    settle(cx);
+    app.git_do(cx, GitEvent::Init);
+    git(&dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    sign(&dir, "甲");
+    let first = app.text(cx);
+    app.git_commit(cx, "第一次");
+    app.type_text(cx, "% 新的\n");
+    app.act(cx, Save);
+    settle(cx);
+    app.git_commit(cx, "第二次");
+    let second = app.text(cx);
+
+    app.act(cx, ShowHistory);
+    settle(cx);
+    let diff = app.workspace.read_with(cx, |w, _| w.diff().expect("打开了对比").clone());
+    let versions = diff.read_with(cx, |diff, _| diff.history().unwrap().to_vec());
+    assert_eq!(versions.iter().map(|v| &*v.subject).collect::<Vec<_>>(), ["第二次", "第一次"]);
+    let rows = |cx: &mut TestAppContext| diff.read_with(cx, |diff, _| diff.rows().len());
+    assert_eq!(rows(cx), 0);
+    diff.update(cx, |_, cx| cx.emit(DiffEvent::Compare(versions[1].clone())));
+    settle(cx);
+    assert!(rows(cx) > 0);
+    diff.update(cx, |_, cx| cx.emit(DiffEvent::Restore(versions[1].clone())));
+    settle(cx);
+    assert_eq!(app.text(cx), first);
+    assert!(app.dirty(cx), "只改编辑器，不动磁盘");
+    cx.simulate_keystrokes(app.window, "ctrl-z");
+    cx.run_until_parked();
+    assert_eq!(app.text(cx), second);
+
+    // Branches: a file that only one of them has is closed when leaving it
+    app.git_do(cx, GitEvent::NewBranch("draft".into()));
+    let branch = |cx: &mut TestAppContext| app.git(cx).read_with(cx, |git, _| git.ready().unwrap().1.branch.clone());
+    assert_eq!(branch(cx).as_deref(), Some("draft"));
+    std::fs::write(dir.join("extra.tex"), "x\n").unwrap();
+    app.open(cx, &[&dir.join("extra.tex")]);
+    app.type_text(cx, "y");
+    app.act(cx, Save);
+    settle(cx);
+    app.git_commit(cx, "第三次");
+    let to = |name: &str| GitEvent::Switch(overglyph_git::Branch { name: name.into(), remote: false });
+    app.git_do(cx, to("main"));
+    assert_eq!((app.git_error(cx), branch(cx).as_deref()), (None, Some("main")));
+    assert_eq!(app.names(cx), ["main.tex"]);
+    assert!(!dir.join("extra.tex").exists());
+    app.git_do(cx, to("nowhere"));
+    assert!(app.git_error(cx).is_some() && branch(cx).as_deref() == Some("main"));
+}
+
+/// Finds a newer version, puts it in place, and closes the window to start it.
+#[gpui_kit::test]
+async fn updates_itself(cx: &mut TestAppContext) {
+    use std::io::{BufRead as _, Write as _};
+
+    use host::update::Source;
+    use overglyph::workspace::update::{Step, Updater};
+
+    let app = App0::new(cx);
+    let name = if cfg!(windows) { "Overglyph.exe" } else { "Overglyph" };
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file(format!("Overglyph/{name}"), stored).unwrap();
+    zip.write_all(b"new").unwrap();
+    let zip = zip.finish().unwrap().into_inner();
+    let sum = app.file("sum", "");
+    std::fs::write(&sum, &zip).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let home = format!("http://{}", listener.local_addr().unwrap());
+    let asset = serde_json::json!({"browser_download_url": format!("{home}/new.zip"), "size": zip.len(),
+        "digest": format!("sha256:{}", host::update::sha256(&sum).unwrap())});
+    let newest = serde_json::json!({"tag_name": "v99.0.0", "html_url": "", "assets": [asset]}).to_string();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut lines = std::io::BufReader::new(&stream).lines().map_while(Result::ok);
+            let asked = lines.next().unwrap_or_default();
+            lines.take_while(|line| !line.is_empty()).for_each(drop);
+            let body = if asked.contains("new.zip") { &zip[..] } else { newest.as_bytes() };
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body));
+        }
+    });
+    let program = app.file(name, "old");
+    let updater = cx.update(Updater::global);
+    let source = Source { newest: format!("{home}/newest"), downloads: home.clone(), ending: "new.zip".into() };
+    updater.update(cx, |updater, _| updater.use_source(source, program.clone()));
+    let wait = |cx: &mut TestAppContext, done: fn(&Step) -> bool| {
+        for _ in 0..50 {
+            settle(cx);
+            if updater.read_with(cx, |updater, _| done(updater.step())) {
+                return;
+            }
+        }
+        panic!("{:?}", updater.read_with(cx, |updater, _| updater.step().clone()));
+    };
+    app.act(cx, CheckUpdate);
+    wait(cx, |step| matches!(step, Step::Found(release) if release.version == "99.0.0"));
+    // Something is unsaved: cancelling keeps the window, and the new version waits for the next start
+    app.act(cx, ToggleAutoSave);
+    app.update(cx, |workspace, window, cx| {
+        gpui_kit::component::WindowExt::close_all_dialogs(window, cx);
+        workspace.focus_handle(cx).focus(window, cx);
+    });
+    app.act(cx, NewFile);
+    app.type_text(cx, "x");
+    updater.update(cx, |updater, cx| updater.install(cx));
+    wait(cx, |step| matches!(step, Step::Ready(_)));
+    assert_eq!(read(&program), "new");
+    assert!(updater.read_with(cx, |updater, _| updater.restarts()));
+    cx.simulate_prompt_answer(t(Msg::PromptCancel));
+    settle(cx);
+    assert!(!updater.read_with(cx, |updater, _| updater.restarts()) && !cx.windows().is_empty());
 }

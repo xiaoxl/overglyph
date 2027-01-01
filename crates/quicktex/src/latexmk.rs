@@ -94,7 +94,7 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
 
 /// We know everything `latexmk` would do here. If not, it has to do the build.
 pub(crate) fn is_plain(job: &Job) -> bool {
-    job.engine.is_some_and(|engine| Settings::of(&job.main).stops(engine).is_none())
+    crate::rc::blocks(job).is_none()
 }
 
 /// The sources `main` reads, including itself; follows `\input` and `\include` level by level.
@@ -125,7 +125,7 @@ fn walk(
     mut each: impl FnMut(&str, &Path) -> io::Result<()>,
     seen: &mut HashSet<PathBuf>,
 ) -> io::Result<()> {
-    let dir = main.parent().unwrap_or(Path::new(""));
+    let folders = crate::Folders::of(main);
     let mut next = vec![main.to_owned()];
     while let Some(file) = next.pop() {
         if !seen.insert(file.clone()) {
@@ -134,16 +134,8 @@ fn walk(
         // If it can't be read, TeX reports that itself during the build
         let Ok(text) = std::fs::read(&file) else { continue };
         for (command, name) in inputs(&String::from_utf8_lossy(&text)) {
-            let path = Path::new(&name);
-            each(command, path)?;
-            let path = crate::tidy(dir, &name);
-            next.push(if path.extension().is_some_and(|x| x == "tex") {
-                path
-            } else {
-                let mut name = path.into_os_string();
-                name.push(".tex");
-                name.into()
-            });
+            each(command, Path::new(&name))?;
+            next.push(folders.find(&name, "tex", Path::is_file));
         }
     }
     Ok(())

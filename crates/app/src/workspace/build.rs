@@ -112,6 +112,8 @@ pub(super) enum Blocked {
     First,
     /// The engine could not be prepared, or its output is not reliable.
     Engine,
+    /// The text runs other programs directly, and it may be half-written.
+    Runs,
     /// The code or settings in the Quarto document changed; it has to be saved before they can run.
     Code,
     /// This Quarto document can't be updated this way.
@@ -129,6 +131,7 @@ impl Blocked {
             Blocked::Settings(None) => t(Msg::StatusWhySettings).to_owned(),
             Blocked::First => t(Msg::StatusLiveFirst).to_owned(),
             Blocked::Engine => t(Msg::StatusLiveEngine).to_owned(),
+            Blocked::Runs => t(Msg::StatusLiveRuns).to_owned(),
             Blocked::Code => t(Msg::StatusLiveCode).to_owned(),
             Blocked::Quarto => t(Msg::StatusLiveQuarto).to_owned(),
         };
@@ -425,12 +428,13 @@ impl Workspace {
         let mut lines = vec![
             format!("Overglyph {} · {} {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH),
             format!(
-                "auto_build {} · latex_live {} · latex_standby {} (edit {}, save {}, {} min) · auto_save {} · sync {}",
+                "auto_build {} · latex_live {} · latex_standby {} (edit {}, save {}, picture {}, {} min) · auto_save {} · sync {}",
                 settings.auto_build,
                 settings.latex_live,
                 settings.latex_standby,
                 settings.latex_standby_edit,
                 settings.latex_standby_save,
+                settings.latex_standby_picture,
                 settings.latex_standby_minutes,
                 settings.auto_save,
                 settings.sync
@@ -470,7 +474,7 @@ impl Workspace {
             *fresh = false;
         }
         let settings = cx.global::<Session>().settings();
-        if !settings.latex_live {
+        if !settings.latex_live && self.sketching.is_none() {
             return;
         }
         self.pause = cx.spawn_in(window, async move |this, cx| {
@@ -480,7 +484,7 @@ impl Workspace {
     }
 
     /// The unsaved LaTeX sources. This only takes a reference; converting to text is left to the background.
-    fn unsaved_latex(&self, cx: &App) -> Vec<(PathBuf, Rope)> {
+    pub(super) fn unsaved_latex(&self, cx: &App) -> Vec<(PathBuf, Rope)> {
         let tabs = self.tabs.iter().map(|tab| tab.read(cx)).filter(|tab| tab.dirty() && !tab.reference);
         // With other encodings, the saved file would not look like this
         let tabs = tabs.filter(|tab| matches!(tab.format.encoding, Encoding::Utf8 | Encoding::Utf8Bom));
@@ -490,6 +494,9 @@ impl Workspace {
     /// Typesets what is in the editor using the standby engine. If there is no engine or typesetting fails, it stays
     /// silent and leaves it to the normal build after saving.
     pub(super) fn build_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.update_sketch(window, cx) || !cx.global::<Session>().settings().latex_live {
+            return;
+        }
         let Some(path) = self.active.as_ref().and_then(|tab| tab.read(cx).path.clone()) else { return };
         if self.work != Work::Idle {
             self.write_again = true;
@@ -554,9 +561,8 @@ impl Workspace {
             if session.is_new() || !session.is_plain() {
                 let _ = this.update(cx, |this, cx| {
                     if !session.is_plain() {
-                        let job = session.job();
-                        let odd = job.engine.and_then(|engine| quicktex::rc::Settings::of(&job.main).stops(engine));
-                        note(format!("while typing: a latexmkrc needs latexmk: {odd:?}"));
+                        let odd = session.blocks().flatten();
+                        note(format!("while typing: only latexmk can build this: {odd:?}"));
                         this.blocked = Some(Blocked::Settings(odd.map(|odd| (display_name(&odd.file), odd.line))));
                     } else if this.begun.insert(session.job().main.clone()) {
                         // There is no earlier result, so do a full build first; do this only once on the user's behalf,
@@ -605,7 +611,11 @@ impl Workspace {
                     return;
                 }
                 this.held = None;
-                this.blocked = matches!(result, Some(Unsaved::Unable)).then_some(Blocked::Engine);
+                this.blocked = match result {
+                    Some(Unsaved::Unable) => Some(Blocked::Engine),
+                    Some(Unsaved::Runs) => Some(Blocked::Runs),
+                    _ => None,
+                };
                 match result {
                     Some(Unsaved::Made(output)) => {
                         this.build = if output.ok { BuildState::Done } else { BuildState::Failed };
@@ -620,7 +630,7 @@ impl Workspace {
                         }
                     }
                     Some(Unsaved::Held(held)) => this.held = held,
-                    Some(Unsaved::Same | Unsaved::Unable) | None => {}
+                    Some(Unsaved::Same | Unsaved::Unable | Unsaved::Runs) | None => {}
                 }
                 this.show_held(cx);
                 cx.notify();

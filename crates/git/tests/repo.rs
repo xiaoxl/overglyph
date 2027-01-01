@@ -5,7 +5,7 @@ use std::process::Command;
 
 use overglyph_core::project::Kind;
 use overglyph_git::diff::Row;
-use overglyph_git::{Cancel, Change, Error, File, Repo, find, init};
+use overglyph_git::{Branch, Cancel, Change, Error, File, Repo, clone, clone_name, find, init};
 use tempfile::TempDir;
 
 fn has_git() -> bool {
@@ -206,4 +206,141 @@ fn shares_with_a_remote() {
     b.commit(&status(&b).files, "合并", &cancel).unwrap();
     assert!(!status(&b).merging);
     b.push(&status(&b), &cancel).unwrap();
+}
+
+#[test]
+fn looks_back_and_switches_branches() {
+    if !has_git() {
+        return;
+    }
+    let (dir, cancel) = (tempfile::tempdir().unwrap(), Cancel::default());
+    let repo = new(&dir, "p", Kind::Latex);
+    assert_eq!(repo.history(Path::new("main.tex"), &cancel).unwrap(), [], "还没有提交过");
+    let text = "one\ntwo\nthree\nfour\n";
+    write(&repo, "main.tex", text);
+    commit_all(&repo, "first");
+    write(&repo, "main.tex", &text.replace("two", "2"));
+    commit_all(&repo, "second: 改 \"two\"");
+    write(&repo, "other.tex", "x\n");
+    commit_all(&repo, "other");
+    git(&repo.root, &["mv", "main.tex", "新 名.tex"]);
+    commit_all(&repo, "renamed");
+    write(&repo, "新 名.tex", &text.replace("two", "zwei"));
+
+    let (now, old) = (Path::new("新 名.tex"), PathBuf::from("main.tex"));
+    let history = repo.history(now, &cancel).unwrap();
+    let told: Vec<_> = history.iter().map(|v| (&*v.subject, v.path.clone())).collect();
+    let second = "second: 改 \"two\"";
+    assert_eq!(told, [("renamed", now.to_owned()), (second, old.clone()), ("first", old)]);
+    assert!(history.iter().all(|v| v.author == "测试" && v.time > 1_700_000_000));
+    assert_eq!(repo.at(&history[2], &cancel).unwrap().as_deref(), Some(text));
+    let rows = repo.since(&history[2], now, &cancel).unwrap().unwrap();
+    assert!(rows.iter().any(|row| matches!(row, Row::Line { text, .. } if text.contains("zwei"))), "{rows:?}");
+
+    // A change that isn't committed comes along
+    let names = |repo: &Repo| {
+        let status = repo.status(&cancel).unwrap();
+        let names: Vec<_> = status.branches.iter().map(|b| (b.name.clone(), b.remote)).collect();
+        (status.branch.unwrap(), names)
+    };
+    assert_eq!(names(&repo), ("main".into(), vec![("main".into(), false)]));
+    repo.create_branch("draft/2", &cancel).unwrap();
+    assert!(read(&repo, "新 名.tex").contains("zwei"));
+    assert!(matches!(repo.create_branch("draft/2", &cancel), Err(Error::Git(_))));
+    assert!(matches!(repo.create_branch("a b", &cancel), Err(Error::Git(_))));
+    commit_all(&repo, "zwei");
+    let main = repo.status(&cancel).unwrap().branches.into_iter().find(|b| b.name == "main").unwrap();
+    repo.switch(&main, &cancel).unwrap();
+    assert!(read(&repo, "新 名.tex").contains('2'));
+    write(&repo, "新 名.tex", "mine\n");
+    let draft = repo.status(&cancel).unwrap().branches.into_iter().find(|b| b.name == "draft/2").unwrap();
+    assert!(matches!(repo.switch(&draft, &cancel), Err(Error::WouldOverwrite)));
+    assert_eq!((read(&repo, "新 名.tex"), names(&repo).0), ("mine\n".into(), "main".into()), "什么都没变");
+
+    // One that only exists on the remote
+    let copy = dir.path().join("copy");
+    git(dir.path(), &["clone", "--quiet", "p", "copy"]);
+    let copy = find(&copy).unwrap();
+    assert_eq!(names(&copy), ("main".into(), vec![("main".into(), false), ("origin/draft/2".into(), true)]));
+    let theirs = copy.status(&cancel).unwrap().branches.remove(1);
+    copy.switch(&theirs, &cancel).unwrap();
+    let status = copy.status(&cancel).unwrap();
+    assert_eq!((status.branch.as_deref(), status.upstream.as_deref()), (Some("draft/2"), Some("origin/draft/2")));
+    assert!(status.branches.iter().all(|branch| !branch.remote));
+}
+
+#[test]
+fn merges_and_deletes_branches() {
+    if !has_git() {
+        return;
+    }
+    let (dir, cancel) = (tempfile::tempdir().unwrap(), Cancel::default());
+    let repo = new(&dir, "p", Kind::Folder);
+    commit_all(&repo, "first");
+    let branch = |name: &str| Branch { name: name.into(), remote: false };
+    let on = |name: &str, file: &str, text: &str| {
+        repo.switch(&branch(name), &cancel).unwrap();
+        write(&repo, file, text);
+        commit_all(&repo, &format!("{name}: {file}"));
+    };
+    repo.create_branch("a", &cancel).unwrap();
+    on("a", "a.txt", "a\n");
+    repo.switch(&branch("main"), &cancel).unwrap();
+    assert_eq!((repo.only_in("a", &cancel).unwrap(), repo.only_in("main", &cancel).unwrap()), (1, 0));
+    // Only the other one has something new
+    assert!(repo.merge(&branch("a"), &cancel).unwrap());
+    assert!(!repo.merge(&branch("a"), &cancel).unwrap());
+    assert_eq!((read(&repo, "a.txt"), repo.only_in("a", &cancel).unwrap()), ("a\n".into(), 0));
+    // Both have
+    on("a", "a.txt", "a2\n");
+    on("main", "main.txt", "m\n");
+    write(&repo, "a.txt", "not committed\n");
+    assert!(matches!(repo.merge(&branch("a"), &cancel), Err(Error::WouldOverwrite)));
+    assert!(!repo.status(&cancel).unwrap().merging);
+    write(&repo, "a.txt", "a\n");
+    assert!(repo.merge(&branch("a"), &cancel).unwrap());
+    assert_eq!(git(&repo.root, &["log", "-1", "--format=%s"]), "Merge branch 'a'");
+    // In the same place
+    on("a", "a.txt", "theirs\n");
+    on("main", "a.txt", "ours\n");
+    assert!(matches!(repo.merge(&branch("a"), &cancel), Err(Error::Conflicts)));
+    repo.abort_merge(&cancel).unwrap();
+    assert_eq!(read(&repo, "a.txt"), "ours\n");
+
+    assert!(matches!(repo.delete_branch("main", &cancel), Err(Error::Git(_))), "现在的分支删不了");
+    assert_eq!(repo.only_in("a", &cancel).unwrap(), 1);
+    let id = repo.delete_branch("a", &cancel).unwrap();
+    assert_eq!(repo.status(&cancel).unwrap().branches, [branch("main")]);
+    git(&repo.root, &["branch", "again", &id]);
+    assert_eq!(git(&repo.root, &["show", "again:a.txt"]), "theirs");
+}
+
+#[test]
+fn clones() {
+    let names = [
+        ("https://github.com/a/paper.git", "paper"),
+        ("https://github.com/a/paper/ ", "paper"),
+        ("git@github.com:a/paper.git", "paper"),
+        ("host:paper", "paper"),
+        ("C:\\work\\paper", "paper"),
+    ];
+    names.iter().for_each(|(url, name)| assert_eq!(clone_name(url).as_deref(), Some(*name), "{url}"));
+    ["", "paper", "https://x/..", "https://x/a?b"].iter().for_each(|url| assert_eq!(clone_name(url), None, "{url}"));
+    if !has_git() {
+        return;
+    }
+    let (dir, cancel) = (tempfile::tempdir().unwrap(), Cancel::default());
+    let from = new(&dir, "paper", Kind::Folder);
+    commit_all(&from, "first");
+    let (url, to) = (from.root.to_string_lossy().into_owned(), dir.path().join("to 1"));
+    std::fs::create_dir(&to).unwrap();
+    let copy = clone(&url, &to, &cancel).unwrap();
+    // Git for Windows may be set to change the line ends
+    let text = read(&copy, "main.tex").replace("\r\n", "\n");
+    assert_eq!((copy.root.clone(), text), (to.join("paper"), read(&from, "main.tex")));
+    assert!(matches!(clone(&url, &to, &cancel), Err(Error::Exists(path)) if path == copy.root));
+    assert!(copy.root.join("main.tex").exists());
+    let wrong = dir.path().join("none/nothing");
+    assert!(matches!(clone(wrong.to_str().unwrap(), &to, &cancel), Err(Error::Git(_))));
+    assert!(!to.join("nothing").exists());
 }

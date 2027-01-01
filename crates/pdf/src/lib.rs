@@ -3,9 +3,11 @@
 //! Each document has its own thread: the caches in `hayro` cannot be shared between threads or cleared separately. When
 //! the document is closed, the thread ends and the caches are freed with it.
 
+mod dark;
 pub mod text;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
@@ -19,7 +21,8 @@ use hayro::vello_cpu::kurbo::Affine;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
 use hayro::{RenderCache, RenderSettings, render_into};
 
-use text::{Entry, PageText, Reader};
+pub use dark::Paper;
+use text::{Area, Entry, PageText, Reader};
 
 /// The most pixels to render at once, to avoid using hundreds of MB; beyond this, the image of a whole page is smaller
 /// than requested.
@@ -47,6 +50,8 @@ pub struct Want {
     pub width: u32,
     /// Only this part; `None` is the whole page.
     pub part: Option<Part>,
+    /// Draw a dark page on this paper instead of the page as it is.
+    pub paper: Option<Paper>,
 }
 
 /// The image of a page or part of one.
@@ -145,11 +150,15 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
     let reader = RefCell::new(Reader::new(&pdf));
     // Pages whose text has not been sent yet
     let mut unread: Vec<bool> = vec![true; pages.len()];
+    // Where each page has pictures, and whether they are photos once that is known
+    type Pictures = Vec<(Area, Option<bool>)>;
+    let pictures: RefCell<HashMap<usize, Pictures>> = RefCell::default();
     let mut outlined = false;
     let read = |index: usize, unread: &mut Vec<bool>| {
         if std::mem::replace(&mut unread[index], false) {
-            let text = catch_unwind(AssertUnwindSafe(|| reader.borrow_mut().read(&pages[index])));
-            done(Ready::Text(index, text.unwrap_or_default()));
+            let text = catch_unwind(AssertUnwindSafe(|| reader.borrow_mut().read(&pages[index]))).unwrap_or_default();
+            pictures.borrow_mut().insert(index, text.pictures.iter().map(|area| (*area, None)).collect());
+            done(Ready::Text(index, text));
         }
     };
     loop {
@@ -192,7 +201,25 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
         for p in bgra.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
         }
-        done(Ready::Image(Bitmap { want, width: u32::from(pixmap.width()), height: u32::from(pixmap.height()), bgra }));
+        let (width, height) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
+        if let Some(paper) = want.paper {
+            read(index, &mut unread);
+            let (wide, high) = (width as usize, height as usize);
+            let scale = if want.part.is_some() { want.width as f32 / w } else { width as f32 / w };
+            let corner = want.part.map_or((0, 0), |part| (part.x, part.y));
+            let mut photos = vec![];
+            for (area, photo) in pictures.borrow_mut().get_mut(&index).into_iter().flatten() {
+                let place = dark::place(*area, scale, corner, (wide, high));
+                if place[0] < place[2]
+                    && place[1] < place[3]
+                    && *photo.get_or_insert_with(|| dark::is_photo(&bgra, wide, place))
+                {
+                    photos.push(place);
+                }
+            }
+            dark::darken(&mut bgra, wide, paper, &photos);
+        }
+        done(Ready::Image(Bitmap { want, width, height, bgra }));
         read(index, &mut unread);
     }
 }

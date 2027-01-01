@@ -57,6 +57,8 @@ actions!(
         ToggleAutoClose,
         /// Finds the line with the cursor in the PDF.
         ShowInPdf,
+        /// Shows the picture around the cursor on its own.
+        PreviewPicture,
         /// Turns auto save on or off.
         ToggleAutoSave,
         /// Searches in the PDF.
@@ -69,6 +71,12 @@ actions!(
         FindInFiles,
         /// Opens the Git panel.
         ShowGit,
+        /// Clones a Git repository.
+        CloneRepository,
+        /// Looks for a newer version.
+        CheckUpdate,
+        /// Lists the earlier versions of the current file.
+        ShowHistory,
         /// Shows the file tree.
         ShowFiles,
         /// Opens or closes the Quarto live preview.
@@ -79,6 +87,8 @@ actions!(
         ToggleWeb,
         /// Turns marking of the matching lines on selection on or off.
         ToggleSync,
+        /// Shows PDF pages dark or as they are while the app is dark.
+        TogglePdfDark,
         /// Shows or hides the problems panel.
         ToggleProblems,
         /// Shows the terminal, or goes back to the text.
@@ -171,6 +181,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main!("f"), FindPdf, Some("Pdf")),
         KeyBinding::new(main!("c"), CopyPdf, Some("Pdf && !Input")),
         KeyBinding::new(main!("alt-j"), ShowInPdf, None),
+        KeyBinding::new(main!("alt-i"), PreviewPicture, None),
         KeyBinding::new(main!("shift-m"), ToggleProblems, None),
         KeyBinding::new("ctrl-`", ShowTerminal, None),
         // On Windows this key is called ~ while Shift is held.
@@ -231,6 +242,7 @@ pub fn set_menus(cx: &mut App) {
                         .disabled(recent.is_empty()),
                 ),
                 item(Msg::CommandAddReference, &AddReference),
+                item(Msg::CommandCloneRepository, &CloneRepository),
                 sep(),
                 item(Msg::CommandSave, &Save),
                 item(Msg::CommandSaveAs, &SaveAs),
@@ -242,6 +254,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandCloseTab, &CloseTab),
                 item(Msg::CommandQuit, &Quit),
                 sep(),
+                item(Msg::CommandCheckUpdate, &CheckUpdate),
                 version(),
             ]),
             Menu::new(t(Msg::MenuEdit)).items([
@@ -270,6 +283,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::CommandBuildByHand, &BuildByHand).checked(!while_typing && !on_save),
                 sep(),
                 item(Msg::CommandShowInPdf, &ShowInPdf),
+                item(Msg::CommandPreviewPicture, &PreviewPicture),
                 item(Msg::CommandToggleSync, &ToggleSync).checked(sync),
                 sep(),
                 item(Msg::CommandCopyBuildReport, &CopyBuildReport),
@@ -291,6 +305,7 @@ pub fn set_menus(cx: &mut App) {
                 item(Msg::PanelProblems, &ToggleProblems),
                 item(Msg::CommandShowFiles, &ShowFiles),
                 item(Msg::CommandShowGit, &ShowGit),
+                item(Msg::CommandShowHistory, &ShowHistory),
                 item(Msg::CommandToggleMarkdown, &ToggleMarkdown),
                 item(Msg::CommandToggleWeb, &ToggleWeb),
                 item(Msg::CommandToggleWrap, &ToggleWrap).checked(wrap),

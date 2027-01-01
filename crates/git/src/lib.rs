@@ -1,4 +1,4 @@
-//! Calls the installed `git`: status, commit, pull and push.
+//! Calls the installed `git`: clone, status, commit, pull, push and branches.
 //!
 //! Configuration and hooks in a repository can run programs, so everything except [`find`] needs the user's trust
 //! first.
@@ -35,6 +35,10 @@ pub enum Error {
     Conflicts,
     /// The remote has no branch with the same name as the current one.
     NoRemoteBranch(String),
+    /// There is already something at this place.
+    Exists(PathBuf),
+    /// Switching or merging would overwrite changes that are not committed.
+    WouldOverwrite,
     /// The reason given by Git itself.
     Git(String),
 }
@@ -98,6 +102,38 @@ pub struct Status {
     pub remote: Option<String>,
     /// The changed files.
     pub files: Vec<File>,
+    /// All branches, the one committed to last first.
+    pub branches: Vec<Branch>,
+}
+
+/// A branch to switch to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Branch {
+    /// Its name; with the remote in front if it only exists there.
+    pub name: String,
+    /// It only exists on a remote; switching to it creates a local one.
+    pub remote: bool,
+}
+
+impl Branch {
+    fn full_name(&self) -> String {
+        format!("refs/{}/{}", if self.remote { "remotes" } else { "heads" }, self.name)
+    }
+}
+
+/// A version of a file that was committed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Version {
+    /// The id of the commit.
+    pub id: String,
+    /// When it was committed, in seconds since 1970.
+    pub time: i64,
+    /// Who wrote it.
+    pub author: String,
+    /// The first line of the message.
+    pub subject: String,
+    /// Where the file was at that time.
+    pub path: PathBuf,
 }
 
 /// Returns the root of the repository containing the folder. Only looks at files; does not run Git.
@@ -117,6 +153,34 @@ pub fn init(folder: &Path, kind: Kind, cancel: &Cancel) -> Result<Repo> {
         std::fs::write(&ignore, ignored(folder, kind)).map_err(|e| Error::Git(e.to_string()))?;
     }
     Ok(repo)
+}
+
+/// The folder a clone of `url` gets, as `git clone` would name it. `None` if the address doesn't contain a name.
+pub fn clone_name(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches(['/', '\\']);
+    let name = url.rsplit(['/', '\\', ':']).next()?;
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    let fits = !name.is_empty() && !name.starts_with('.') && !name.contains(['<', '>', '"', '|', '?', '*']);
+    (fits && name != url).then(|| name.to_owned())
+}
+
+/// Clones the repository at `url` into a new folder in `parent`. If it fails, the folder is gone again.
+pub fn clone(url: &str, parent: &Path, cancel: &Cancel) -> Result<Repo> {
+    let Some(name) = clone_name(url) else { return Err(Error::Git(url.to_owned())) };
+    let root = parent.join(name);
+    if root.exists() {
+        return Err(Error::Exists(root));
+    }
+    // Not run inside `parent`: if that is in a repository, its settings could run programs
+    let outside = Repo { root: std::env::temp_dir() };
+    let target = root.to_string_lossy();
+    let result = outside.remote_git(&["clone", "--quiet", "--", url.trim(), &target], cancel);
+    let result = result.and_then(|done| if done.ok { Ok(()) } else { Err(Error::Git(explain(&done))) });
+    if result.is_err() {
+        // A stopped Git can't clean up after itself
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    result.map(|()| Repo { root })
 }
 
 const TEX: &str = "\
@@ -254,18 +318,140 @@ impl Repo {
         status.merging = self.exists("MERGE_HEAD", cancel)?;
         let remotes = line(&self.git(&["remote"], cancel)?);
         let mut remotes = remotes.lines();
+        status.branches = self.branches(cancel)?;
         status.remote = remotes.clone().find(|name| *name == "origin").or(remotes.next()).map(str::to_owned);
         Ok(status)
     }
 
-    /// Commits the current contents of these files and nothing else. During a merge it must be all of them.
-    pub fn commit(&self, files: &[File], message: &str, cancel: &Cancel) -> Result<()> {
+    fn branches(&self, cancel: &Cancel) -> Result<Vec<Branch>> {
+        let args = ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(symref)", "refs/heads"];
+        let found = self.git(&[&args[..], &["refs/remotes"]].concat(), cancel)?;
+        let found = String::from_utf8_lossy(&found);
+        // `origin/HEAD` only points at another one
+        let names = found.lines().filter_map(|line| line.split_once('\0').filter(|(_, other)| other.is_empty()));
+        let (mut ours, mut theirs) = (vec![], vec![]);
+        for (name, _) in names {
+            if let Some(name) = name.strip_prefix("refs/heads/") {
+                ours.push(name.to_owned());
+            } else if let Some(name) = name.strip_prefix("refs/remotes/") {
+                theirs.push(name.to_owned());
+            }
+        }
+        theirs.retain(|name| name.split_once('/').is_none_or(|(_, name)| !ours.iter().any(|ours| ours == name)));
+        let ours = ours.into_iter().map(|name| Branch { name, remote: false });
+        Ok(ours.chain(theirs.into_iter().map(|name| Branch { name, remote: true })).collect())
+    }
+
+    /// Switches to another branch. Changes that are not committed come along; if they can't, nothing happens.
+    pub fn switch(&self, branch: &Branch, cancel: &Cancel) -> Result<()> {
+        let args = if branch.remote { &["switch", "--track"][..] } else { &["switch", "--no-guess"] };
+        self.switched(&[args, &[&branch.name]].concat(), cancel)
+    }
+
+    /// Creates a branch here and switches to it.
+    pub fn create_branch(&self, name: &str, cancel: &Cancel) -> Result<()> {
+        // A leading `-` would be taken for an option, and no branch can be called that anyway
+        self.switched(&["switch", "--no-track", &format!("--create={name}")], cancel)
+    }
+
+    fn switched(&self, args: &[&str], cancel: &Cancel) -> Result<()> {
+        let output = self.raw(args, b"", cancel)?;
+        let said = String::from_utf8_lossy(&output.err);
+        match output.ok {
+            true => Ok(()),
+            false if said.contains("would be overwritten by checkout") => Err(Error::WouldOverwrite),
+            false => Err(Error::Git(explain(&output))),
+        }
+    }
+
+    /// Merges this branch into the current one. Returns whether there was anything new.
+    pub fn merge(&self, branch: &Branch, cancel: &Cancel) -> Result<bool> {
+        self.join(&branch.full_name(), true, cancel)
+    }
+
+    /// How many commits only this local branch has. They would be lost with it.
+    pub fn only_in(&self, name: &str, cancel: &Cancel) -> Result<usize> {
+        let (branch, exclude) = (format!("refs/heads/{name}"), format!("--exclude={name}"));
+        let args = ["rev-list", "--count", &branch, "--not", &exclude, "--branches", "--remotes", "--tags", "HEAD"];
+        let count = line(&self.git(&args, cancel)?);
+        count.parse().map_err(|_| Error::Git(count))
+    }
+
+    /// Deletes a local branch, whether or not it has been merged. Returns the short id of its last commit, from which
+    /// it can be created again.
+    pub fn delete_branch(&self, name: &str, cancel: &Cancel) -> Result<String> {
+        let id = line(&self.git(&["rev-parse", "--short", &format!("refs/heads/{name}")], cancel)?);
+        self.git(&["branch", "-D", "--", name], cancel)?;
+        Ok(id)
+    }
+
+    fn check_identity(&self, cancel: &Cancel) -> Result<()> {
         for name in ["user.name", "user.email"] {
             let env = format!("GIT_AUTHOR_{}", name[5..].to_uppercase());
             if std::env::var_os(env).is_none() && self.config(name, cancel)?.is_none() {
                 return Err(Error::NoIdentity);
             }
         }
+        Ok(())
+    }
+
+    /// Takes over the commits of `from`, a full name. If both sides have new ones, merges only when `merge` is set.
+    /// Returns whether there was anything new.
+    fn join(&self, from: &str, merge: bool, cancel: &Cancel) -> Result<bool> {
+        let counts = line(&self.git(&["rev-list", "--left-right", "--count", &format!("HEAD...{from}")], cancel)?);
+        let mut counts = counts.split_whitespace().map(|n| n.parse().unwrap_or(0));
+        let (ours, theirs): (usize, usize) = (counts.next().unwrap_or(0), counts.next().unwrap_or(0));
+        if theirs == 0 {
+            return Ok(false);
+        }
+        let merged = if ours > 0 {
+            if !merge {
+                return Err(Error::Diverged);
+            }
+            self.check_identity(cancel)?;
+            // A repository created on GitHub with a README has no history in common with the local one
+            // What Git would write itself, had it been given the short name
+            let message = match from.strip_prefix("refs/heads/") {
+                Some(name) => format!("--message=Merge branch '{name}'"),
+                None => {
+                    format!("--message=Merge remote-tracking branch '{}'", from.trim_start_matches("refs/remotes/"))
+                }
+            };
+            self.raw(&["merge", "--ff", &message, "--allow-unrelated-histories", from], b"", cancel)?
+        } else {
+            self.raw(&["merge", "--ff-only", from], b"", cancel)?
+        };
+        let said = String::from_utf8_lossy(&merged.err);
+        match merged.ok {
+            true => Ok(true),
+            false if said.contains("would be overwritten by merge") => Err(Error::WouldOverwrite),
+            false if self.exists("MERGE_HEAD", cancel)? => Err(Error::Conflicts),
+            false => Err(Error::Git(explain(&merged))),
+        }
+    }
+
+    /// The versions of this file that were committed, the newest first. Follows it to where it was before it was
+    /// renamed.
+    pub fn history(&self, path: &Path, cancel: &Cancel) -> Result<Vec<Version>> {
+        if !self.exists("HEAD", cancel)? {
+            return Ok(vec![]);
+        }
+        let mut args = ["log", "--follow", "--max-count=500", "--format=%x01%H%x1f%at%x1f%an%x1f%s", "--name-status"]
+            .map(|arg| OsStr::new(arg).to_owned())
+            .to_vec();
+        args.extend(["-z", "--"].map(Into::into));
+        args.push(path.into());
+        Ok(versions(&self.git(&args, cancel)?))
+    }
+
+    /// The contents of this version. `None` if it is not text or too large.
+    pub fn at(&self, version: &Version, cancel: &Cancel) -> Result<Option<String>> {
+        self.content(&version.id, &version.path, cancel)
+    }
+
+    /// Commits the current contents of these files and nothing else. During a merge it must be all of them.
+    pub fn commit(&self, files: &[File], message: &str, cancel: &Cancel) -> Result<()> {
+        self.check_identity(cancel)?;
         let conflicts = files.iter().filter(|file| file.change == Change::Conflict).map(|file| &file.path);
         let marked: Vec<_> = conflicts.filter(|path| has_markers(&self.root.join(path))).cloned().collect();
         if !marked.is_empty() {
@@ -332,24 +518,7 @@ impl Repo {
             return Err(Error::NoRemoteBranch(status.branch.clone().unwrap_or_default()));
         }
         let new = if self.exists("HEAD", cancel)? {
-            let counts = line(&self.git(&["rev-list", "--left-right", "--count", &format!("HEAD...{from}")], cancel)?);
-            let mut counts = counts.split_whitespace().map(|n| n.parse().unwrap_or(0));
-            let (ours, theirs): (usize, usize) = (counts.next().unwrap_or(0), counts.next().unwrap_or(0));
-            if theirs > 0 && ours > 0 {
-                if !merge {
-                    return Err(Error::Diverged);
-                }
-                // A repository created on GitHub with a README has no history in common with the local one
-                let args = ["merge", "--ff", "--no-edit", "--allow-unrelated-histories", &from];
-                let merged = self.raw(&args, b"", cancel)?;
-                if !merged.ok {
-                    let conflicts = self.exists("MERGE_HEAD", cancel)?;
-                    return Err(if conflicts { Error::Conflicts } else { Error::Git(explain(&merged)) });
-                }
-            } else if theirs > 0 {
-                self.git(&["merge", "--ff-only", &from], cancel)?;
-            }
-            theirs > 0
+            self.join(&from, merge, cancel)?
         } else {
             self.git(&["merge", "--ff-only", &from], cancel)?;
             true
@@ -389,8 +558,27 @@ impl Repo {
     /// Returns the contents in the last commit; the path is relative to the repository root. `None` if it is not text
     /// or too large.
     pub fn committed(&self, path: &Path, cancel: &Cancel) -> Result<Option<String>> {
+        self.content("HEAD", path, cancel)
+    }
+
+    fn content(&self, commit: &str, path: &Path, cancel: &Cancel) -> Result<Option<String>> {
         let name = slashed(path).unwrap_or_default();
-        Ok(file::text(&self.git(&["cat-file", "--filters", &format!("HEAD:{name}")], cancel)?))
+        Ok(file::text(&self.git(&["cat-file", "--filters", &format!("{commit}:{name}")], cancel)?))
+    }
+
+    /// Compares an earlier version with the file as it is now. `None` if it is not text or too large.
+    pub fn since(&self, version: &Version, path: &Path, cancel: &Cancel) -> Result<Option<Vec<diff::Row>>> {
+        let old = self.at(version, cancel)?;
+        Ok(old.zip(self.now(path)?).map(|(old, new)| diff::diff(&old, &new)))
+    }
+
+    /// The file as it is on disk.
+    fn now(&self, path: &Path) -> Result<Option<String>> {
+        match file::load(&self.root.join(path)) {
+            Ok(loaded) => Ok(Some(loaded.text)),
+            Err(file::LoadError::Io(e)) => Err(Error::Git(e.to_string())),
+            Err(_) => Ok(None),
+        }
     }
 
     /// Compares with the last commit. `None` if it is not text or too large.
@@ -400,15 +588,7 @@ impl Repo {
         } else {
             self.committed(file.old.as_ref().unwrap_or(&file.path), cancel)?
         };
-        let new = if file.change == Change::Deleted {
-            Some(String::new())
-        } else {
-            match file::load(&self.root.join(&file.path)) {
-                Ok(loaded) => Some(loaded.text),
-                Err(file::LoadError::Io(e)) => return Err(Error::Git(e.to_string())),
-                Err(_) => None,
-            }
-        };
+        let new = if file.change == Change::Deleted { Some(String::new()) } else { self.now(&file.path)? };
         Ok(old.zip(new).map(|(old, new)| diff::diff(&old, &new)))
     }
 }
@@ -457,6 +637,25 @@ fn path_from(bytes: &[u8]) -> PathBuf {
 #[cfg(not(unix))]
 fn path_from(bytes: &[u8]) -> PathBuf {
     String::from_utf8_lossy(bytes).split('/').collect()
+}
+
+/// Parses what `git log` says in [`Repo::history`].
+fn versions(out: &[u8]) -> Vec<Version> {
+    let commits = out.split(|b| *b == 1).skip(1);
+    let parse = |commit: &[u8]| {
+        let mut parts = commit.split(|b| *b == 0);
+        let head = String::from_utf8_lossy(parts.next()?).into_owned();
+        let mut head = head.splitn(4, '\u{1f}').map(str::to_owned);
+        let (id, time) = (head.next()?, head.next()?.parse().ok()?);
+        let (author, subject) = (head.next()?, head.next()?);
+        // The kind of change, then the path; for a rename the old path comes first
+        let kind = parts.next()?.trim_ascii_start().first().copied()?;
+        let first = parts.next()?;
+        let path = if matches!(kind, b'R' | b'C') { parts.next()? } else { first };
+        // A commit that deleted it has nothing to look at
+        (kind != b'D').then(|| Version { id, time, author, subject, path: path_from(path) })
+    };
+    commits.filter_map(parse).collect()
 }
 
 /// Parses `git status --porcelain=v2 --branch -z`.

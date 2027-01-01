@@ -30,7 +30,7 @@ fn sample() -> Vec<u8> {
 }
 
 fn whole(page: usize, width: u32) -> Want {
-    Want { page, width, part: None }
+    Want { page, width, part: None, paper: None }
 }
 
 #[test]
@@ -59,11 +59,18 @@ fn renders_what_is_wanted() {
 
     // A part is drawn at the requested size: the red edge is exactly in the middle
     let part = Part { x: 9_900, y: 5_000, width: 200, height: 100 };
-    doc.want(vec![Want { page: 0, width: 20_000, part: Some(part) }]);
+    doc.want(vec![Want { page: 0, width: 20_000, part: Some(part), paper: None }]);
     let near = next();
     assert_eq!((near.width, near.height), (200, 100));
     let pixel = |x: usize| &near.bgra[(50 * 200 + x) * 4..][..4];
     assert_eq!((pixel(98), pixel(101)), (&[0, 0, 255, 255][..], &[255; 4][..]));
+
+    // On dark paper the blank half takes its color, and red stays red
+    doc.want(vec![Want { paper: Some([30, 31, 32]), ..whole(0, 100) }]);
+    let dark = next();
+    let pixel = |x: usize| &dark.bgra[(25 * 100 + x) * 4..][..4];
+    assert_eq!(pixel(80), [30, 31, 32, 255]);
+    assert!(pixel(20)[2] > 200 && pixel(20)[0] < 150);
     drop(doc);
     assert!(pages.recv_timeout(Duration::from_secs(20)).is_err(), "关掉以后线程结束");
 }
