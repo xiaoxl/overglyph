@@ -85,8 +85,13 @@ pub struct Settings {
     pub latex_standby_minutes: usize,
     /// Typeset unsaved changes too whenever typing pauses.
     pub latex_live: bool,
-    /// The folder for pasted pictures, relative to the main file or the document.
+    /// The folder for pasted pictures in LaTeX, relative to the main file. `{workspace}` is the project folder, and
+    /// `{date}` and `{time}` are replaced too.
+    pub picture_folder_latex: String,
+    /// The same for Quarto and Markdown, relative to the document.
     pub picture_folder: String,
+    /// What pasted pictures without a name are called.
+    pub picture_name: String,
     /// Which Quarto to use.
     pub quarto: Quarto,
     /// The program to use for R in the terminal; empty means find it automatically.
@@ -124,7 +129,9 @@ impl Default for Settings {
             latex_standby_picture: true,
             latex_standby_minutes: 10,
             latex_live: true,
-            picture_folder: "assets".to_owned(),
+            picture_folder_latex: "{workspace}/assets/pics/{date}".to_owned(),
+            picture_folder: "assets/pics/{date}".to_owned(),
+            picture_name: "{time}".to_owned(),
             quarto: Quarto::Auto,
             r: String::new(),
             python: String::new(),
@@ -159,7 +166,9 @@ pub enum Key {
     LatexStandbyPicture,
     LatexStandbyMinutes,
     LatexLive,
+    PictureFolderLatex,
     PictureFolder,
+    PictureName,
     Quarto,
     /// R in the terminal.
     R,
@@ -230,7 +239,7 @@ impl Problem {
 
 impl Key {
     /// All settings, in the order used in the file.
-    pub const ALL: [Key; 27] = [
+    pub const ALL: [Key; 29] = [
         Key::Language,
         Key::Theme,
         Key::UiFont,
@@ -251,7 +260,9 @@ impl Key {
         Key::LatexStandbyPicture,
         Key::LatexStandbyMinutes,
         Key::LatexLive,
+        Key::PictureFolderLatex,
         Key::PictureFolder,
+        Key::PictureName,
         Key::Quarto,
         Key::R,
         Key::Python,
@@ -283,7 +294,9 @@ impl Key {
             Key::LatexStandbyPicture => "latex_standby_picture",
             Key::LatexStandbyMinutes => "latex_standby_minutes",
             Key::LatexLive => "latex_live",
+            Key::PictureFolderLatex => "picture_folder_latex",
             Key::PictureFolder => "picture_folder",
+            Key::PictureName => "picture_name",
             Key::Quarto => "quarto",
             Key::R => "r",
             Key::Python => "python",
@@ -325,7 +338,9 @@ impl Settings {
             Key::LatexStandbyPicture => self.latex_standby_picture.into(),
             Key::LatexStandbyMinutes => number(self.latex_standby_minutes as f64),
             Key::LatexLive => self.latex_live.into(),
+            Key::PictureFolderLatex => self.picture_folder_latex.as_str().into(),
             Key::PictureFolder => self.picture_folder.as_str().into(),
+            Key::PictureName => self.picture_name.as_str().into(),
             Key::Quarto => word(QUARTOS, &self.quarto),
             Key::R => self.r.as_str().into(),
             Key::Python => self.python.as_str().into(),
@@ -375,7 +390,9 @@ impl Settings {
             Key::LatexStandbyPicture => flag(&mut self.latex_standby_picture, from),
             Key::LatexStandbyMinutes => whole(&mut self.latex_standby_minutes, from, 1, 1440),
             Key::LatexLive => flag(&mut self.latex_live, from),
+            Key::PictureFolderLatex => text(&mut self.picture_folder_latex, from),
             Key::PictureFolder => text(&mut self.picture_folder, from),
+            Key::PictureName => text(&mut self.picture_name, from),
             Key::Quarto => pick(&mut self.quarto, from, QUARTOS),
             Key::R => text(&mut self.r, from),
             Key::Python => text(&mut self.python, from),

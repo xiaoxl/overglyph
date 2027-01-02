@@ -166,7 +166,9 @@ fn title(key: Key) -> &'static str {
         Key::LatexStandbyPicture => Msg::OptionLatexStandbyPicture,
         Key::LatexStandbyMinutes => Msg::OptionLatexStandbyMinutes,
         Key::LatexLive => Msg::OptionLatexLive,
+        Key::PictureFolderLatex => Msg::OptionPictureFolderLatex,
         Key::PictureFolder => Msg::OptionPictureFolder,
+        Key::PictureName => Msg::OptionPictureName,
         Key::Quarto => Msg::OptionQuarto,
         Key::R => Msg::OptionR,
         // Chosen in the list of tools
@@ -259,7 +261,9 @@ impl SettingsView {
             .item(at.number(Key::TabWidth, (1., 8., 1.), |s| s.tab_width as f64, |s, n| s.tab_width = n as usize))
             .item(at.switch(Key::AutoClose, |s| &mut s.auto_close))
             .item(at.switch(Key::Sync, |s| &mut s.sync))
-            .item(at.text(Key::PictureFolder, |s| &mut s.picture_folder));
+            .item(at.text(Key::PictureFolderLatex, |s| &mut s.picture_folder_latex))
+            .item(at.text(Key::PictureFolder, |s| &mut s.picture_folder))
+            .item(at.text(Key::PictureName, |s| &mut s.picture_name));
         let saving = SettingGroup::new()
             .title(t(Msg::OptionSaving))
             .item(at.switch(Key::AutoSave, |s| &mut s.auto_save))

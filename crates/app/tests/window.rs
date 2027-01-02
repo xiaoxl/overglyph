@@ -2061,13 +2061,13 @@ async fn pastes_pictures(cx: &mut TestAppContext) {
     let text = app.text(cx);
     let path = text.split("\\linewidth]{").nth(1).unwrap().split('}').next().unwrap();
     let parts: Vec<_> = path.split('/').collect();
-    assert!(matches!(parts[..], ["assets", "pics", day, time] if day.len() == 10 && time.len() == 10), "{text}");
+    assert!(matches!(parts[..], ["assets", "pics", day, time] if day.len() == 8 && time.len() == 10), "{text}");
     assert!(std::fs::read(root.join(path)).unwrap().starts_with(b"\x89PNG"));
     assert!(text.starts_with("\\begin{figure}") && app.dirty(cx), "{text}");
     app.type_text(cx, "caption");
     assert!(app.text(cx).contains("\\caption{caption}"), "光标在说明里");
 
-    // A file with a name: copied into assets; paths in Markdown are relative to the document itself
+    // A file with a name: copied next to the document; paths in Markdown are relative to the document itself
     app.open(cx, &[&notes]);
     paste(cx, ClipboardItem::new_string("words".into()));
     assert_eq!(app.text(cx), "words", "文字照常粘贴");
@@ -2075,8 +2075,10 @@ async fn pastes_pictures(cx: &mut TestAppContext) {
         entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(vec![path.to_owned()].into()))],
     };
     paste(cx, copied(&photo));
-    assert_eq!(app.text(cx), "words![](assets/my-photo.png)");
-    assert!(root.join("ch/assets/my-photo.png").exists() && photo.exists());
+    let text = app.text(cx);
+    let copy = text.strip_prefix("words![](").and_then(|rest| rest.strip_suffix(')')).unwrap();
+    assert!(copy.starts_with("assets/pics/") && copy.ends_with("/my-photo.png"), "{text}");
+    assert!(root.join("ch").join(copy).exists() && photo.exists());
     app.act(cx, gpui_kit::component::input::SelectAll);
     paste(cx, copied(&root.join(path)));
     assert_eq!(app.text(cx), format!("![](../{path})"), "项目里的不再复制，选中的被换掉");

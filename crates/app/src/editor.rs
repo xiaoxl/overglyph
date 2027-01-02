@@ -25,10 +25,10 @@ use overglyph_git::diff::{self, Lines};
 use crate::complete::{Completer, Library, Place};
 use crate::dock::{Panel, Zone};
 use crate::fault::{self, Fault};
-use crate::picture::is_picture;
 use crate::preview::mark_color;
 use crate::session::Session;
 use crate::settings::tab_size;
+use overglyph_core::picture::is_picture;
 
 /// How long after typing stops to write the recovery file.
 const DRAFT_DELAY: Duration = Duration::from_secs(1);
