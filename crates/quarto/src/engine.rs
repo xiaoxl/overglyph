@@ -441,21 +441,24 @@ impl Typesetter {
         let (capturing, inner) = (self.capture.is_some(), Cancel::default());
         thread::scope(|scope| {
             let work = scope.spawn(|| work(command, &inner));
+            let mut waiting = None;
             while !work.is_finished() {
-                // Once we have the `.tex`, all that Quarto would still do is look into why typesetting failed. That can
-                // take longer than everything before, on Windows more than ten seconds.
+                // Once we have the `.tex`, nothing else is wanted from Quarto
                 if !inner.cancelled() && (cancel.cancelled() || capturing && matches!(self.capture, Some(Some(_)))) {
                     inner.cancel();
                 }
                 match listener.accept() {
                     Ok((stream, _)) => {
                         // If we can't make sense of each other, hang up; the stand-in will manage on its own
-                        let _ = self.answer(stream, &key, cancel);
+                        waiting = self.answer(stream, &key, cancel).ok().flatten().or(waiting);
                     }
                     Err(_) => thread::sleep(Duration::from_millis(5)),
                 }
             }
-            work.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            let done = work.join();
+            // It has been stopped as well, but if not, it must not run the real engine now
+            let _ = waiting.map(|mut stream| stream.write_all(STOP.as_bytes()));
+            done.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         })
     }
 
@@ -488,7 +491,9 @@ impl Typesetter {
         Ok(listener)
     }
 
-    fn answer(&mut self, mut stream: TcpStream, key: &str, cancel: &Cancel) -> io::Result<()> {
+    /// Returns the connection if the stand-in has to stay as it is. Otherwise Quarto would go on and look into why
+    /// typesetting failed, with programs that might outlive it and take many seconds.
+    fn answer(&mut self, mut stream: TcpStream, key: &str, cancel: &Cancel) -> io::Result<Option<TcpStream>> {
         stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         let mut text = String::new();
@@ -497,17 +502,20 @@ impl Typesetter {
             if let Some(request) = Request::find(&text, key, |_| true) {
                 *capture = fs::read(&request.main).ok().map(|tex| (request.engine, steady(tex)));
                 // Don't typeset; this render ends here
+                if capture.is_some() {
+                    return Ok(Some(stream));
+                }
                 stream.write_all(STOP.as_bytes())?;
             }
-            return Ok(());
+            return Ok(None);
         }
-        let Some(request) = Request::read(&text, key) else { return Ok(()) };
+        let Some(request) = Request::read(&text, key) else { return Ok(None) };
         if self.typeset(request, cancel).is_some() {
             stream.write_all(DONE.as_bytes())?;
         } else if self.broken {
             stream.write_all(STOP.as_bytes())?;
         }
-        Ok(())
+        Ok(None)
     }
 }
 

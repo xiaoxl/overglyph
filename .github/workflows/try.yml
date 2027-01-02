@@ -1,4 +1,4 @@
-# Tries something out on real Windows; runs whenever this file changes. This time: the extension in
+# Tries something out on real Windows; runs whenever this file or the extension changes. This time: the extension in
 # VS Code, together with LaTeX Workshop, its own PDF window, and with Quarto's extension.
 name: Try
 
