@@ -29,7 +29,7 @@ enum Page {
     Popup(String),
     /// It wants to download something or open another program.
     Blocked(String),
-    /// A message from `page.js`.
+    /// A message from the script [`PAGE`](foliosync::quarto::PAGE).
     Said(String),
 }
 
@@ -159,17 +159,17 @@ impl WebPanel {
     /// Marks the content that comes from these lines of the files with these numbers, scrolling to it if needed.
     pub fn mark(&self, parts: &[u32], lines: Option<RangeInclusive<usize>>, cx: &App) {
         let (from, to) = lines.map_or((0, 0), |lines| (*lines.start(), *lines.end()));
-        self.script(&format!("window.__overglyph?.mark({parts:?}, {from}, {to}, true)"), cx);
+        self.script(&format!("window.__foliosync?.mark({parts:?}, {from}, {to}, true)"), cx);
     }
 
     /// Scrolls the content that comes from this line of the file with this number to the top.
     pub fn align(&self, part: u32, line: usize, cx: &App) {
-        self.script(&format!("window.__overglyph?.align({part}, {line})"), cx);
+        self.script(&format!("window.__foliosync?.align({part}, {line})"), cx);
     }
 
     /// Tells the page which included files we know. It doesn't mention content from others.
     pub fn know(&self, parts: &[u32], cx: &App) {
-        self.script(&format!("window.__overglyph?.know({parts:?})"), cx);
+        self.script(&format!("window.__foliosync?.know({parts:?})"), cx);
     }
 
     fn script(&self, code: &str, cx: &App) {
@@ -373,7 +373,7 @@ fn build(
                 }
             }
         })
-        .with_initialization_script(include_str!("page.js"))
+        .with_initialization_script(foliosync::quarto::PAGE)
         .with_ipc_handler({
             let tell = tell.clone();
             move |request| tell(Page::Said(request.into_body()))
@@ -382,7 +382,7 @@ fn build(
     WebView::build(builder, window, cx).map_err(|e| e.to_string())
 }
 
-/// Interprets messages from `page.js`. Other pages can send messages too, so only these few kinds are accepted.
+/// Interprets messages from the script [`PAGE`](foliosync::quarto::PAGE). Other pages can send messages too, so only these few kinds are accepted.
 fn heard(text: &str) -> Option<WebEvent> {
     if let Some(parts) = text.strip_prefix("parts ") {
         let parts: Vec<(u32, usize, usize, String)> = serde_json::from_str(parts).ok()?;
@@ -548,16 +548,6 @@ mod tests {
     use wry::http::Request;
 
     use super::{LOCAL, Sample, WebEvent, allowed, decode, encode, full_url, heard, serve};
-
-    /// One mistake in the script would silently turn all of it off.
-    #[test]
-    fn the_script_can_be_parsed() {
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/src/page.js");
-        match std::process::Command::new("node").args(["--check", file]).output() {
-            Ok(said) => assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr)),
-            Err(_) => eprintln!("没有 node，跳过"),
-        }
-    }
 
     #[test]
     fn understands_the_page() {

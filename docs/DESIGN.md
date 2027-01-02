@@ -348,7 +348,7 @@ Markdown 里的 `tikzpicture` 还没有做。LaTeX 文档里的已有（`warmtex
 ### 和源码的对应
 都对应到行，选中时两边标出来，滚动只跟网页。
 
-- **网页**：q2 的实时预览在每一段上写了 `data-loc`（源码的行列）。`page.js` 注入网页，靠它标记、滚动，并把网页里的选择和双击告诉程序。`quarto preview` 没有这个属性，所以不能对应
+- **网页**：q2 的实时预览在每一段上写了 `data-loc`（源码的行列）。`foliosync` 的 `page.js` 注入网页，靠它标记、滚动，并把网页里的选择和双击告诉程序。`quarto preview` 没有这个属性，所以不能对应
 - **PDF**：渲染时加上 `-synctex=1` 和 `keep-tex`，SyncTeX 记的是中间 `.tex` 的行。把 `.tex` 和 `.qmd` 的词对齐（800 行的论文约 15 毫秒），换成 `.qmd` 的行号，再删掉这两个中间文件。对应关系只在内存里，重新打开程序后要渲染一次才有
 - 排 PDF 用的是我们等着的引擎，不用改 Quarto，见 [warmtex 的说明](https://github.com/xiaoxl/warmtex/blob/main/docs/quarto.md)。用户点“渲染”时完整地排，保存时用快的；和 LaTeX 共用一个开关
 - `{{< include >}}` 进来的文件有自己的行（`foliosync/src/quarto/parts.rs`），网页和 PDF 都一样：双击跳到那个文件，选中、滚动也对应到它；没有打开时，标出引入它的那一行。q2 在网页里给引入的文件另外编号（按先后连续，但不从 1 开始），所以拿几段内容和文件对照，认出编号。编辑引入的文件时，页面不换成它自己的预览

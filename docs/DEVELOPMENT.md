@@ -68,7 +68,7 @@ cargo run -p overglyph-cli -- tools         # 命令行：找到了哪些工具
 | `editor.rs`、`fault.rs`、`syntax.rs`、`complete.rs` | 一个标签里的文字、错误标记、高亮、补全 |
 | `preview.rs` | PDF 面板，画面和位置来自 `foliosync` |
 | `markdown.rs`、`math.rs`、`photos.rs` | Markdown 预览、公式、图片 |
-| `web.rs`、`page.js` | 网页面板 |
+| `web.rs` | 网页面板。注入网页的脚本在 `foliosync` |
 | `console.rs`、`plots.rs` | 终端、画的图。光标处该运行哪一段在 `warmtex-editing` |
 | `actions.rs`、`palette.rs` | 所有命令、快捷键和菜单；命令面板 |
 
