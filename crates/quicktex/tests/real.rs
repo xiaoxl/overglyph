@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use host::process::Cancel;
 use quicktex::log::Level;
-use quicktex::{Drawn, Engine, Job, Keep, Mode, Session, Sketch, Sketcher, Unsaved, Why};
+use quicktex::{Drawn, Engine, Job, Keep, Mode, Refusal, Session, Sketch, Sketcher, Unsaved, Why};
+use runner::process::Cancel;
 
 fn has(program: &str) -> bool {
     let found = Command::new(program).arg("--version").output().is_ok();
@@ -18,8 +18,21 @@ fn has(program: &str) -> bool {
     found
 }
 
+thread_local! {
+    /// The output folder in this test.
+    static OUT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("out") };
+}
+
+fn job(main: &Path, engine: Engine) -> Job {
+    Job::new(main.to_owned(), Some(engine)).with_out(OUT.get())
+}
+
+fn out(main: &Path) -> std::path::PathBuf {
+    job(main, Engine::PdfLatex).folder()
+}
+
 fn session(main: &Path, engine: Engine) -> Session {
-    Session::new(Job::new(main.to_owned(), Some(engine)))
+    Session::new(job(main, engine))
 }
 
 /// Builds once and returns, for each result, whether it is the last one.
@@ -36,16 +49,16 @@ fn build(session: &mut Session, mode: Mode) -> Vec<bool> {
 
 /// This only exists after a `latexmk` build; our own runs delete it.
 fn used_latexmk(main: &Path) -> bool {
-    main.with_file_name("out").join(main.with_extension("fdb_latexmk").file_name().unwrap()).is_file()
+    out(main).join(main.with_extension("fdb_latexmk").file_name().unwrap()).is_file()
 }
 
 fn aux(main: &Path) -> String {
-    std::fs::read_to_string(main.with_file_name("out").join("my paper.aux")).unwrap()
+    std::fs::read_to_string(out(main).join("my paper.aux")).unwrap()
 }
 
 /// The typeset text and bookmarks; without Poppler, only what is not text is checked.
 fn pages(main: &Path) -> Vec<u8> {
-    let pdf = main.with_file_name("out").join("my paper.pdf");
+    let pdf = out(main).join("my paper.pdf");
     let run = |program: &str, args: &[&str]| {
         Command::new(program).args(args).arg(&pdf).arg("-").output().map(|o| o.stdout).unwrap_or_default()
     };
@@ -55,18 +68,23 @@ fn pages(main: &Path) -> Vec<u8> {
     [run("pdftotext", &["-layout"]), html.concat()].concat()
 }
 
+/// Not one of the user's own files, which may be in the same folder.
+fn is_made(path: &Path) -> bool {
+    path.is_file() && path.extension().is_none_or(|x| x != "tex" && x != "bib" && x != "sty")
+}
+
 /// Same as a build from scratch.
 fn same_as_latexmk(main: &Path, engine: Engine) {
-    let out = main.with_file_name("out");
+    let out = out(main);
     let files = || {
         let read = |end: &&str| std::fs::read_to_string(out.join(format!("my paper.{end}"))).ok();
         ["aux", "toc", "out", "bbl", "ind"].iter().map(read).collect::<Vec<_>>()
     };
     let ours = (files(), pages(main));
-    for entry in std::fs::read_dir(&out).unwrap().flatten().filter(|e| e.path().is_file()) {
+    for entry in std::fs::read_dir(&out).unwrap().flatten().filter(|e| is_made(&e.path())) {
         std::fs::remove_file(entry.path()).unwrap();
     }
-    quicktex::latexmk::run(&Job::new(main.to_owned(), Some(engine)), false, &Cancel::default()).unwrap();
+    quicktex::latexmk::run(&job(main, engine), false, &Cancel::default()).unwrap();
     assert_eq!(files(), ours.0);
     assert!(pages(main) == ours.1, "排出来的不一样");
 }
@@ -146,7 +164,7 @@ fn check(engine: Engine, program: &str) {
     write("ch/one.tex", "Changed chapter with \\word{} and \\cite{knuth} in \\ref{last}.\n");
     assert_eq!(build(&mut session, Mode::Quick), [true]);
     assert!(!used_latexmk(main));
-    assert!(dir.join("out/my paper.synctex.gz").is_file());
+    assert!(out(main).join("my paper.synctex.gz").is_file());
 
     // Numbers that can't be computed need one more pass
     save("\\section{New}\\label{new} See \\ref{last}.\\begin{equation}\\label{odd}\\tag{x}y\\end{equation}");
@@ -175,7 +193,7 @@ fn check(engine: Engine, program: &str) {
         assert!(!used_latexmk(main), "{why}");
         same_as_latexmk(main, engine);
     };
-    write("out/my paper.aux", &(aux(main) + "\\relax\n"));
+    std::fs::write(out(main).join("my paper.aux"), aux(main) + "\\relax\n").unwrap();
     again(&mut session, ".aux 被别人改过");
     std::fs::write(main, text("x").replace("amsmath", "amssymb")).unwrap();
     again(&mut session, "导言区");
@@ -461,7 +479,7 @@ fn unsaved(engine: Engine, program: &str) {
     // Save
     let last = chapter("\\section{New}\nLast.");
     assert!(made(live(&[(&one, last.clone())])).last, "{program}");
-    let time = || std::fs::metadata(dir.path().join("out/my paper.pdf")).unwrap().modified().unwrap();
+    let time = || std::fs::metadata(out(&main).join("my paper.pdf")).unwrap().modified().unwrap();
     let before = time();
     std::fs::write(&one, crlf(&last)).unwrap();
     assert_eq!(build(&mut session, Mode::Quick), [true]);
@@ -711,7 +729,8 @@ fn keeps_one_for_saving() {
         format!("\\documentclass{{article}}\n\\begin{{document}}\n\\section{{One}}\n{words}\n\\end{{document}}\n")
     };
     let kept = || {
-        let mut names: Vec<_> = std::fs::read_dir(dir.path().join("out/standby")).unwrap().flatten().collect();
+        let mut names: Vec<_> = std::fs::read_dir(dir.path().join("out/.quicktex")).unwrap().flatten().collect();
+        names.retain(|entry| entry.path().is_dir());
         names.sort_by_key(std::fs::DirEntry::file_name);
         names.into_iter().map(|entry| entry.file_name()).collect::<Vec<_>>()
     };
@@ -985,4 +1004,157 @@ fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
         .collect();
     all.sort();
     all
+}
+
+/// With the results next to the main file, everything works the same and the user's own files stay as they are.
+fn beside(engine: Engine, program: &str) {
+    OUT.set(".");
+    check(engine, program);
+    unsaved(engine, program);
+}
+
+#[test]
+fn beside_lualatex() {
+    beside(Engine::LuaLatex, "lualatex");
+}
+
+#[test]
+fn beside_pdflatex() {
+    beside(Engine::PdfLatex, "pdflatex");
+}
+
+#[test]
+fn beside_xelatex() {
+    beside(Engine::XeLatex, "xelatex");
+}
+
+/// Next to the main file, only what belongs to the document is taken along, and nothing is left there but what
+/// `latexmk` leaves too, and our own folder.
+#[test]
+fn leaves_the_users_files_alone() {
+    if !has("latexmk") || !has("pdflatex") {
+        return;
+    }
+    OUT.set(".");
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("my paper.tex");
+    // The document writes a file of its own and reads it the next time
+    let text = |words: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\InputIfFileExists{{answers.dat}}{{}}{{}}\n\
+            \\newwrite\\w\\immediate\\openout\\w=answers.dat \\immediate\\write\\w{{Saved.}}\\immediate\\closeout\\w\n\
+            \\input{{chapters/one}}\n{words}\n\\end{{document}}\n"
+        )
+    };
+    std::fs::create_dir(dir.path().join("chapters")).unwrap();
+    std::fs::write(dir.path().join("chapters/one.tex"), "One.\n").unwrap();
+    std::fs::write(dir.path().join("my paper.bib"), "mine").unwrap();
+    std::fs::write(dir.path().join("big.zip"), vec![0; 9000]).unwrap();
+    std::fs::write(&main, text("a")).unwrap();
+    let mut session = session(&main, Engine::PdfLatex);
+    build(&mut session, Mode::Quick);
+    session.settle();
+    let engine = std::fs::read_dir(dir.path().join(".quicktex")).unwrap().flatten().find(|e| e.path().is_dir());
+    let given: Vec<_> = files(&engine.unwrap().path()).into_iter().map(|(name, _)| name).collect();
+    assert!(given.iter().any(|name| name.ends_with("my paper.aux")) && given.iter().any(|name| name == "answers.dat"));
+    assert!(
+        !given.iter().any(|name| name.contains("big") || name.contains(".bib") || name.contains("one")),
+        "{given:?}"
+    );
+    for words in ["a b", "a b c"] {
+        std::fs::write(&main, text(words)).unwrap();
+        assert_eq!(build(&mut session, Mode::Quick), [true]);
+        assert!(!used_latexmk(&main));
+    }
+    let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name()).collect();
+    left.sort();
+    let ends = ["aux", "bib", "fls", "log", "pdf", "synctex.gz", "tex"].map(|end| format!("my paper.{end}"));
+    let expected = [".quicktex", "answers.dat", "big.zip", "chapters"].map(str::to_owned).into_iter().chain(ends);
+    assert_eq!(left, expected.map(std::ffi::OsString::from).collect::<Vec<_>>());
+}
+
+/// Two programs have the same document open: only one has engines, both get right results, and the other one can take
+/// over.
+#[test]
+fn two_share_a_document() {
+    if !has("latexmk") || !has("pdflatex") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("my paper.tex");
+    let text = |words: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n{words}\n\\section{{B}}\\label{{b}}\\ref{{b}}\n\
+            \\end{{document}}\n"
+        )
+    };
+    let save = |words: &str| std::fs::write(&main, text(words)).unwrap();
+    let whys = |session: &mut Session| {
+        let mut whys = vec![];
+        let mut each = |output: quicktex::Output| {
+            assert!(output.ok);
+            whys.push(output.why);
+        };
+        session.build(Mode::Quick, true, &Cancel::default(), &mut each).unwrap();
+        whys
+    };
+    let live = |session: &mut Session, words: &str| {
+        session.build_unsaved([(main.clone(), text(words))].into(), &Cancel::default()).unwrap()
+    };
+    save("a");
+    let mut one = session(&main, Engine::PdfLatex);
+    assert_eq!(whys(&mut one), [Some(Why::First)]);
+    assert_eq!(one.refuses(), None);
+    let mut two = Session::resume(job(&main, Engine::PdfLatex));
+    assert_eq!(two.refuses(), Some(Refusal::Elsewhere));
+    assert!(matches!(live(&mut two, "x"), Unsaved::Unable));
+    save("\\section{A}");
+    assert_eq!(whys(&mut two), [Some(Why::Elsewhere)]);
+    // The first one notices, and goes on from there
+    save("\\section{A}\\section{C}");
+    assert!(whys(&mut one).iter().all(Option::is_none), "one more pass for the numbers, but no latexmk");
+    same_as_latexmk(&main, Engine::PdfLatex);
+    save("\\section{A} b");
+    assert!(whys(&mut one).iter().all(Option::is_none));
+    assert!(matches!(live(&mut one, "\\section{A} c"), Unsaved::Made(_)));
+    drop(one);
+    assert_eq!(two.refuses(), None);
+    assert!(matches!(live(&mut two, "\\section{A} d"), Unsaved::Made(_)));
+    save("\\section{A} e");
+    assert_eq!(whys(&mut two), [None]);
+    // Both at once: one waits for the other
+    let mut three = session(&main, Engine::PdfLatex);
+    save("Both.");
+    std::thread::scope(|scope| {
+        scope.spawn(|| whys(&mut two));
+        whys(&mut three);
+    });
+    drop((two, three));
+    same_as_latexmk(&main, Engine::PdfLatex);
+}
+
+/// What an earlier version left in the output folder is used once more, then cleaned up.
+#[test]
+fn takes_over_from_earlier_versions() {
+    if !has("latexmk") || !has("pdflatex") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("my paper.tex");
+    let save = |words: &str| {
+        let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{words}\n\\end{{document}}\n");
+        std::fs::write(&main, text).unwrap();
+    };
+    save("a");
+    build(&mut session(&main, Engine::PdfLatex), Mode::Quick);
+    let (made, old) = (out(&main), "overglyph-my paper.last");
+    std::fs::rename(made.join(".quicktex/my paper.last"), made.join(old)).unwrap();
+    std::fs::create_dir_all(made.join("standby")).unwrap();
+    std::fs::create_dir_all(made.join("overglyph-picture")).unwrap();
+    save("b");
+    let mut session = Session::resume(job(&main, Engine::PdfLatex));
+    assert_eq!(build(&mut session, Mode::Quick), [true]);
+    assert!(!used_latexmk(&main));
+    build(&mut session, Mode::Full);
+    assert!([old, "standby", "overglyph-picture"].iter().all(|name| !made.join(name).exists()));
 }

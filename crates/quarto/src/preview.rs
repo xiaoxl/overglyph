@@ -1,6 +1,7 @@
 //! A long-running live preview: `q2 preview`, or Quarto 1's `quarto preview` if q2 isn't installed. It watches the
 //! files on disk itself; we only start it, find the URL and stop it.
 
+pub use foliosync::quarto::project;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -77,14 +78,6 @@ fn formats(yaml: &str) -> Vec<String> {
         inside.into_iter().filter(|line| indent(line) == outer).map(clean).collect()
     };
     names.into_iter().filter(|name| !name.is_empty()).collect()
-}
-
-/// Which Quarto project the file belongs to: looks upwards for the nearest `_quarto.yml`.
-pub fn project(file: &Path) -> Option<(PathBuf, PathBuf)> {
-    file.ancestors().skip(1).find_map(|folder| {
-        let config = ["_quarto.yml", "_quarto.yaml"].map(|name| folder.join(name)).into_iter().find(|p| p.is_file())?;
-        Some((folder.to_owned(), config))
-    })
 }
 
 /// Previously rendered PDFs and web pages, most recent first: looks in the project's output folder, then next to the

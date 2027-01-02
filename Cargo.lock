@@ -2246,6 +2246,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "foliosync"
+version = "0.1.16"
+dependencies = [
+ "flate2",
+ "hayro",
+ "similar",
+ "tempfile",
+]
+
+[[package]]
+name = "foliosync-web"
+version = "0.1.16"
+dependencies = [
+ "foliosync",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "font-types"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4162,11 +4180,11 @@ dependencies = [
 name = "host"
 version = "0.1.16"
 dependencies = [
+ "runner",
  "serde_json",
  "sha2 0.11.3",
  "sysinfo 0.37.2",
  "tempfile",
- "win32job",
  "zip",
 ]
 
@@ -6057,6 +6075,7 @@ dependencies = [
  "codebook-tree-sitter-latex",
  "dockspace",
  "fast_image_resize",
+ "foliosync",
  "gpui-kit",
  "gpui-webview",
  "gpui_kit_dockspace",
@@ -6069,7 +6088,6 @@ dependencies = [
  "overglyph-core",
  "overglyph-git",
  "overglyph-math",
- "overglyph-pdf",
  "overglyph-quarto",
  "overglyph-terminal",
  "overglyph-tex",
@@ -6109,6 +6127,7 @@ dependencies = [
  "encoding_rs",
  "host",
  "ignore",
+ "quicktex",
  "regex",
  "serde",
  "serde_json",
@@ -6136,22 +6155,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "overglyph-pdf"
-version = "0.1.16"
-dependencies = [
- "hayro",
- "tempfile",
-]
-
-[[package]]
 name = "overglyph-quarto"
 version = "0.1.16"
 dependencies = [
+ "foliosync",
  "host",
  "overglyph-core",
  "overglyph-tex",
  "serde_json",
- "similar",
  "tempfile",
 ]
 
@@ -6168,7 +6179,7 @@ dependencies = [
 name = "overglyph-tex"
 version = "0.1.16"
 dependencies = [
- "flate2",
+ "foliosync",
  "host",
  "overglyph-core",
  "quicktex",
@@ -6858,8 +6869,21 @@ name = "quicktex"
 version = "0.1.16"
 dependencies = [
  "flate2",
- "host",
+ "runner",
  "sysinfo 0.37.2",
+ "tempfile",
+]
+
+[[package]]
+name = "quicktex-cli"
+version = "0.1.16"
+dependencies = [
+ "foliosync",
+ "overglyph-quarto",
+ "quicktex",
+ "runner",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 
@@ -7443,6 +7467,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "runner"
+version = "0.1.16"
+dependencies = [
+ "sysinfo 0.37.2",
+ "win32job",
 ]
 
 [[package]]

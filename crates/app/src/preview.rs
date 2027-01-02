@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use foliosync::synctex::{Spot, SyncTex};
+use foliosync::text::{Area, Entry, PageText, Target};
+use foliosync::{Bitmap, Document, Drag, Paper, Part, Ready, Want};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
@@ -16,9 +19,6 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use i18n::{Msg, fill, t};
-use overglyph_pdf::text::{Area, Entry, PageText, Target};
-use overglyph_pdf::{Bitmap, Document, Paper, Part, Ready, Want};
-use overglyph_tex::synctex::{Spot, SyncTex};
 
 use crate::actions::{CopyPdf, FindPdf, TogglePdfDark, ToggleSync};
 use crate::dock::{Panel, Zone};
@@ -82,8 +82,8 @@ pub struct PdfView {
     layout: Option<Rc<Layout>>,
     sync: Option<Arc<SyncTex>>,
     marks: Vec<Spot>,
-    /// A drag selection in progress: page, start and current position.
-    drag: Option<(usize, Point<f32>, Point<f32>)>,
+    /// A drag selection in progress.
+    drag: Option<Drag>,
     /// The text and links read so far.
     texts: HashMap<usize, PageText>,
     /// The selected text: page and range in its text.
@@ -348,12 +348,8 @@ impl PdfView {
                         this.error = None;
                         let still = this.typed_at == Some(this.scroll.offset()) && this.find.is_none();
                         let place = writing.filter(|_| still).zip(this.sync.as_ref());
-                        this.goal = place.and_then(|(writing, sync)| {
-                            let spots = sync.lines(&writing.path, writing.line..=writing.line);
-                            let at = (spots.len() as f32 * writing.part) as usize;
-                            let spot = spots.get(at.min(spots.len().saturating_sub(1))).copied();
-                            spot.or_else(|| sync.nearest(&writing.path, writing.line))
-                        });
+                        this.goal =
+                            place.and_then(|(writing, sync)| sync.writing(&writing.path, writing.line, writing.part));
                         this.marks.clear();
                         this.texts.clear();
                         this.selected = None;
@@ -402,7 +398,7 @@ impl PdfView {
         if !self.wanted.iter().any(current) {
             return;
         }
-        let Some(buffer) = image::RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.bgra) else { return };
+        let Some(buffer) = image::RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.pixels) else { return };
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
         let old = match want.part {
             Some(part) => self.details.insert(want.page, Detail { want, part, image }).map(|old| old.image),
@@ -718,7 +714,7 @@ impl PdfView {
             }
             return;
         }
-        self.drag = Some((page, at, at));
+        self.drag = Some(Drag::new(page, (at.x, at.y)));
         self.selected = None;
         cx.notify();
         if !self.marks.is_empty() {
@@ -734,33 +730,26 @@ impl PdfView {
             self.on_link = on_link;
             cx.notify();
         }
-        let Some((page, from, _)) = self.drag else { return };
+        let Some(mut drag) = self.drag else { return };
         if event.pressed_button != Some(MouseButton::Left) {
             self.drag = None;
             return;
         }
-        // Select within one page only; when dragged off the page, stop at its edge.
-        let to = match now.cmp(&page) {
-            std::cmp::Ordering::Less => point(to.x, 0.),
-            std::cmp::Ordering::Equal => to,
-            std::cmp::Ordering::Greater => point(to.x, f32::MAX),
-        };
-        self.drag = Some((page, from, to));
-        // A slight shake of the hand isn't a selection.
-        if (to.x - from.x).abs() + (to.y - from.y).abs() < 3. {
+        drag.move_to(now, (to.x, to.y));
+        self.drag = Some(drag);
+        if !drag.selects() {
             return;
         }
+        let page = drag.page;
         if let Some(text) = self.texts.get(&page) {
-            let selected = Some((page, text.between((from.x, from.y), (to.x, to.y.min(1e6)))));
+            let selected = Some((page, text.between(drag.from, drag.to)));
             if selected != self.selected {
                 self.selected = selected;
                 cx.notify();
             }
         }
         let Some(sync) = self.sync.clone() else { return };
-        let (x, y) = (from.x.min(to.x), from.y.min(to.y));
-        let (marks, files) =
-            sync.within(Spot { page, x, y, w: (from.x - to.x).abs(), h: (from.y - to.y).abs().min(1e6) });
+        let (marks, files) = sync.within(drag.area());
         if marks != self.marks {
             self.mark(marks, false, cx);
             cx.emit(PdfEvent::Selected(files.into_iter().map(|(file, lines)| (file.to_owned(), lines)).collect()));
@@ -768,10 +757,9 @@ impl PdfView {
     }
 
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some((page, from, to)) = self.drag.take() else { return };
-        // Without dragging, it is just a click.
-        if from == to
-            && let Some(target) = self.link_at(page, from).cloned()
+        let Some(drag) = self.drag.take() else { return };
+        if drag.is_click()
+            && let Some(target) = self.link_at(drag.page, point(drag.from.0, drag.from.1)).cloned()
         {
             self.follow(target, cx);
         }

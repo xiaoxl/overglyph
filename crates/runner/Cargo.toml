@@ -1,0 +1,17 @@
+[package]
+name = "runner"
+description = "Runs external programs: cancelling ends everything they started, and their priority follows the user"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+
+[target.'cfg(windows)'.dependencies]
+win32job = "2.1"
+
+[lints]
+workspace = true

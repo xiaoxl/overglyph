@@ -4,8 +4,7 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use host::process::{self, Cancel};
-use host::tools;
+use runner::process::{self, Cancel};
 
 use crate::log::{self, Level, Problem};
 use crate::rc::Settings;
@@ -33,7 +32,7 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
     let (Some(dir), Some(name)) = (main.parent(), main.file_name()) else {
         return Err(Failure::Io(io::ErrorKind::InvalidInput.into()));
     };
-    let mut command = tools::command("latexmk");
+    let mut command = job.command("latexmk");
     command.args(job.engine.map(|engine| match engine {
         Engine::LuaLatex => "-lualatex",
         Engine::XeLatex => "-xelatex",
@@ -46,7 +45,7 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
     let settings = Settings::of(main);
     let own = settings.has_out && settings.odd.is_some();
     if !own {
-        make_folders(main, &dir.join(&job.out)).map_err(Failure::Io)?;
+        make_folders(main, &job.folder()).map_err(Failure::Io)?;
         command.arg(format!("-outdir={}", job.out));
     }
     command
@@ -74,7 +73,7 @@ pub fn run(job: &Job, again: bool, cancel: &Cancel) -> Result<Output, Failure> {
     };
     // On Windows LuaLaTeX only writes `main.pdf` in the log and doesn't say it is in `out`; an old PDF next to the main
     // file would be mistaken for it. So look first in the place we chose ourselves
-    let pdf = existing(dir.join(&job.out).join(name).with_extension("pdf"))
+    let pdf = existing(job.folder().join(name).with_extension("pdf"))
         .filter(|_| !own)
         .or_else(|| named("All targets (", &[')', ',']))
         .or_else(|| named("Log file says output to '", &['\'']))

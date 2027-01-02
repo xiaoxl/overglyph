@@ -4,7 +4,6 @@ mod cells;
 mod draft;
 pub mod engine;
 pub mod jupyter;
-pub mod parts;
 pub mod pdf;
 pub mod preview;
 
@@ -18,11 +17,12 @@ use std::time::{Duration, SystemTime};
 use cells::Record;
 pub use draft::{Later, Live};
 use engine::Typesetter;
+use foliosync::quarto::project;
+use foliosync::synctex::SyncTex;
 use host::process::{self, Cancel};
 use host::tools;
 use overglyph_tex::log::{Level, Problem};
 use overglyph_tex::quicktex::notes::note;
-use overglyph_tex::synctex::SyncTex;
 use serde_json::Value;
 
 /// Formats the result may have, looked for in this order.
@@ -264,11 +264,11 @@ fn make(
         typesetter.compare(&text);
     }
     let output = output.map(|output| {
-        let sync = if output.ok { pdf::sync(input, &tex) } else { None };
+        let sync = if output.ok { foliosync::quarto::sync(input, &tex) } else { None };
         Output { sync, ..output }
     });
     // These two are only kept for the sake of the mapping
-    let config = preview::project(input).and_then(|(_, config)| std::fs::read_to_string(config).ok());
+    let config = project(input).and_then(|(_, config)| std::fs::read_to_string(config).ok());
     let kept = [Some(text), config].into_iter().flatten().any(|text| text.contains("keep-tex: true"));
     if !before && !kept {
         let _ = std::fs::remove_file(&tex);
@@ -324,6 +324,9 @@ impl Hook {
             Some(text) => command.env("OVERGLYPH_TEXT", text),
             None => command.env_remove("OVERGLYPH_TEXT"),
         };
+    }
+
+    fn put_aside(&self, command: &mut Command) {
         if let Some(aside) = &self.aside {
             command.args(["-M", &format!("latex-output-dir:{aside}")]);
         }
@@ -382,7 +385,7 @@ fn unsupported(console: &str) -> bool {
 fn prefers_tinytex(input: &Path) -> bool {
     let engine = || engine::find("lualatex", &tools::path().or_else(|| std::env::var_os("PATH"))?);
     let Some(tex) = tools::place(tools::Tool::Latexmk).or_else(engine) else { return true };
-    let config = preview::project(input).map(|(_, config)| config);
+    let config = project(input).map(|(_, config)| config);
     let mut texts = [Some(input.to_owned()), config].into_iter().flatten().map(std::fs::read_to_string);
     tools::is_tinytex(&tex) || texts.any(|text| text.is_ok_and(|text| text.contains("latex-tinytex:")))
 }
@@ -412,6 +415,9 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
     for program in programs(tool) {
         let mut command = tools::command(program);
         command.arg("render").current_dir(folder).envs(vars).env("NO_COLOR", "1");
+        if tool == Tool::Quarto1 {
+            command.env(engine::TLMGR, "1");
+        }
         if let Some(name) = input.file_name().filter(|_| !input.is_dir()) {
             // A file name starting with - must not be taken for an option
             command.arg(Path::new(".").join(name));
@@ -426,8 +432,11 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
         }
         // Quarto 1 starts R even when no code is run, and it can't tell which parts are code, so there it can only
         // replace the text
-        if let Some(hook) = hook.filter(|hook| tool == Tool::Q2 || hook.text.is_some()) {
-            hook.add(&mut command);
+        if let Some(hook) = hook {
+            if tool == Tool::Q2 || hook.text.is_some() {
+                hook.add(&mut command);
+            }
+            hook.put_aside(&mut command);
         }
         if let Some(to) = to
             && pdf::is_pdf(to)
@@ -444,7 +453,7 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
             };
         }
         result = match typesetter.borrow_mut().as_deref_mut().filter(|_| sync) {
-            Some(typesetter) => typesetter.serve(command, cancel, |command| process::run(command, cancel)),
+            Some(typesetter) => typesetter.serve(command, cancel, process::run),
             None => process::run(command, cancel),
         };
         if !matches!(result, Err(process::Failure::NotFound)) {

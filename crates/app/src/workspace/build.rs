@@ -2,13 +2,14 @@
 
 use std::time::{Instant, SystemTime};
 
+use foliosync::synctex::SyncTex;
 use overglyph_core::language::Language;
 use overglyph_quarto::engine::Typesetter;
 use overglyph_quarto::{self as quarto, Later, Live};
 use overglyph_tex::log::Problem;
 use overglyph_tex::quicktex::notes::note;
-use overglyph_tex::quicktex::{self, Mode, Unsaved, Why};
-use overglyph_tex::synctex::SyncTex;
+use overglyph_tex::quicktex::queue::{Next, PAUSE, Work};
+use overglyph_tex::quicktex::{self, Mode, Refusal, Unsaved, Why};
 
 use super::*;
 
@@ -108,6 +109,8 @@ pub(super) enum Blocked {
     Closed(String),
     /// There is a `latexmkrc` that we don't understand; its name, and the line if it is known.
     Settings(Option<(String, usize)>),
+    /// Another window or program updates this document.
+    Elsewhere,
     /// It has never been built successfully.
     First,
     /// The engine could not be prepared, or its output is not reliable.
@@ -129,6 +132,7 @@ impl Blocked {
                 fill(t(Msg::StatusLiveSettings), &[("name", name), ("line", &line.to_string())])
             }
             Blocked::Settings(None) => t(Msg::StatusWhySettings).to_owned(),
+            Blocked::Elsewhere => t(Msg::StatusLiveElsewhere).to_owned(),
             Blocked::First => t(Msg::StatusLiveFirst).to_owned(),
             Blocked::Engine => t(Msg::StatusLiveEngine).to_owned(),
             Blocked::Runs => t(Msg::StatusLiveRuns).to_owned(),
@@ -142,9 +146,6 @@ impl Blocked {
 fn same_file(one: &Path, other: &Path) -> bool {
     one == other || matches!((one.canonicalize(), other.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
-
-/// After a pause this long, typeset the unsaved text.
-const PAUSE: Duration = Duration::from_millis(300);
 
 /// If rendering is faster than this, the code in the document is run again automatically on save.
 const QUICK: Duration = Duration::from_secs(5);
@@ -214,18 +215,11 @@ impl Workspace {
             }
             return;
         };
-        if !asked && self.work != Work::Idle {
-            // Don't interrupt another build: with constant saving, a long document would never finish building.
-            // Typesetting unsaved text has to give way to it, unless it is typesetting exactly the current text
-            self.build_again = true;
-            if self.work == (Work::Live { fresh: false }) {
-                self.cancel.cancel();
-            }
+        if !asked && !self.queue.saved() {
             return;
         }
-        self.build_again = false;
         if asked && matches!(job, Job::Latex) {
-            self.hurry = Some(host::urgency::hurry());
+            self.queue.hurry();
         }
         // The code may take a long time: only run it again on save if the user has rendered it once and it was fast
         let has_code = |tab: &Entity<Tab>| {
@@ -247,11 +241,7 @@ impl Workspace {
             (self.root(cx).map(Path::to_owned), self.main.clone(), self.engine, self.kind());
         let entry = self.entry.clone();
         let usual = cx.global::<Session>().settings().latex_engine;
-        // The build in progress is out of date
-        self.cancel.cancel();
-        let cancel = Cancel::default();
-        self.cancel = cancel.clone();
-        self.start_work(Work::Build, window, cx, async move |this, cx| {
+        self.start_work(Work::Build, window, cx, async move |this, cancel, cx| {
             if cancel.cancelled() {
                 return;
             }
@@ -340,7 +330,7 @@ impl Workspace {
                 // Otherwise a new build is already waiting, and it will update the state
                 if !cancel.cancelled() {
                     // What follows only prepares for later
-                    this.hurry = None;
+                    this.queue.hurry_ends();
                     if let Some(path) = page.filter(|_| result.as_ref().is_ok_and(|r| r.ok)) {
                         // The user asked for a web page again, so saving no longer updates the PDF
                         match result.as_ref().ok().and_then(|r| r.result.clone()).filter(|made| is_pdf(made)) {
@@ -369,7 +359,9 @@ impl Workspace {
                 // More was typed while rendering
                 let tab = this.active.as_ref().map(|tab| tab.read(cx)).filter(|tab| tab.dirty());
                 let path = tab.and_then(|tab| tab.path.clone());
-                this.write_again |= path.is_some_and(|path| this.updates_quarto(&path, cx));
+                if path.is_some_and(|path| this.updates_quarto(&path, cx)) {
+                    this.queue.update_later();
+                }
             });
         });
     }
@@ -387,38 +379,24 @@ impl Workspace {
         work: Work,
         window: &mut Window,
         cx: &mut Context<Self>,
-        run: impl AsyncFnOnce(WeakEntity<Self>, &mut AsyncWindowContext) + 'static,
+        run: impl AsyncFnOnce(WeakEntity<Self>, Cancel, &mut AsyncWindowContext) + 'static,
     ) {
-        self.work = work;
-        self.watch_wait(cx);
-        self.turn += 1;
-        let turn = self.turn;
+        let (cancel, turn) = self.queue.start(work);
+        self.watch_load(cx);
         let previous = std::mem::replace(&mut self.build_task, Task::ready(()));
         self.build_task = cx.spawn_in(window, async move |this, cx| {
             // Wait for it to stop completely; two programs must not write to one folder at the same time
             previous.await;
-            run(this.clone(), cx).await;
+            run(this.clone(), cancel, cx).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                // Otherwise newer work is already queued
-                if this.turn == turn {
-                    this.work = Work::Idle;
-                    if !this.build_again {
-                        this.hurry = None;
-                    }
-                    this.catch_up(window, cx);
+                // The next one can only start once the task for this one has ended
+                match this.queue.finish(turn) {
+                    Some(Next::Build) => cx.defer_in(window, |this, window, cx| this.build(false, window, cx)),
+                    Some(Next::Live) => cx.defer_in(window, |this, window, cx| this.build_unsaved(window, cx)),
+                    None => {}
                 }
             });
         });
-    }
-
-    /// Goes again if something was saved or typed while busy.
-    fn catch_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.build_again) {
-            // The new build can only start once the task for this step has ended
-            cx.defer_in(window, |this, window, cx| this.build(false, window, cx));
-        } else if std::mem::take(&mut self.write_again) {
-            cx.defer_in(window, |this, window, cx| this.build_unsaved(window, cx));
-        }
     }
 
     /// Copies the log of recent builds, which explains why they were fast or slow.
@@ -460,7 +438,7 @@ impl Workspace {
             load.look(),
             host::urgency::level(),
             if host::urgency::refused() { " (refused)" } else { "" },
-            self.usual
+            self.queue.usual()
         ));
         lines.push(String::new());
         lines.extend(quicktex::notes::all());
@@ -470,9 +448,7 @@ impl Workspace {
 
     /// After a short pause, typesets the unsaved LaTeX as well. Called on every key press.
     pub(super) fn build_after_pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Work::Live { fresh } = &mut self.work {
-            *fresh = false;
-        }
+        self.queue.typed();
         let settings = cx.global::<Session>().settings();
         if !settings.latex_live && self.sketching.is_none() {
             return;
@@ -498,33 +474,29 @@ impl Workspace {
             return;
         }
         let Some(path) = self.active.as_ref().and_then(|tab| tab.read(cx).path.clone()) else { return };
-        if self.work != Work::Idle {
-            self.write_again = true;
+        if !self.queue.may_update() {
             return;
         }
-        self.write_again = false;
         if self.wants_pdf(&path, cx) {
             return self.build_unsaved_quarto(path, window, cx);
         }
         if !is_tex_source(&path) || !Self::speeds_latex(cx) || self.must_rest(window, cx) {
             return;
         }
-        let cancel = Cancel::default();
-        self.cancel = cancel.clone();
         let search = self.root(cx).filter(|_| self.kind() == Kind::Latex).map(Path::to_owned);
         let (entry, last) = (self.entry.clone(), self.main.clone());
-        self.start_work(Work::Live { fresh: false }, window, cx, async move |this, cx| {
+        self.start_work(Work::Live { fresh: false }, window, cx, async move |this, cancel, cx| {
             let main = cx.background_spawn(async move {
                 target::main_file(entry.as_deref(), Some(&path), search.as_deref(), last.as_deref())
             });
             let Some(main) = main.await else { return note("while typing: no main file") };
             let out = cx.background_spawn({
                 let main = main.clone();
-                async move { quicktex::rc::out(&main) }
+                async move { overglyph_tex::job(&main, None).folder() }
             });
             let out = out.await;
             let taken = this.update(cx, |this, cx| {
-                let made = main.with_file_name(out).join(main.with_extension("pdf").file_name()?);
+                let made = out.join(main.with_extension("pdf").file_name()?);
                 // Only worth typesetting if the PDF is being viewed; if there is no PDF yet, make one
                 let shown = this.pdfs.iter().any(|pdf| same_file(pdf.read(cx).path(), &made)) || !made.is_file();
                 let trusted = cx.global::<Session>().trusts(&main);
@@ -541,36 +513,32 @@ impl Workspace {
                 (trusted && shown && !cancel.cancelled()).then(|| (this.latex.take(), this.engine, usual))
             });
             let Ok(Some((session, chosen, usual))) = taken else { return };
-            let _ = this.update(cx, |this, _| this.wait.preparing = true);
+            let _ = this.update(cx, |this, _| this.queue.prepares());
             // Look at the text only once the engine is ready, so anything typed in the meantime is typeset too
             let mut session = cx
                 .background_spawn({
                     let cancel = cancel.clone();
                     async move {
-                        // The project was just opened; continue from the last result
                         let job = overglyph_tex::job(&main, target::engine(&main, chosen, usual));
-                        let session = session.filter(|session| *session.job() == job);
-                        let session = session.unwrap_or_else(|| quicktex::Session::resume(job));
-                        while !session.is_ready() && !cancel.cancelled() {
-                            std::thread::sleep(Duration::from_millis(20));
-                        }
+                        let session = quicktex::Session::go_on(session, job);
+                        session.wait_ready(&cancel);
                         session
                     }
                 })
                 .await;
-            if session.is_new() || !session.is_plain() {
+            if let Some(refusal) = session.refuses() {
                 let _ = this.update(cx, |this, cx| {
-                    if !session.is_plain() {
-                        let odd = session.blocks().flatten();
-                        note(format!("while typing: only latexmk can build this: {odd:?}"));
-                        this.blocked = Some(Blocked::Settings(odd.map(|odd| (display_name(&odd.file), odd.line))));
-                    } else if this.begun.insert(session.job().main.clone()) {
-                        // There is no earlier result, so do a full build first; do this only once on the user's behalf,
-                        // and if it fails, wait for them to do it
-                        note("while typing: no earlier result, building first");
-                        this.build_again = true;
-                    } else {
-                        this.blocked = Some(Blocked::First);
+                    match refusal {
+                        Refusal::Settings(odd) => {
+                            note(format!("while typing: only latexmk can build this: {odd:?}"));
+                            this.blocked = Some(Blocked::Settings(odd.map(|odd| (display_name(&odd.file), odd.line))));
+                        }
+                        Refusal::First if this.queue.begins(&session.job().main) => {
+                            note("while typing: no earlier result, building first");
+                            this.queue.build_later();
+                        }
+                        Refusal::Elsewhere => this.blocked = Some(Blocked::Elsewhere),
+                        Refusal::First => this.blocked = Some(Blocked::First),
                     }
                     this.keep_latex(session, cx);
                     cx.notify();
@@ -578,12 +546,8 @@ impl Workspace {
                 return;
             }
             let texts = this.update(cx, |this, cx| {
-                this.write_again = false;
-                this.wait.preparing = false;
+                this.queue.took_text();
                 session.keep(this.keeps(cx));
-                if let Work::Live { fresh } = &mut this.work {
-                    *fresh = true;
-                }
                 this.unsaved_latex(cx)
             });
             let texts = texts.ok().filter(|_| !cancel.cancelled());
@@ -620,8 +584,8 @@ impl Workspace {
                     Some(Unsaved::Made(output)) => {
                         this.build = if output.ok { BuildState::Done } else { BuildState::Failed };
                         let time = started.elapsed();
-                        let slow = this.learn_time(&main, time);
-                        this.rest_after(&main, ready);
+                        let slow = this.queue.learn(&main, time);
+                        this.queue.updated(&main, ready);
                         this.spent = Some(Spent { time, saved: false, old: false, why: None, slow, reused: false });
                         this.problems.update(cx, |list, cx| list.set(output.problems, output.log, cx));
                         this.mark_faults(&this.tabs, cx);
@@ -660,9 +624,7 @@ impl Workspace {
         let tab = tab.filter(|tab| matches!(tab.format.encoding, Encoding::Utf8 | Encoding::Utf8Bom));
         let Some(text) = tab.map(|tab| tab.text(cx)) else { return };
         let vars = self.quarto_vars(&path, cx);
-        let cancel = Cancel::default();
-        self.cancel = cancel.clone();
-        self.start_work(Work::Live { fresh: true }, window, cx, async move |this, cx| {
+        self.start_work(Work::Live { fresh: true }, window, cx, async move |this, cancel, cx| {
             let Ok((kept, keeps)) = this.update(cx, |this, cx| (this.typesetter.take(), this.keeps(cx))) else {
                 return;
             };
@@ -688,11 +650,11 @@ impl Workspace {
                 }
                 (this.held, this.blocked) = (None, None);
                 match live {
-                    Live::Made { sync, problems } => {
+                    Live::Made { sync, problems, .. } => {
                         this.build = if problems.is_empty() { BuildState::Done } else { BuildState::Failed };
                         let time = started.elapsed();
-                        let slow = this.learn_time(&path, time);
-                        this.rest_after(&path, None);
+                        let slow = this.queue.learn(&path, time);
+                        this.queue.updated(&path, None);
                         this.spent = Some(Spent { time, saved: false, old: false, why: None, slow, reused: false });
                         this.problems.update(cx, |list, cx| list.set(problems, None, cx));
                         this.mark_faults(&this.tabs, cx);
@@ -701,7 +663,7 @@ impl Workspace {
                     Live::Held(held) => this.held = held,
                     // There is no earlier result, so render the saved version once first; do this only once on the
                     // user's behalf
-                    Live::Later(Later::First) if this.begun.insert(path.clone()) => this.build_again = true,
+                    Live::Later(Later::First) if this.queue.begins(&path) => this.queue.build_later(),
                     Live::Later(Later::First) => this.blocked = Some(Blocked::First),
                     Live::Later(Later::Save) => this.blocked = Some(Blocked::Code),
                     Live::Later(Later::Never) => {
@@ -779,7 +741,9 @@ impl Workspace {
             }
             this.keep_latex(session, cx);
             // Other files are still unsaved, and what was just typeset was their saved version
-            this.write_again |= cx.global::<Session>().settings().latex_live && !this.unsaved_latex(cx).is_empty();
+            if cx.global::<Session>().settings().latex_live && !this.unsaved_latex(cx).is_empty() {
+                this.queue.update_later();
+            }
         });
     }
 
@@ -868,7 +832,7 @@ impl Workspace {
         }
         self.build = if output.ok { BuildState::Done } else { BuildState::Failed };
         let main = self.main.clone().filter(|_| latex && output.why.is_none());
-        let slow = main.and_then(|main| self.learn_time(&main, time));
+        let slow = main.and_then(|main| self.queue.learn(&main, time));
         self.spent = Some(Spent { time, saved: true, old: output.old, why: output.why, slow, reused: output.reused });
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
@@ -952,8 +916,7 @@ impl Workspace {
     }
 
     pub(super) fn cancel_build(&mut self, cx: &mut Context<Self>) {
-        self.cancel.cancel();
-        (self.build_again, self.write_again, self.hurry) = (false, false, None);
+        self.queue.stop();
         self.build = BuildState::Idle;
         cx.notify();
     }

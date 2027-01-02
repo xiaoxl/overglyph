@@ -3,7 +3,7 @@
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use overglyph_pdf::{Document, Part, Ready, Want};
+use foliosync::{Document, Part, Ready, Want};
 
 /// Two pages: the first is 200×100 with a red left half; the second is 100×100 and blank.
 fn sample() -> Vec<u8> {
@@ -47,7 +47,7 @@ fn renders_what_is_wanted() {
     let next = || pages.recv_timeout(Duration::from_secs(20)).unwrap();
     let first = next();
     assert_eq!((first.want, first.width, first.height), (whole(0, 400), 400, 200));
-    let pixel = |x: usize, y: usize| &first.bgra[(y * 400 + x) * 4..][..4];
+    let pixel = |x: usize, y: usize| &first.pixels[(y * 400 + x) * 4..][..4];
     assert_eq!(pixel(50, 100), [0, 0, 255, 255], "蓝绿红的顺序");
     assert_eq!(pixel(350, 100), [255; 4]);
     let second = next();
@@ -62,13 +62,13 @@ fn renders_what_is_wanted() {
     doc.want(vec![Want { page: 0, width: 20_000, part: Some(part), paper: None }]);
     let near = next();
     assert_eq!((near.width, near.height), (200, 100));
-    let pixel = |x: usize| &near.bgra[(50 * 200 + x) * 4..][..4];
+    let pixel = |x: usize| &near.pixels[(50 * 200 + x) * 4..][..4];
     assert_eq!((pixel(98), pixel(101)), (&[0, 0, 255, 255][..], &[255; 4][..]));
 
     // On dark paper the blank half takes its color, and red stays red
     doc.want(vec![Want { paper: Some([30, 31, 32]), ..whole(0, 100) }]);
     let dark = next();
-    let pixel = |x: usize| &dark.bgra[(25 * 100 + x) * 4..][..4];
+    let pixel = |x: usize| &dark.pixels[(25 * 100 + x) * 4..][..4];
     assert_eq!(pixel(80), [30, 31, 32, 255]);
     assert!(pixel(20)[2] > 200 && pixel(20)[0] < 150);
     drop(doc);

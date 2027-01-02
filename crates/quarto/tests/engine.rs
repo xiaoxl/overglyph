@@ -293,7 +293,7 @@ fn write_unsaved(tool: Tool) {
     assert_eq!(save(&mut typesetter).canonicalize().unwrap(), pdf.canonicalize().unwrap());
 
     let new = doc("New *title*", "Written just now.");
-    let Live::Made { sync, problems } = live(&mut typesetter, &new) else { panic!("{}", notes()) };
+    let Live::Made { sync, problems, .. } = live(&mut typesetter, &new) else { panic!("{}", notes()) };
     assert_eq!(problems, []);
     let found = text(&pdf);
     assert!(found.is_empty() || found.contains("Written just now") && found.contains("New title"), "{found}");

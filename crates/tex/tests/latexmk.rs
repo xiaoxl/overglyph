@@ -4,11 +4,11 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use foliosync::synctex::SyncTex;
 use host::process::Cancel;
 use overglyph_tex::log::Level;
 use overglyph_tex::quicktex::latexmk::{Failure, run};
 use overglyph_tex::quicktex::{Engine, Job};
-use overglyph_tex::synctex::SyncTex;
 
 fn job(main: &Path, engine: Option<Engine>) -> Job {
     Job::new(main.to_owned(), engine)
@@ -65,7 +65,9 @@ fn compiles_reports_and_locates() {
     let (a, b, c) = (spot(&main, 3), spot(&one, 1), spot(&one, 3));
     assert!(a.page < b.page && b.page == c.page && b.y < c.y, "{a:?} {b:?} {c:?}");
     for (file, line, s) in [(&main, 3, a), (&one, 1, b), (&one, 3, c)] {
-        assert_eq!(sync.at(s.page, s.x + 5., s.y + s.h / 2.), Some((&**file, line)));
+        // For folders with Chinese names, TeX on Windows writes the short names
+        let (found, at) = sync.at(s.page, s.x + 5., s.y + s.h / 2.).unwrap();
+        assert_eq!((found.canonicalize().unwrap(), at), (file.canonicalize().unwrap(), line));
     }
 }
 
@@ -110,7 +112,7 @@ fn follows_simple_settings() {
         std::fs::write(dir.path().join(".latexmkrc"), rc).unwrap();
         let chosen = overglyph_tex::target::engine(&main, None, project::Engine::XeLatex);
         let job = overglyph_tex::job(&main, chosen);
-        assert_eq!((job.engine, job.out.as_str()), (engine, out), "{rc}");
+        assert_eq!((job.engine, job.out()), (engine, out), "{rc}");
         let mut session = Session::new(job);
         assert_eq!(session.is_plain(), fast, "{rc}");
         let mut outputs = vec![];

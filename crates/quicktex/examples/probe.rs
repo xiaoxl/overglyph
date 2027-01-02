@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use host::process::Cancel;
 use quicktex::{Engine, Job, Mode, Session, notes};
+use runner::process::Cancel;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -21,7 +21,7 @@ fn main() {
     let (main, part): (PathBuf, PathBuf) = (full(main), full(part));
     let old = std::fs::read_to_string(&part).unwrap();
     let out = std::env::var("OUT_FOLDER").unwrap_or_else(|_| quicktex::OUT.to_owned());
-    let mut session = Session::resume(Job { out, ..Job::new(main, Some(engine)) });
+    let mut session = Session::resume(Job::new(main, Some(engine)).with_out(&out));
     let save = |session: &mut Session, what: &str| {
         let begun = Instant::now();
         let mut each = |output: quicktex::Output| {

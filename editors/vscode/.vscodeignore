@@ -1,0 +1,11 @@
+**
+!package.json
+!package.nls*.json
+!l10n/**
+!out/**/*.js
+!out/web/*.wasm
+!media/**
+!bin/**
+!README.md
+!LICENSE
+out/src/**

@@ -5,8 +5,8 @@ use std::ops::RangeInclusive;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use foliosync::quarto::parts::{Parts, Sample};
 use overglyph_core::language::Language;
-use overglyph_quarto::parts::{Parts, Sample};
 use overglyph_quarto::preview::{self, Preview};
 use overglyph_quarto::{Failure, Tool};
 

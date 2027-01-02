@@ -448,6 +448,9 @@ fn inside(path: &str) -> Option<String> {
             _ => return None,
         }
     }
+    if names.is_empty() && !path.is_empty() {
+        return Some(".".to_owned());
+    }
     (!names.is_empty() && !path.contains('%')).then(|| names.join("/"))
 }
 
@@ -624,7 +627,7 @@ mod tests {
             "$out_dir = '../build';",
             "$out_dir = '/tmp/x';",
             "$out_dir = \"$ENV{HOME}/x\";",
-            "$out_dir = '.';",
+            "$out_dir = '';",
             "$out_dir .= 'x';",
             "$pdflatex .= ' -shell-escape';",
             "$bibtex_use = 0;",
@@ -637,6 +640,8 @@ mod tests {
             let all = Settings::from_text(&format!("$silent = 1;\n{text}\n"));
             assert_eq!(all.odd.map(|odd| odd.line), Some(2), "{text}");
         }
+        // Right next to the main file
+        assert_eq!(Settings::from_text("$out_dir = './';").out.as_deref(), Some("."));
         let all = Settings::from_text("$pdf_mode = $x; $out_dir = \"$y\";");
         assert!(all.has_engine && all.has_out && all.engine.is_none() && all.out.is_none());
     }

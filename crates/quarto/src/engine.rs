@@ -24,8 +24,12 @@ use crate::cells::Record;
 use crate::{Pending, Tool, jupyter};
 
 /// How the stand-in finds us, and the real engine.
-const ADDRESS: &str = "OVERGLYPH_TEX";
+pub const ADDRESS: &str = "OVERGLYPH_TEX";
 const REAL_PATH: &str = "OVERGLYPH_TEX_PATH";
+
+/// Set for a Quarto that only wants to know whether `tlmgr --version` succeeds. Quarto 1 asks three times for each PDF, and
+/// on Windows each time takes about a second.
+pub(crate) const TLMGR: &str = "OVERGLYPH_TLMGR";
 
 const ENGINES: [(&str, Engine); 3] =
     [("lualatex", Engine::LuaLatex), ("xelatex", Engine::XeLatex), ("pdflatex", Engine::PdfLatex)];
@@ -75,6 +79,11 @@ pub fn stand_in() -> Option<i32> {
     // Not told whom to ask, and must not open a window either
     let (Some(address), Some(path)) = (env::var(ADDRESS).ok(), env::var_os(REAL_PATH)) else { return Some(1) };
     let args: Vec<OsString> = args.collect();
+    if name == "tlmgr" && args == ["--version"] && env::var_os(TLMGR).is_some() {
+        // It has no stand-in unless it is installed
+        println!("tlmgr");
+        return Some(0);
+    }
     match if engine { ask(&address, &name, &args) } else { None }.as_deref() {
         Some(DONE) => return Some(0),
         Some(STOP) => return Some(1),
@@ -88,11 +97,23 @@ pub fn stand_in() -> Option<i32> {
 }
 
 /// Where the real program is. On Windows `tlmgr` is a `.bat`.
-pub(crate) fn find(name: &str, path: &OsStr) -> Option<PathBuf> {
+pub fn find(name: &str, path: &OsStr) -> Option<PathBuf> {
     let ends: &[&str] = if cfg!(windows) { &[".exe", ".bat", ".cmd"] } else { &[""] };
     let folders: Vec<_> = env::split_paths(path).collect();
     let files = folders.iter().flat_map(|folder| ends.iter().map(move |end| folder.join(format!("{name}{end}"))));
     files.into_iter().find(|file| file.is_file())
+}
+
+/// On Windows `tlmgr` is a `.bat`, and Quarto only recognizes that name. If `real` is one, puts a script of that name next
+/// to the stand-in.
+pub fn put_script(real: &Path, folder: &Path, name: &str) -> io::Result<()> {
+    if let Some(end) = real.extension().filter(|end| cfg!(windows) && *end != "exe") {
+        let script = folder.join(name).with_extension(end);
+        if !script.exists() {
+            fs::write(script, format!("@\"%~dp0{name}.exe\" %*\r\n"))?;
+        }
+    }
+    Ok(())
 }
 
 /// The `PATH` that `command` will get.
@@ -104,7 +125,7 @@ pub(crate) fn path_of(command: &Command) -> OsString {
 
 /// The folder in `cache` for stand-ins of this kind. After a program update they must be replaced too, so it gets a new
 /// one.
-pub(crate) fn folder(program: &Path, cache: &Path, kind: &str) -> io::Result<PathBuf> {
+pub fn folder(program: &Path, cache: &Path, kind: &str) -> io::Result<PathBuf> {
     let made = fs::metadata(program)?.modified()?.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
     let folder = cache.join(format!("{kind}-{}", made.as_millis()));
     if folder.is_dir() {
@@ -122,7 +143,7 @@ pub(crate) fn folder(program: &Path, cache: &Path, kind: &str) -> io::Result<Pat
 }
 
 /// Puts a stand-in called `name` there, unless it is there already.
-pub(crate) fn put(program: &Path, folder: &Path, name: &str) -> io::Result<()> {
+pub fn put(program: &Path, folder: &Path, name: &str) -> io::Result<()> {
     let to = folder.join(format!("{name}{}", env::consts::EXE_SUFFIX));
     if to.exists() {
         return Ok(());
@@ -147,6 +168,11 @@ fn ask(address: &str, name: &str, args: &[OsString]) -> Option<String> {
     Some(answer)
 }
 
+/// The names of the engines that can be replaced.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    ENGINES.iter().map(|(name, _)| *name)
+}
+
 /// What the stand-in asks for.
 struct Request {
     engine: Engine,
@@ -164,9 +190,17 @@ impl Request {
         if words.next()? != key {
             return None;
         }
-        let name = words.next()?;
+        let (name, folder) = (words.next()?, Path::new(words.next()?));
+        Self::of(name, folder, words, knows)
+    }
+
+    fn of<'a>(
+        name: &str,
+        folder: &Path,
+        words: impl Iterator<Item = &'a str>,
+        knows: impl Fn(&str) -> bool,
+    ) -> Option<Self> {
         let engine = ENGINES.iter().find(|(engine, _)| *engine == name)?.1;
-        let folder = Path::new(words.next()?);
         let (options, files): (Vec<_>, Vec<_>) = words.partition(|word| word.starts_with('-'));
         let [file] = files[..] else { return None };
         let plain = Path::new(file).file_name().is_some_and(|name| name == Path::new(file)) && file.ends_with(".tex");
@@ -212,6 +246,32 @@ pub struct Typesetter {
     pub why: Option<Why>,
     /// Which engines stand by.
     pub(crate) keep: Keep,
+    /// Only if Quarto was started by others.
+    pub(crate) outside: Option<Outside>,
+}
+
+/// What a typesetter knows that only does what stand-ins of others ask for.
+#[derive(Default)]
+pub(crate) struct Outside {
+    /// The `PATH` Quarto had.
+    pub(crate) path: OsString,
+    /// When the `.tex` was written that was typeset last by [`Typesetter::take`].
+    taken: Option<SystemTime>,
+    /// The document as it was then, and that `.tex`.
+    pub(crate) real: Option<(String, Vec<u8>)>,
+    /// The format, once we have found out which one gives that `.tex`.
+    pub(crate) to: Option<String>,
+}
+
+/// What [`Typesetter::take`] has done.
+#[derive(Debug)]
+pub struct Taken {
+    /// The `.tex`, still next to the document; Quarto may delete it once it goes on.
+    pub tex: PathBuf,
+    /// Our own copy of the PDF, with the SyncTeX next to it.
+    pub pdf: PathBuf,
+    /// Quarto only ran the engine once more for the same render.
+    pub again: bool,
 }
 
 impl Typesetter {
@@ -224,9 +284,15 @@ impl Typesetter {
     /// `program` is a program that calls [`stand_in`] at startup; its stand-ins go in `cache`.
     pub fn new(program: &Path, cache: &Path) -> io::Result<Self> {
         let folder = folder(program, cache, "engines")?;
-        Ok(Self {
-            program: program.to_owned(),
-            folder,
+        Ok(Self { program: program.to_owned(), folder, outside: None, ..Self::outside(OsString::new()) })
+    }
+
+    /// For programs with their own way of hearing from stand-ins, see [`take`](Self::take). `path` is the `PATH` to
+    /// find TeX and Quarto with.
+    pub fn outside(path: OsString) -> Self {
+        Self {
+            program: PathBuf::new(),
+            folder: PathBuf::new(),
             session: None,
             last: None,
             record: None,
@@ -241,7 +307,50 @@ impl Typesetter {
             full: false,
             why: None,
             keep: Keep::default(),
-        })
+            outside: Some(Outside { path, ..Outside::default() }),
+        }
+    }
+
+    /// Lets one that is [`outside`](Self::outside) start Quarto itself for [`live_outside`](Self::live_outside).
+    /// `program` and `cache` are as for [`new`](Self::new).
+    pub fn with_program(&mut self, program: &Path, cache: &Path) -> io::Result<()> {
+        self.folder = folder(program, cache, "typing")?;
+        self.program = program.to_owned();
+        Ok(())
+    }
+
+    /// Does what Quarto wanted this engine to do in this folder. `None` if it can't be done properly and the real
+    /// engine has to do it. `document` is what Quarto was rendering, if known.
+    pub fn take(
+        &mut self,
+        name: &str,
+        folder: &Path,
+        args: &[String],
+        document: Option<&Path>,
+        cancel: &Cancel,
+    ) -> Option<Taken> {
+        let words = args.iter().map(String::as_str);
+        let request = Request::of(name, folder, words, |option| HARMLESS.contains(&option))?;
+        let main = request.main.clone();
+        if let Some(document) = document {
+            self.tex = document.with_file_name(main.file_name()?);
+        }
+        let written = || fs::metadata(&main).and_then(|about| about.modified()).ok();
+        if written() != self.outside.as_ref()?.taken {
+            // Another render: even with the same text, a picture may be different
+            self.last = None;
+        }
+        let again = self.last.is_some();
+        let text = document.and_then(|document| fs::read_to_string(document).ok());
+        self.typeset(request, cancel)?;
+        if let Some(text) = &text {
+            self.compare(text);
+        }
+        let (tex, real) = self.last.clone()?;
+        let outside = self.outside.as_mut()?;
+        (outside.taken, outside.real) = (written(), text.map(|text| (text, real)));
+        let pdf = self.session.as_ref()?.job().folder().join(main.file_name()?).with_extension("pdf");
+        Some(Taken { tex, pdf, again })
     }
 
     /// Chooses which engines stand by. Those no longer wanted end at once.
@@ -255,6 +364,15 @@ impl Typesetter {
         self.session.iter().for_each(Session::settle);
     }
 
+    /// How to typeset this one, with the TeX that was chosen.
+    pub(crate) fn job(&self, tex: &Path, engine: Engine) -> Option<Job> {
+        let job = job(tex, Some(engine))?;
+        Some(match &self.outside {
+            Some(outside) => job.with_path(Some(outside.path.clone())),
+            None => job,
+        })
+    }
+
     /// Typesets this one and puts the results next to the `.tex`. `None` if it can't be done properly, and the real
     /// engine takes over.
     fn typeset(&mut self, request: Request, cancel: &Cancel) -> Option<()> {
@@ -262,14 +380,16 @@ impl Typesetter {
         // The stand-in reports the real location, which may have gone through a link or a Windows short name; one
         // document must have only one spelling
         let main = if same_place(&main, &self.tex) { self.tex.clone() } else { main };
-        let job = job(&main, Some(engine))?;
+        let job = self.job(&main, engine)?;
         let made = fs::read(&main).ok()?;
         let mut text = steady(made.clone());
         if text != made {
             fs::write(&main, &text).ok()?;
         }
+        // Without our own stand-ins nobody else looks for the SyncTeX there, and Quarto wouldn't remove it
+        let ends: &[_] = if self.outside.is_some() { &["pdf", "log"] } else { &["pdf", "log", "synctex.gz"] };
         let put = || {
-            for end in ["pdf", "log", "synctex.gz"] {
+            for &end in ends {
                 let made = job.folder().join(main.file_name()?).with_extension(end);
                 if let Err(e) = place(&made, &main.with_extension(end))
                     && (end != "synctex.gz" || e.kind() != io::ErrorKind::NotFound)
@@ -311,25 +431,34 @@ impl Typesetter {
         &mut self,
         mut command: Command,
         cancel: &Cancel,
-        work: impl FnOnce(Command) -> T + Send,
+        work: impl FnOnce(Command, &Cancel) -> T + Send,
     ) -> T {
         self.last = None;
         self.why = None;
         self.broken = false;
         let key = key();
-        let Ok(listener) = self.listen(&mut command, &key) else { return work(command) };
+        let Ok(listener) = self.listen(&mut command, &key) else { return work(command, cancel) };
+        let (capturing, inner) = (self.capture.is_some(), Cancel::default());
         thread::scope(|scope| {
-            let work = scope.spawn(move || work(command));
+            let work = scope.spawn(|| work(command, &inner));
+            let mut waiting = None;
             while !work.is_finished() {
+                // Once we have the `.tex`, nothing else is wanted from Quarto
+                if !inner.cancelled() && (cancel.cancelled() || capturing && matches!(self.capture, Some(Some(_)))) {
+                    inner.cancel();
+                }
                 match listener.accept() {
                     Ok((stream, _)) => {
                         // If we can't make sense of each other, hang up; the stand-in will manage on its own
-                        let _ = self.answer(stream, &key, cancel);
+                        waiting = self.answer(stream, &key, cancel).ok().flatten().or(waiting);
                     }
                     Err(_) => thread::sleep(Duration::from_millis(5)),
                 }
             }
-            work.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            let done = work.join();
+            // It has been stopped as well, but if not, it must not run the real engine now
+            let _ = waiting.map(|mut stream| stream.write_all(STOP.as_bytes()));
+            done.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         })
     }
 
@@ -338,12 +467,8 @@ impl Typesetter {
         for name in ENGINES.iter().map(|(name, _)| *name).chain(COMPANIONS) {
             let to = self.folder.join(format!("{name}{}", env::consts::EXE_SUFFIX));
             let real = find(name, path);
-            // On Windows `tlmgr` is a `.bat`, and q2 only recognizes that name
-            if let Some(end) = real.as_ref().and_then(|real| real.extension()).filter(|end| *end != "exe") {
-                let script = self.folder.join(name).with_extension(end);
-                if cfg!(windows) && !script.exists() {
-                    fs::write(script, format!("@\"%~dp0{name}.exe\" %*\r\n"))?;
-                }
+            if let Some(real) = &real {
+                put_script(real, &self.folder, name)?;
             }
             match (real.is_some(), to.exists()) {
                 (true, false) => put(&self.program, &self.folder, name)?,
@@ -366,7 +491,9 @@ impl Typesetter {
         Ok(listener)
     }
 
-    fn answer(&mut self, mut stream: TcpStream, key: &str, cancel: &Cancel) -> io::Result<()> {
+    /// Returns the connection if the stand-in has to stay as it is. Otherwise Quarto would go on and look into why
+    /// typesetting failed, with programs that might outlive it and take many seconds.
+    fn answer(&mut self, mut stream: TcpStream, key: &str, cancel: &Cancel) -> io::Result<Option<TcpStream>> {
         stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         let mut text = String::new();
@@ -375,17 +502,20 @@ impl Typesetter {
             if let Some(request) = Request::find(&text, key, |_| true) {
                 *capture = fs::read(&request.main).ok().map(|tex| (request.engine, steady(tex)));
                 // Don't typeset; this render ends here
+                if capture.is_some() {
+                    return Ok(Some(stream));
+                }
                 stream.write_all(STOP.as_bytes())?;
             }
-            return Ok(());
+            return Ok(None);
         }
-        let Some(request) = Request::read(&text, key) else { return Ok(()) };
+        let Some(request) = Request::read(&text, key) else { return Ok(None) };
         if self.typeset(request, cancel).is_some() {
             stream.write_all(DONE.as_bytes())?;
         } else if self.broken {
             stream.write_all(STOP.as_bytes())?;
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -393,7 +523,7 @@ impl Typesetter {
 /// output folder.
 pub(crate) fn job(tex: &Path, engine: Option<Engine>) -> Option<Job> {
     let out = format!(".quarto/overglyph/{}", tex.file_stem()?.to_str()?);
-    Some(Job { out, ..Job::new(tex.to_owned(), engine) })
+    Some(Job::new(tex.to_owned(), engine).with_out(&out).with_path(host::tools::path()))
 }
 
 /// Puts a fresh copy in place. On Windows a copied file keeps its original time, so it wouldn't look newly generated.
@@ -401,7 +531,8 @@ pub(crate) fn place(from: &Path, to: &Path) -> io::Result<()> {
     fs::write(to, fs::read(from)?)
 }
 
-fn same_place(one: &Path, other: &Path) -> bool {
+/// Whether both are the same file, however the folder is spelled.
+pub fn same_place(one: &Path, other: &Path) -> bool {
     let real = |path: &Path| path.parent().and_then(|folder| folder.canonicalize().ok());
     one.file_name() == other.file_name() && real(one).is_some_and(|folder| real(other) == Some(folder))
 }

@@ -1,28 +1,27 @@
-//! Renders PDFs.
+//! Sync and highlighting between a PDF preview and its LaTeX or Quarto source, without depending on any UI.
+//!
+//! The core is knowing which source line is where on the page and back ([`synctex`], [`quarto`]). To be a whole preview,
+//! it also draws the pages with `hayro` ([`Document`]) and reads their text and links ([`text`]). The window itself
+//! (scrolling, zooming, keys) belongs to the program that uses it.
 //!
 //! Each document has its own thread: the caches in `hayro` cannot be shared between threads or cleared separately. When
 //! the document is closed, the thread ends and the caches are freed with it.
 
 mod dark;
+mod drag;
+mod paint;
+pub mod quarto;
+pub mod synctex;
 pub mod text;
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 
-use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_interpret::util::TransformExt as _;
-use hayro::hayro_syntax::Pdf;
-use hayro::hayro_syntax::page::Page;
-use hayro::vello_cpu::color::palette::css::WHITE;
-use hayro::vello_cpu::kurbo::Affine;
-use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
-use hayro::{RenderCache, RenderSettings, render_into};
-
 pub use dark::Paper;
-use text::{Area, Entry, PageText, Reader};
+pub use drag::Drag;
+pub use hayro::hayro_syntax::Pdf;
+pub use paint::{Order, Painter};
+use text::{Entry, PageText};
 
 /// The most pixels to render at once, to avoid using hundreds of MB; beyond this, the image of a whole page is smaller
 /// than requested.
@@ -62,8 +61,8 @@ pub struct Bitmap {
     pub width: u32,
     /// The height of the image.
     pub height: u32,
-    /// 4 bytes per pixel, in the order blue, green, red, alpha.
-    pub bgra: Vec<u8>,
+    /// 4 bytes per pixel, in the requested order.
+    pub pixels: Vec<u8>,
 }
 
 /// Something the background thread has finished.
@@ -144,21 +143,14 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
             return;
         }
     };
-    let pages = pdf.pages();
-    let _ = opened.send(Ok(pages.iter().map(|p| p.render_dimensions()).collect()));
-    let mut cache = RenderCache::new();
-    let reader = RefCell::new(Reader::new(&pdf));
+    let mut painter = Painter::new(&pdf);
+    let _ = opened.send(Ok(painter.pages()));
     // Pages whose text has not been sent yet
-    let mut unread: Vec<bool> = vec![true; pages.len()];
-    // Where each page has pictures, and whether they are photos once that is known
-    type Pictures = Vec<(Area, Option<bool>)>;
-    let pictures: RefCell<HashMap<usize, Pictures>> = RefCell::default();
+    let mut unread: Vec<bool> = vec![true; pdf.pages().len()];
     let mut outlined = false;
-    let read = |index: usize, unread: &mut Vec<bool>| {
+    let read = |painter: &mut Painter<'_>, index: usize, unread: &mut Vec<bool>| {
         if std::mem::replace(&mut unread[index], false) {
-            let text = catch_unwind(AssertUnwindSafe(|| reader.borrow_mut().read(&pages[index]))).unwrap_or_default();
-            pictures.borrow_mut().insert(index, text.pictures.iter().map(|area| (*area, None)).collect());
-            done(Ready::Text(index, text));
+            done(Ready::Text(index, painter.text(index)));
         }
     };
     loop {
@@ -175,72 +167,22 @@ fn run(bytes: Vec<u8>, shared: &Shared, opened: &Sender<Result<Vec<(f32, f32)>, 
         };
         let Some(want) = next else {
             if !std::mem::replace(&mut outlined, true) {
-                done(Ready::Outline(
-                    catch_unwind(AssertUnwindSafe(|| reader.borrow_mut().outline())).unwrap_or_default(),
-                ));
-                continue;
-            }
-            if let Some(index) = unread.iter().position(|unread| *unread) {
-                read(index, &mut unread);
+                done(Ready::Outline(painter.outline()));
+            } else if let Some(index) = unread.iter().position(|unread| *unread) {
+                read(&mut painter, index, &mut unread);
             }
             continue;
         };
-        let index = want.page;
-        let Some(page) = pages.get(index) else { continue };
-        let (w, h) = page.render_dimensions();
-        if !(w > 0. && h > 0.) {
+        if want.page >= unread.len() {
             continue;
         }
-        // A problem with one page does not affect the others
-        let drawn = catch_unwind(AssertUnwindSafe(|| draw(page, &cache, want)));
-        let Ok(pixmap) = drawn else {
-            cache = RenderCache::new();
-            continue;
-        };
-        let mut bgra = pixmap.data_as_u8_slice().to_vec();
-        for p in bgra.as_chunks_mut::<4>().0 {
-            p.swap(0, 2);
+        // A dark page needs to know where its pictures are
+        if want.paper.is_some() {
+            read(&mut painter, want.page, &mut unread);
         }
-        let (width, height) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
-        if let Some(paper) = want.paper {
-            read(index, &mut unread);
-            let (wide, high) = (width as usize, height as usize);
-            let scale = if want.part.is_some() { want.width as f32 / w } else { width as f32 / w };
-            let corner = want.part.map_or((0, 0), |part| (part.x, part.y));
-            let mut photos = vec![];
-            for (area, photo) in pictures.borrow_mut().get_mut(&index).into_iter().flatten() {
-                let place = dark::place(*area, scale, corner, (wide, high));
-                if place[0] < place[2]
-                    && place[1] < place[3]
-                    && *photo.get_or_insert_with(|| dark::is_photo(&bgra, wide, place))
-                {
-                    photos.push(place);
-                }
-            }
-            dark::darken(&mut bgra, wide, paper, &photos);
+        if let Some(bitmap) = painter.paint(want, Order::Bgra) {
+            done(Ready::Image(bitmap));
+            read(&mut painter, want.page, &mut unread);
         }
-        done(Ready::Image(Bitmap { want, width, height, bgra }));
-        read(index, &mut unread);
     }
-}
-
-/// Draws a page or part of one on a white background.
-fn draw<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, want: Want) -> Pixmap {
-    let (w, h) = page.render_dimensions();
-    let mut scale = want.width as f32 / w;
-    if want.part.is_none() {
-        scale = scale.min((MAX_PIXELS / (w * h)).sqrt());
-    }
-    let whole = Part { x: 0, y: 0, width: (w * scale) as u32, height: (h * scale) as u32 };
-    let part = want.part.unwrap_or(whole);
-    let side = |length: u32| length.clamp(1, u32::from(u16::MAX)) as u16;
-    let mut context = RenderContext::new(side(part.width), side(part.height));
-    let place = Affine::translate((-f64::from(part.x), -f64::from(part.y))) * Affine::scale(f64::from(scale));
-    let place = place * page.initial_transform(true).to_kurbo();
-    render_into(page, cache, &InterpreterSettings::default(), &RenderSettings::default(), &mut context, place);
-    context.flush();
-    let mut pixmap = Pixmap::new(context.width(), context.height());
-    let settings = RasterizerSettings { target_init: TargetInit::Clear(WHITE), ..Default::default() };
-    context.render_with(&mut pixmap, &mut Resources::default(), settings);
-    pixmap
 }

@@ -1,4 +1,5 @@
-//! Measures how long it takes to update a document while typing: `live STAND_IN a.qmd OLD_TEXT NEW_TEXT`. Leaves things
+//! Measures how long it takes to update a document while typing: `live STAND_IN a.qmd OLD_TEXT NEW_TEXT`, with
+//! Quarto 1 if the environment has `QUARTO1`. Leaves things
 //! only in `.quarto` and the PDF.
 
 use std::path::Path;
@@ -6,7 +7,7 @@ use std::time::Instant;
 
 use host::process::Cancel;
 use overglyph_quarto::engine::Typesetter;
-use overglyph_quarto::{Live, Setup, Vars, run};
+use overglyph_quarto::{Live, Setup, Tool, Vars, prefer, run};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -14,7 +15,8 @@ fn main() {
     let (file, cache) = (Path::new(file), std::env::temp_dir().join("overglyph-live"));
     std::fs::create_dir_all(&cache).unwrap();
     let mut typesetter = Typesetter::new(Path::new(program), &cache).unwrap();
-    let (vars, cancel) = (Vars::new(), Cancel::default());
+    let (mut vars, cancel) = (Vars::new(), Cancel::default());
+    prefer(&mut vars, std::env::var_os("QUARTO1").map(|_| Tool::Quarto1));
     let setup = Setup { execute: true, vars: &vars, typesetter: Some(&mut typesetter) };
     let output = run(file, Some("pdf"), setup, &cancel).unwrap();
     println!("saved: {} {:?}", output.ok, output.problems);

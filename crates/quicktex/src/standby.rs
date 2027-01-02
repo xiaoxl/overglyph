@@ -14,16 +14,15 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read as _, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use host::process::{self, Cancel, Failure, Held};
-use host::tools;
+use runner::process::{self, Cancel, Failure, Held};
 
 use crate::notes::{note, seconds};
 use crate::numbers::{Changes, Guess, State};
@@ -32,33 +31,36 @@ use crate::rc::{SEPARATOR, Start};
 use crate::scan::Scan;
 use crate::stops::{Deep, head};
 use crate::texts::{Texts, plain};
-use crate::{Job, Output, log};
+use crate::{Job, Output, PRIVATE, log};
 
-/// The folder for standby engines, inside the output folder. Each engine has its own folder in there.
-const FOLDER: &str = "standby";
+/// How the names of our own files begin.
+const OURS: &str = "quicktex-";
+
+/// Where earlier versions put the engines' folders, and how their other files began.
+const BEFORE: (&str, &str) = ("standby", "overglyph-");
 
 /// The copy of the preamble; its name shows up in the log, with the same line numbers as the main file. It isn't called
 /// `.tex`, so searches in the project don't find it. The engine keeps it open, so the original file can't be used
 /// directly: on Windows it couldn't be saved.
-const COPY: &str = "overglyph-standby.aux";
+const COPY: &str = "quicktex-standby.aux";
 
 /// The changed numbers, written before waking the engine.
-const NUMBERS: &str = "overglyph-numbers.aux";
+const NUMBERS: &str = "quicktex-numbers.aux";
 
 /// Code that makes `hyperref` read the bookmarks later. They are only really deferred once the engine has read this.
-const LATER: &str = "overglyph-later.aux";
+const LATER: &str = "quicktex-later.aux";
 
 /// The bookmarks to read after waking, without `.out`. The engine has already opened the original `.out` for writing.
-const BOOKMARKS: &str = "overglyph-bookmarks";
+const BOOKMARKS: &str = "quicktex-bookmarks";
 
 /// The rest of the text goes here in the engine's own folder, written only just before waking: it may not be saved yet.
-const TAILS: &str = "overglyph-tail";
+const TAILS: &str = "quicktex-tail";
 
 /// Wait at most this long when another program is holding a file.
 const PATIENCE: Duration = Duration::from_secs(3);
 
 /// When the engine says this, it is ready.
-const MARK: &str = "OVERGLYPH-STANDBY-READY";
+const MARK: &str = "QUICKTEX-STANDBY-READY";
 
 /// Don't use it after waiting longer than this: `\today` may be wrong by then.
 const OLD: Duration = Duration::from_secs(3600);
@@ -185,9 +187,29 @@ pub(crate) struct Made {
 
 struct Folder(PathBuf);
 
+/// How many engines' folders there are now.
+static FOLDERS: AtomicUsize = AtomicUsize::new(0);
+
+impl Folder {
+    fn new(path: PathBuf) -> Self {
+        FOLDERS.fetch_add(1, Ordering::Relaxed);
+        Self(path)
+    }
+}
+
 impl Drop for Folder {
     fn drop(&mut self) {
         let _ = patient(|| fs::remove_dir_all(&self.0));
+        FOLDERS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Engines end in the background. Before the program itself ends, drop all sessions and call this to wait until their
+/// engines are really gone and have left nothing behind, or until `most` has passed.
+pub fn wait_ended(most: Duration) {
+    let begun = Instant::now();
+    while FOLDERS.load(Ordering::Relaxed) > 0 && begun.elapsed() < most {
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -206,23 +228,81 @@ fn preamble(text: &[u8]) -> Option<&[u8]> {
     None
 }
 
+fn is_private(name: &str) -> bool {
+    name.starts_with(OURS) || name.starts_with(BEFORE.1)
+}
+
 /// A product of the build, or something that only concerns one run. Everything else is read by the next pass.
 fn is_product(name: &str) -> bool {
-    name.starts_with("overglyph-")
+    is_private(name)
         || [".pdf", ".log", ".synctex.gz", ".synctex", ".synctex(busy)", ".fls", ".fdb_latexmk", ".blg", ".ilg", ".xdv"]
             .iter()
             .any(|end| name.ends_with(end))
 }
 
-/// The files in `dir` that the next pass reads, with relative paths.
-pub(crate) fn carried(dir: &Path) -> io::Result<HashMap<PathBuf, Vec<u8>>> {
+/// The files in the output folder that the next pass reads, with relative paths.
+pub(crate) fn carried(job: &Job) -> io::Result<HashMap<PathBuf, Vec<u8>>> {
+    if job.is_beside() { beside(job) } else { carried_in(&job.folder()) }
+}
+
+/// The user's own files are there too, so only take what belongs to this document: what is named like it, what the last
+/// full build says it wrote, and what `minted` keeps.
+fn beside(job: &Job) -> io::Result<HashMap<PathBuf, Vec<u8>>> {
+    /// Not written by TeX, or not read again.
+    const SOURCES: &[&str] = &[
+        "bbx", "bib", "bst", "cbx", "cfg", "cls", "def", "eps", "jpeg", "jpg", "lbx", "ltx", "lua", "md", "png", "qmd",
+        "rmd", "rnw", "sty", "svg", "tex", "txt",
+    ];
+    let dir = job.folder();
+    let stem = job.main.file_stem().unwrap_or_default().to_string_lossy();
+    let is_ours = |name: &str| {
+        let end = name.strip_prefix(&*stem).and_then(|rest| rest.strip_prefix('.'));
+        end.is_some_and(|end| !SOURCES.contains(&end.to_ascii_lowercase().as_str())) && !is_product(name)
+    };
+    let record = fs::read(dir.join(format!("{stem}.fls"))).unwrap_or_default();
+    let record = String::from_utf8_lossy(&record);
+    let wrote = record.lines().filter_map(|line| line.strip_prefix("OUTPUT "));
+    let wrote = wrote.map(|name| PathBuf::from(name.trim_start_matches("./")));
+    let mut names: HashSet<PathBuf> = wrote
+        .filter(|name| name.components().all(|part| matches!(part, Component::Normal(_))))
+        .filter(|name| !is_product(&name.to_string_lossy()))
+        .collect();
+    let list = |folder: &Path| -> io::Result<Vec<(String, bool)>> {
+        let named =
+            |entry: fs::DirEntry| Some((entry.file_name().into_string().ok()?, entry.file_type().ok()?.is_dir()));
+        Ok(fs::read_dir(folder)?.flatten().filter_map(named).collect())
+    };
+    for (name, is_folder) in list(&dir)? {
+        if !is_folder && is_ours(&name) {
+            names.insert(name.into());
+        } else if is_folder && name.starts_with("_minted") {
+            let kept = list(&dir.join(&name))?.into_iter().map(|(file, _)| Path::new(&name).join(file));
+            names.extend(kept.filter(|file| is_cache(file)));
+        }
+    }
+    let mut found = HashMap::new();
+    for name in names {
+        match patient(|| fs::read(dir.join(&name))) {
+            Ok(bytes) => drop(found.insert(name, bytes)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(found)
+}
+
+/// The same when everything in `dir` was made by a build.
+fn carried_in(dir: &Path) -> io::Result<HashMap<PathBuf, Vec<u8>>> {
     let (mut found, mut next) = (HashMap::new(), vec![PathBuf::new()]);
     while let Some(folder) = next.pop() {
         for entry in fs::read_dir(dir.join(&folder))? {
             let entry = entry?;
             let path = folder.join(entry.file_name());
             if entry.file_type()?.is_dir() {
-                if path != Path::new(FOLDER) && !entry.file_name().to_string_lossy().starts_with("overglyph-") {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                let old = folder == Path::new(BEFORE.0) && outside::is_engine(&name);
+                if name != PRIVATE && !is_private(&name) && !old {
                     next.push(path);
                 }
             } else if !is_product(&entry.file_name().to_string_lossy()) {
@@ -320,7 +400,13 @@ fn modified(path: &Path) -> Option<SystemTime> {
 
 /// Cleans up what was left behind when the program ended abruptly.
 pub(crate) fn sweep(job: &Job) {
-    outside::sweep(&job.folder().join(FOLDER), OLD);
+    outside::sweep(&job.private(), OLD);
+    // Earlier versions left these among the results
+    let _ = fs::remove_dir_all(job.folder().join("overglyph-picture"));
+    let before = job.folder().join(BEFORE.0);
+    outside::sweep(&before, OLD);
+    // Only if it is empty
+    let _ = fs::remove_dir(before);
 }
 
 fn next(folder: &str, name: &Path) -> String {
@@ -376,8 +462,9 @@ impl Standby {
             return Ok(None);
         }
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
-        let folder = format!("{}/{FOLDER}/{}-{number}", job.out, std::process::id());
-        let own = Folder(dir.join(&folder));
+        let folder = job.inside(&format!("{PRIVATE}/{}-{number}", std::process::id()));
+        crate::claim::make(&job.private());
+        let own = Folder::new(dir.join(&folder));
         fs::create_dir_all(&own.0).map_err(Failure::Io)?;
         for (name, bytes) in &given {
             put(&own.0, name, bytes).map_err(Failure::Io)?;
@@ -432,7 +519,7 @@ impl Standby {
         }
 
         let start = Start::of(job);
-        let mut command = tools::command(engine.program());
+        let mut command = job.command(engine.program());
         command.args(start.shell.then_some("-shell-escape"));
         command
             .args(["-recorder", "-synctex=1", "-interaction=nonstopmode", "-file-line-error"])
@@ -446,7 +533,7 @@ impl Standby {
             command.env("TEXINPUTS", with_copies(&places, &folder));
             // The engine only looks once at which folders there are
             let record = fs::read(job.folder().join(format!("{stem}.fls"))).unwrap_or_default();
-            let read = direct(&String::from_utf8_lossy(&record), dir, &job.out);
+            let read = direct(&String::from_utf8_lossy(&record), dir, if job.is_beside() { PRIVATE } else { &job.out });
             for folder in read.iter().filter_map(|path| path.strip_prefix(dir).ok()?.parent()) {
                 let _ = fs::create_dir_all(own.0.join(folder));
             }
@@ -586,7 +673,7 @@ impl Standby {
         let Self { held, job, own, started, mut given, later, copied, deep, .. } = self;
         let own = &own.0;
         let dir = job.main.parent().unwrap_or(Path::new(""));
-        let out = dir.join(&job.out);
+        let out = job.folder();
         let stem = job.main.with_extension("");
         let stem = stem.file_name().unwrap_or_default().to_string_lossy();
         let numbers = plan.changes.code + if later { "\\OGl %\n" } else { "" };
@@ -671,7 +758,7 @@ impl Standby {
         let mut to = GzEncoder::new(file, Compression::fast());
         to.write_all(&unify(&sync, &names)).and_then(|()| to.finish().map(drop)).map_err(Failure::Io)?;
 
-        let mut after = carried(own).map_err(Failure::Io)?;
+        let mut after = carried_in(own).map_err(Failure::Io)?;
         after.retain(|name, _| !copies.contains(name));
         let changed: Vec<_> = after.iter().filter(|(name, bytes)| now.files.get(*name) != Some(bytes)).collect();
         // latexmk doesn't know about this pass and would think the earlier results are still current; without the
@@ -786,7 +873,7 @@ fn stale(record: &str, dir: &Path, next: &Path, seen: &[PathBuf], started: Syste
     });
     // Files we wrote ourselves (the copy of the preamble, .aux) are new, of course
     let changed = early
-        .filter(|path| !path.strip_prefix(&own).is_ok_and(|rest| rest.components().any(|c| c.as_os_str() == FOLDER)))
+        .filter(|path| !path.strip_prefix(&own).is_ok_and(|rest| rest.components().any(|c| c.as_os_str() == PRIVATE)))
         .filter(|path| !seen.contains(path))
         .any(|path| modified(&path).is_some_and(|time| time > started));
     changed || !reached
