@@ -2247,20 +2247,12 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "foliosync"
-version = "0.1.16"
+version = "0.1.0"
+source = "git+https://github.com/xiaoxl/warmtex?rev=9819cb3c578cfe806c9a10d3b97dc0985f363de8#9819cb3c578cfe806c9a10d3b97dc0985f363de8"
 dependencies = [
  "flate2",
  "hayro",
  "similar",
- "tempfile",
-]
-
-[[package]]
-name = "foliosync-web"
-version = "0.1.16"
-dependencies = [
- "foliosync",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -6088,7 +6080,6 @@ dependencies = [
  "overglyph-core",
  "overglyph-git",
  "overglyph-math",
- "overglyph-quarto",
  "overglyph-terminal",
  "overglyph-tex",
  "ratex-font",
@@ -6103,6 +6094,7 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-r",
  "ttf-parser",
+ "warmtex-quarto",
  "wry",
  "zip",
 ]
@@ -6127,12 +6119,12 @@ dependencies = [
  "encoding_rs",
  "host",
  "ignore",
- "quicktex",
  "regex",
  "serde",
  "serde_json",
  "tempfile",
  "toml_edit 0.25.22+spec-1.1.0",
+ "warmtex",
 ]
 
 [[package]]
@@ -6155,18 +6147,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "overglyph-quarto"
-version = "0.1.16"
-dependencies = [
- "foliosync",
- "host",
- "overglyph-core",
- "overglyph-tex",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
 name = "overglyph-terminal"
 version = "0.1.16"
 dependencies = [
@@ -6182,8 +6162,8 @@ dependencies = [
  "foliosync",
  "host",
  "overglyph-core",
- "quicktex",
  "tempfile",
+ "warmtex",
 ]
 
 [[package]]
@@ -6865,29 +6845,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "quicktex"
-version = "0.1.16"
-dependencies = [
- "flate2",
- "runner",
- "sysinfo 0.37.2",
- "tempfile",
-]
-
-[[package]]
-name = "quicktex-cli"
-version = "0.1.16"
-dependencies = [
- "foliosync",
- "overglyph-quarto",
- "quicktex",
- "runner",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
 name = "quinn"
 version = "0.11.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7471,7 +7428,8 @@ dependencies = [
 
 [[package]]
 name = "runner"
-version = "0.1.16"
+version = "0.1.0"
+source = "git+https://github.com/xiaoxl/warmtex?rev=9819cb3c578cfe806c9a10d3b97dc0985f363de8#9819cb3c578cfe806c9a10d3b97dc0985f363de8"
 dependencies = [
  "sysinfo 0.37.2",
  "win32job",
@@ -9402,6 +9360,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
 dependencies = [
  "try-lock",
+]
+
+[[package]]
+name = "warmtex"
+version = "0.1.0"
+source = "git+https://github.com/xiaoxl/warmtex?rev=9819cb3c578cfe806c9a10d3b97dc0985f363de8#9819cb3c578cfe806c9a10d3b97dc0985f363de8"
+dependencies = [
+ "flate2",
+ "runner",
+]
+
+[[package]]
+name = "warmtex-quarto"
+version = "0.1.0"
+source = "git+https://github.com/xiaoxl/warmtex?rev=9819cb3c578cfe806c9a10d3b97dc0985f363de8#9819cb3c578cfe806c9a10d3b97dc0985f363de8"
+dependencies = [
+ "foliosync",
+ "runner",
+ "serde_json",
+ "warmtex",
 ]
 
 [[package]]

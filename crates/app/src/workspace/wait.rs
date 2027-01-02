@@ -1,9 +1,9 @@
 //! What a build is waiting for: why it is slow when the machine is busy and how much longer it will take, shown in the
-//! status bar. What happens when is decided by [`Queue`](overglyph_tex::quicktex::queue::Queue).
+//! status bar. What happens when is decided by [`Queue`](overglyph_tex::warmtex::queue::Queue).
 
 use host::urgency::Load;
-use overglyph_tex::quicktex::Keep;
-use overglyph_tex::quicktex::queue::{LOOK, What};
+use overglyph_tex::warmtex::Keep;
+use overglyph_tex::warmtex::queue::{LOOK, What};
 
 use super::*;
 

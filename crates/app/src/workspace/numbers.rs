@@ -2,7 +2,7 @@
 
 use overglyph_core::language::Language;
 use overglyph_core::outline::Heading;
-use overglyph_tex::quicktex::{Kind as What, Named, Numbers};
+use overglyph_tex::warmtex::{Kind as What, Named, Numbers};
 
 use super::*;
 

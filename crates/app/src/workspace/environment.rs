@@ -4,9 +4,9 @@
 use overglyph_core::config::{self, Config};
 use overglyph_core::language::Language;
 use overglyph_core::settings::Quarto;
-use overglyph_quarto::{Vars, preview};
 use overglyph_terminal::environment::{self, Chosen, Environment, Python, Sort};
 use overglyph_terminal::program::{self, Program, Wanted};
+use warmtex_quarto::{Vars, preview};
 
 use super::*;
 
@@ -94,10 +94,10 @@ impl Workspace {
         let mut vars = self.found.environment.for_quarto(&from, &data);
         let only = match cx.global::<Session>().settings().quarto {
             Quarto::Auto => None,
-            Quarto::Q2 => Some(overglyph_quarto::Tool::Q2),
-            Quarto::Quarto1 => Some(overglyph_quarto::Tool::Quarto1),
+            Quarto::Q2 => Some(warmtex_quarto::Tool::Q2),
+            Quarto::Quarto1 => Some(warmtex_quarto::Tool::Quarto1),
         };
-        overglyph_quarto::prefer(&mut vars, only);
+        warmtex_quarto::prefer(&mut vars, only);
         vars
     }
 

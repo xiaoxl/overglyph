@@ -32,7 +32,7 @@ Times for a 37-page document with theorems, `hyperref` and `cleveref`, using Lua
 
 LuaLaTeX, pdfLaTeX and XeLaTeX are all supported. The price is memory: the waiting engines take about 100 MB (pdfLaTeX) to 400 MB (XeLaTeX) for this document, and are closed after ten idle minutes. You can turn the whole thing off and build with plain `latexmk`.
 
-The first build is as slow as usual, and changing the preamble means loading the packages again. The details, limits and more measurements are in the [design notes](docs/QUICKTEX.md) (in Chinese). The code is a separate crate, [`crates/quicktex`](crates/quicktex), which knows nothing about the editor.
+The first build is as slow as usual, and changing the preamble means loading the packages again. The speed-up lives in a repository of its own, [WarmTeX](https://github.com/xiaoxl/warmtex), where the [design notes](https://github.com/xiaoxl/warmtex/blob/main/docs/latex.md) (in Chinese) have the details, limits and more measurements. Other editors can use it too: there is [an extension for VS Code](https://github.com/xiaoxl/warmtex-vscode).
 
 ### Quarto PDFs too
 
@@ -153,6 +153,8 @@ Put the cursor on a statement or select some code and press `Ctrl+Enter`. The co
 ## Development
 
 Run the tests with `cargo test --workspace`. Tests that need TeX, Quarto, R or Python are skipped when it is not installed.
+
+The [development guide](docs/DEVELOPMENT.md) (in Chinese) explains where things are, how to test and release, and how to work on Overglyph and WarmTeX together.
 
 ## More
 

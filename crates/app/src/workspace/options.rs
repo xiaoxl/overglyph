@@ -178,11 +178,11 @@ fn title(key: Key) -> &'static str {
 }
 
 /// No Quarto was found, or not the one the user settled on.
-pub(super) fn no_quarto(only: Option<overglyph_quarto::Tool>) -> String {
+pub(super) fn no_quarto(only: Option<warmtex_quarto::Tool>) -> String {
     let choice = match only {
         None => return t(Msg::NoticeNoQuarto).to_owned(),
-        Some(overglyph_quarto::Tool::Q2) => Quarto::Q2,
-        Some(overglyph_quarto::Tool::Quarto1) => Quarto::Quarto1,
+        Some(warmtex_quarto::Tool::Q2) => Quarto::Q2,
+        Some(warmtex_quarto::Tool::Quarto1) => Quarto::Quarto1,
     };
     fill(t(Msg::ToolsQuartoMissing), &[("name", &quarto_name(choice))])
 }

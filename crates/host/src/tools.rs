@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::RwLock;
 
+pub use runner::is_tinytex;
 use serde_json::{Value, json};
 
 /// The tools we need.
@@ -169,15 +170,6 @@ fn arrange(tools: &Tools, old: Vec<PathBuf>) -> Option<OsString> {
     std::env::join_paths(front.into_iter().chain(old).chain(back)).ok()
 }
 
-/// Returns whether the program is part of TinyTeX, or a link to it.
-pub fn is_tinytex(program: &Path) -> bool {
-    let named = |path: &Path| {
-        let names = path.components().filter_map(|part| part.as_os_str().to_str());
-        names.into_iter().any(|name| name.trim_start_matches('.').eq_ignore_ascii_case("TinyTeX"))
-    };
-    named(program) || program.canonicalize().is_ok_and(|path| named(&path))
-}
-
 /// Returns whether the folder contains a program with this name.
 fn holds(folder: &Path, name: &str) -> bool {
     let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
@@ -215,15 +207,6 @@ mod tests {
         put("old", "lualatex");
         let tex = arranged(vec![(Tool::Latexmk, folder("tex").join("latexmk"))]);
         assert_eq!(tex, Some(vec![folder("tex"), folder("old")]));
-    }
-
-    #[test]
-    fn knows_tinytex() {
-        for (path, tiny) in
-            [("/home/a/.TinyTeX/bin/x/tlmgr", true), ("/a/TinyTeX/bin/t", true), ("/a/texlive/t", false)]
-        {
-            assert_eq!(is_tinytex(Path::new(path)), tiny, "{path}");
-        }
     }
 
     #[test]

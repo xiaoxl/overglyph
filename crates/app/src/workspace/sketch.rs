@@ -3,7 +3,7 @@
 //! While the panel is open and the cursor is in a picture, typing updates only that picture. The whole document
 //! follows once the cursor has left it.
 
-use overglyph_tex::quicktex::{self, Drawn, Held, Job, Sketch, Sketcher};
+use overglyph_tex::warmtex::{self, Drawn, Held, Job, Sketch, Sketcher};
 
 use super::*;
 
@@ -144,7 +144,7 @@ impl Workspace {
 
     fn sketch_drawn(
         &mut self,
-        done: Option<(Sketcher, Result<Drawn, quicktex::Failure>, Sketch)>,
+        done: Option<(Sketcher, Result<Drawn, warmtex::Failure>, Sketch)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -157,7 +157,7 @@ impl Workspace {
                 sketching.drawer = Some(drawer);
                 (drawn, Some(sketch))
             }
-            Some((_, Err(quicktex::Failure::Cancelled), _)) => return,
+            Some((_, Err(warmtex::Failure::Cancelled), _)) => return,
             Some((_, Err(_), _)) | None => (Drawn::Unable, None),
         };
         match drawn {

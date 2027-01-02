@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-pub use quicktex::target::{is_main_tex, main_files};
 use serde::{Deserialize, Serialize};
+pub use warmtex::target::{is_main_tex, main_files};
 
 /// How a project is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

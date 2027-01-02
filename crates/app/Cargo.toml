@@ -31,9 +31,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 overglyph-core = { path = "../core" }
 overglyph-git = { path = "../git" }
 overglyph-math = { path = "../math" }
-overglyph-quarto = { path = "../quarto" }
+warmtex-quarto.workspace = true
 overglyph-tex = { path = "../tex" }
-foliosync = { path = "../foliosync" }
+foliosync.workspace = true
 overglyph-terminal = { path = "../terminal" }
 serde = "1"
 serde_json = "1"

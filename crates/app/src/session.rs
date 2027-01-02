@@ -14,9 +14,9 @@ use overglyph_core::file::{self, Format};
 use overglyph_core::project::{self, Project};
 use overglyph_core::recovery::{Draft, Orphan, Recovery};
 use overglyph_core::settings::{Interface, Key, Look, Problem, Settings};
-use overglyph_quarto::preview::Preview;
 use serde::Serialize;
 use serde_json::Value;
+use warmtex_quarto::preview::Preview;
 
 use crate::workspace::Workspace;
 
