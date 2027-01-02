@@ -1311,7 +1311,7 @@ dependencies = [
 [[package]]
 name = "consoles"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=8ea057ff0c82ecb1ed95f710347c570bd91669aa#8ea057ff0c82ecb1ed95f710347c570bd91669aa"
+source = "git+https://github.com/xiaoxl/warmtex?rev=a95b1f180b9d29d42ea091266782f27e1d891b99#a95b1f180b9d29d42ea091266782f27e1d891b99"
 dependencies = [
  "runner",
 ]
@@ -2256,7 +2256,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "foliosync"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=8ea057ff0c82ecb1ed95f710347c570bd91669aa#8ea057ff0c82ecb1ed95f710347c570bd91669aa"
+source = "git+https://github.com/xiaoxl/warmtex?rev=a95b1f180b9d29d42ea091266782f27e1d891b99#a95b1f180b9d29d42ea091266782f27e1d891b99"
 dependencies = [
  "flate2",
  "foliosync-hayro",
@@ -2266,7 +2266,7 @@ dependencies = [
 [[package]]
 name = "foliosync-hayro"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=8ea057ff0c82ecb1ed95f710347c570bd91669aa#8ea057ff0c82ecb1ed95f710347c570bd91669aa"
+source = "git+https://github.com/xiaoxl/warmtex?rev=a95b1f180b9d29d42ea091266782f27e1d891b99#a95b1f180b9d29d42ea091266782f27e1d891b99"
 dependencies = [
  "ab_glyph_rasterizer",
  "bytemuck",
@@ -7455,7 +7455,7 @@ dependencies = [
 [[package]]
 name = "runner"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=8ea057ff0c82ecb1ed95f710347c570bd91669aa#8ea057ff0c82ecb1ed95f710347c570bd91669aa"
+source = "git+https://github.com/xiaoxl/warmtex?rev=a95b1f180b9d29d42ea091266782f27e1d891b99#a95b1f180b9d29d42ea091266782f27e1d891b99"
 dependencies = [
  "sysinfo 0.37.2",
  "win32job",
@@ -9391,7 +9391,7 @@ dependencies = [
 [[package]]
 name = "warmtex"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=8ea057ff0c82ecb1ed95f710347c570bd91669aa#8ea057ff0c82ecb1ed95f710347c570bd91669aa"
+source = "git+https://github.com/xiaoxl/warmtex?rev=a95b1f180b9d29d42ea091266782f27e1d891b99#a95b1f180b9d29d42ea091266782f27e1d891b99"
 dependencies = [
  "flate2",
  "runner",
@@ -9400,7 +9400,7 @@ dependencies = [
 [[package]]
 name = "warmtex-editing"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=8ea057ff0c82ecb1ed95f710347c570bd91669aa#8ea057ff0c82ecb1ed95f710347c570bd91669aa"
+source = "git+https://github.com/xiaoxl/warmtex?rev=a95b1f180b9d29d42ea091266782f27e1d891b99#a95b1f180b9d29d42ea091266782f27e1d891b99"
 dependencies = [
  "ignore",
  "image",
@@ -9414,7 +9414,7 @@ dependencies = [
 [[package]]
 name = "warmtex-quarto"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=8ea057ff0c82ecb1ed95f710347c570bd91669aa#8ea057ff0c82ecb1ed95f710347c570bd91669aa"
+source = "git+https://github.com/xiaoxl/warmtex?rev=a95b1f180b9d29d42ea091266782f27e1d891b99#a95b1f180b9d29d42ea091266782f27e1d891b99"
 dependencies = [
  "foliosync",
  "runner",
