@@ -7,3 +7,6 @@ This product contains code adapted from other projects:
   Adapted from bg-kit (https://github.com/xiaoxl/bg-kit, commit 2d7a6c8)
   Copyright (c) 2026 The bg-kit contributors
   Originally licensed under MIT or Apache-2.0; used here under Apache-2.0
+
+- runner, part of WarmTeX (https://github.com/xiaoxl/warmtex), which is compiled into the program
+  Adapted from bg-kit as well, under the same terms

@@ -2247,20 +2247,12 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "foliosync"
-version = "0.1.16"
+version = "0.1.0"
+source = "git+https://github.com/xiaoxl/warmtex?rev=9819cb3c578cfe806c9a10d3b97dc0985f363de8#9819cb3c578cfe806c9a10d3b97dc0985f363de8"
 dependencies = [
  "flate2",
  "hayro",
  "similar",
- "tempfile",
-]
-
-[[package]]
-name = "foliosync-web"
-version = "0.1.16"
-dependencies = [
- "foliosync",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -7436,7 +7428,8 @@ dependencies = [
 
 [[package]]
 name = "runner"
-version = "0.1.16"
+version = "0.1.0"
+source = "git+https://github.com/xiaoxl/warmtex?rev=9819cb3c578cfe806c9a10d3b97dc0985f363de8#9819cb3c578cfe806c9a10d3b97dc0985f363de8"
 dependencies = [
  "sysinfo 0.37.2",
  "win32job",
@@ -9371,35 +9364,21 @@ dependencies = [
 
 [[package]]
 name = "warmtex"
-version = "0.1.16"
+version = "0.1.0"
+source = "git+https://github.com/xiaoxl/warmtex?rev=9819cb3c578cfe806c9a10d3b97dc0985f363de8#9819cb3c578cfe806c9a10d3b97dc0985f363de8"
 dependencies = [
  "flate2",
  "runner",
- "sysinfo 0.37.2",
- "tempfile",
-]
-
-[[package]]
-name = "warmtex-cli"
-version = "0.1.16"
-dependencies = [
- "foliosync",
- "runner",
- "serde",
- "serde_json",
- "tempfile",
- "warmtex",
- "warmtex-quarto",
 ]
 
 [[package]]
 name = "warmtex-quarto"
-version = "0.1.16"
+version = "0.1.0"
+source = "git+https://github.com/xiaoxl/warmtex?rev=9819cb3c578cfe806c9a10d3b97dc0985f363de8#9819cb3c578cfe806c9a10d3b97dc0985f363de8"
 dependencies = [
  "foliosync",
  "runner",
  "serde_json",
- "tempfile",
  "warmtex",
 ]
 

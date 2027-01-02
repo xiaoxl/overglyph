@@ -1,11 +1,11 @@
-# Tries something out on real Windows; runs whenever this file, the extension or what it is made of changes. This time:
-# the extension in VS Code, together with LaTeX Workshop, its own PDF window, and with Quarto's extension.
+# Tries the program on Windows with real TeX and Quarto, which the other workflow doesn't install. Runs when this file
+# or a dependency changes, above all when a new version of warmtex is used.
 name: Try
 
 on:
   push:
     branches: ["claude/**"]
-    paths: [".github/workflows/try.yml", ".github/try/**", "editors/vscode/**", "crates/warmtex*/**", "crates/foliosync*/**"]
+    paths: [".github/workflows/try.yml", ".github/try/**", "Cargo.toml"]
 
 permissions:
   contents: read
@@ -108,15 +108,8 @@ jobs:
             cargo test @arguments 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch "Compiling|Download" }
             if ($LASTEXITCODE) { $script:failed += $name }
           }
-          cargo build -q --release -p warmtex-cli
-          bash .github/web.sh
-          if ($LASTEXITCODE) { throw "no PDF window" }
-          Push-Location editors/vscode
-          New-Item -ItemType Directory bin | Out-Null
-          Copy-Item ../../target/release/warmtex.exe bin/
-          npm ci --no-audit --no-fund
-          npm test
-          if ($LASTEXITCODE) { $failed += "VS Code" }
-          Pop-Location
+          # Few at a time: every test runs several engines
+          Tests "building" @("-p", "overglyph-tex", "--no-fail-fast", "--", "--test-threads=3")
+          Tests "in the window" @("-p", "overglyph", "--test", "window", "--no-fail-fast", "--", "--test-threads=3")
           "failed: $failed"
           if ($failed) { exit 1 }

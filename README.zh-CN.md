@@ -32,7 +32,7 @@ Overglyph 改的是 LaTeX 文档的编译流程，不是 LaTeX 本身。它用�
 
 LuaLaTeX、pdfLaTeX 和 XeLaTeX 都支持。代价是内存：同一份文档，等着的引擎要占约 100 MB（pdfLaTeX）到 400 MB（XeLaTeX），十分钟不用就会关掉。也可以把加速整个关掉，只用 `latexmk`。
 
-第一次编译和平常一样慢；改了导言区，要重新读一遍宏包。细节、限制和更多数据见[设计说明](docs/WARMTEX.md)。这部分代码是单独的一个 crate：[`crates/warmtex`](crates/warmtex)，不依赖编辑器。
+第一次编译和平常一样慢；改了导言区，要重新读一遍宏包。加速的部分在单独的仓库 [WarmTeX](https://github.com/xiaoxl/warmtex) 里，细节、限制和更多数据见那里的[设计说明](https://github.com/xiaoxl/warmtex/blob/main/docs/latex.md)。别的编辑器也能用它：已经有 [VS Code 插件](https://github.com/xiaoxl/warmtex-vscode)。
 
 ### Quarto 的 PDF 也一样
 
@@ -153,6 +153,8 @@ cargo run --release -p overglyph
 ## 开发
 
 运行测试用 `cargo test --workspace`。没有安装 TeX、Quarto、R 或 Python 时，相关的测试会跳过。
+
+[开发说明](docs/DEVELOPMENT.md)写着东西都在哪里、怎么测试和发布、怎么和 WarmTeX 一起改。
 
 ## 更多
 

@@ -10,10 +10,10 @@ publish.workspace = true
 [dependencies]
 host = { path = "../host" }
 overglyph-core = { path = "../core" }
-warmtex = { path = "../warmtex" }
+warmtex.workspace = true
 
 [dev-dependencies]
-foliosync = { path = "../foliosync" }
+foliosync.workspace = true
 tempfile = "3"
 
 [lints]

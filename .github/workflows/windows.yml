@@ -33,7 +33,7 @@ jobs:
             target
           key: exe-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: exe-
-      - run: cargo build --release --locked -p overglyph -p overglyph-cli -p warmtex-cli
+      - run: cargo build --release --locked -p overglyph -p overglyph-cli
       - name: Open the program and take a screenshot
         shell: pwsh
         run: |
@@ -68,21 +68,6 @@ jobs:
         with:
           name: Overglyph-windows-x64
           path: Overglyph
-      - name: Make the PDF window of the VS Code extension
-        shell: bash
-        run: sh .github/web.sh
-      - name: Package the VS Code extension
-        working-directory: editors/vscode
-        run: |
-          mkdir bin
-          cp ../../target/release/warmtex.exe bin/
-          cp ../../LICENSE .
-          npm ci --no-audit --no-fund
-          npm run package -- --target win32-x64 -o warmtex-win32-x64.vsix
-      - uses: actions/upload-artifact@v4
-        with:
-          name: warmtex-vscode-win32-x64
-          path: editors/vscode/warmtex-win32-x64.vsix
 
   test:
     runs-on: windows-latest
