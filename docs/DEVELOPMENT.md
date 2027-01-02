@@ -40,7 +40,7 @@ cargo run -p overglyph-cli -- tools         # 命令行：找到了哪些工具
 | crate | 从哪里读起 |
 |---|---|
 | `app` | 见下表 |
-| `core` | `file.rs` 读写和编码，`project.rs` 项目和参考文件夹，`settings.rs` 设置，`config.rs` 项目自己的设置（`.overglyph.toml`），`complete.rs` 补全，`outline.rs` 大纲，`render.rs` Markdown 预览用的文字处理，`recovery.rs` 意外退出后的恢复 |
+| `core` | `file.rs` 读写和编码，`project.rs` 项目和参考文件夹，`settings.rs` 设置，`config.rs` 项目自己的设置（`.overglyph.toml`），`render.rs` Markdown 预览用的文字处理，`recovery.rs` 意外退出后的恢复 |
 | `tex` | 很薄：把项目设置变成 `warmtex` 要的主文件和引擎 |
 | `math` | 收集宏、编号、交给 RaTeX 排版 |
 | `terminal` | `program.rs` 运行，`screen.rs` 屏幕内容，`environment.rs` 项目的 Python 和 R 环境，`tools.rs` 检查工具 |
@@ -139,6 +139,7 @@ cargo test --workspace --exclude phase0
 ```toml
 [patch."https://github.com/xiaoxl/warmtex"]
 warmtex = { path = "../warmtex/crates/warmtex" }
+warmtex-editing = { path = "../warmtex/crates/warmtex-editing" }
 warmtex-quarto = { path = "../warmtex/crates/warmtex-quarto" }
 foliosync = { path = "../warmtex/crates/foliosync" }
 runner = { path = "../warmtex/crates/runner" }
@@ -153,3 +154,20 @@ runner = { path = "../warmtex/crates/runner" }
 - “编译慢”“不更新”：请用户用**编译 → 复制编译报告**，里面有每次用了多久、为什么没有加速。
 - “找不到某个程序”：**文件 → 检查工具**，或者 `overglyph-cli tools`。
 - 原因在 `warmtex` 里的，在那边修好并加测试，再升级这里。
+
+## 9. 拆分前后的性能
+
+0.1.16（拆分以前）和 `3c1c545`（三个仓库，补全和大纲也用 `warmtex` 的）轮流在同一台 Linux 机器上跑，条件和 README 的“性能”一节相同。**没有变慢，差别都在波动以内。**
+
+| | 0.1.16 | 拆分以后 |
+|---|---|---|
+| 启动到第一帧 | 210–291 毫秒 | 205–236 毫秒 |
+| 按键到下一帧，中位 / 95% | 19 / 36 毫秒 | 20 / 37 毫秒 |
+| 保存到新 PDF 显示（8 次） | 0.71–0.97 秒 | 0.67–1.00 秒 |
+| 打字到新 PDF 显示（各 52 次，中位 / 平均） | 1.03 / 1.09 秒 | 1.04 / 1.08 秒 |
+| 第一次编译 | 4.2–4.4 秒 | 4.1–4.5 秒 |
+| 内存：只编辑 / 打开 PDF | 267 / 318 MB | 268 / 318–321 MB |
+| 补全 `\ref`，大纲（286 KB，2000 个文件） | 6.6、0.7 毫秒 | 6.5、0.7 毫秒 |
+| 程序大小 | 87.2 MB | 87.2 MB |
+
+打字的数据用 `OVERGLYPH_PACE` 量，见 `crates/app/src/pace.rs`。比较两个版本时，两份源码不要共用一个 `target`：它们的包名和版本一样，`cargo` 可能不重新编译，比来比去是同一个程序。先用 `sha256sum` 确认。

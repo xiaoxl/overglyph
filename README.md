@@ -52,6 +52,22 @@ Quarto uses LaTeX to make PDFs, so Overglyph hands that step to the same waiting
 - **Two sides kept apart** – source files on the left, previews on the right; each side can be split, and tabs move into their own windows
 - Command palette, project-wide search, a terminal, autosave and crash recovery
 
+## Performance
+
+Measured on Linux with 4 cores at 2.3 GHz and no graphics card, so drawing is slower and takes more memory than on a normal PC. The document has 37 pages (90 KB) and is typeset with LuaLaTeX; text is added on page 2, where nearly everything after it has to be typeset again.
+
+| | Time |
+|---|---|
+| Starting, until the window is drawn | 0.2 s |
+| Typing, from the key to the next picture, while the PDF is being updated | 20 ms, 95% under 37 ms |
+| `latexmk` alone, after a small edit | 1.4–1.8 s |
+| Save, until the new PDF is on screen | 0.7–1.0 s |
+| Type without saving, until the new PDF is on screen, including the 0.3 s it waits for a pause | 1.0–1.3 s |
+| Completion in a 286 KB document, in a project with 2,000 files | 3–7 ms |
+| Outline of the same document | 1 ms |
+
+Overglyph itself takes about 270 MB of memory there, and 320 MB with the PDF open. Engines are extra.
+
 ## Install
 
 ### 1. Install the tools you need
