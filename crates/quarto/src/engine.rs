@@ -410,16 +410,22 @@ impl Typesetter {
         &mut self,
         mut command: Command,
         cancel: &Cancel,
-        work: impl FnOnce(Command) -> T + Send,
+        work: impl FnOnce(Command, &Cancel) -> T + Send,
     ) -> T {
         self.last = None;
         self.why = None;
         self.broken = false;
         let key = key();
-        let Ok(listener) = self.listen(&mut command, &key) else { return work(command) };
+        let Ok(listener) = self.listen(&mut command, &key) else { return work(command, cancel) };
+        let (capturing, inner) = (self.capture.is_some(), Cancel::default());
         thread::scope(|scope| {
-            let work = scope.spawn(move || work(command));
+            let work = scope.spawn(|| work(command, &inner));
             while !work.is_finished() {
+                // Once we have the `.tex`, all that Quarto would still do is look into why typesetting failed. That can
+                // take longer than everything before, on Windows more than ten seconds.
+                if !inner.cancelled() && (cancel.cancelled() || capturing && matches!(self.capture, Some(Some(_)))) {
+                    inner.cancel();
+                }
                 match listener.accept() {
                     Ok((stream, _)) => {
                         // If we can't make sense of each other, hang up; the stand-in will manage on its own

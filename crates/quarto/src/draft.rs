@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use foliosync::synctex::{Origin, SyncTex};
@@ -62,6 +63,12 @@ pub enum Live {
 enum Stop {
     Later(Later),
     Cancelled,
+}
+
+/// A new number each time.
+fn next() -> usize {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// The formats that may have given this `.tex`, the likely ones first: those named in the document or its project.
@@ -322,9 +329,18 @@ impl Typesetter {
         self.capture = Some(None);
         let typesetter = &std::cell::RefCell::new(Some(&mut *self));
         let order = Order { input, to: Some(to), execute: false, sync: true, vars, typesetter, hook: Some(&hook) };
+        // It doesn't get to clean up, because it is stopped once the `.tex` is there
+        let temp = std::env::temp_dir().join(format!("overglyph-{}-{}", std::process::id(), next()));
+        fs::create_dir_all(&temp).map_err(unable)?;
+        let mut vars = vars.clone();
+        for name in ["TMPDIR", "TEMP", "TMP"] {
+            vars.insert(name.to_owned(), temp.to_string_lossy().into_owned());
+        }
+        let order = Order { vars: &vars, ..order };
         let begun = Instant::now();
         let result = render(tool, &order, cancel);
         let captured = self.capture.take().flatten();
+        let _ = fs::remove_dir_all(&temp);
         let (time, done) = (begun.elapsed().as_secs_f32(), captured.is_some());
         note(format!("while typing: {tool:?} converted to {to}, {done}, {time:.2} s"));
         let _ = match kept {
@@ -337,9 +353,9 @@ impl Typesetter {
             let _ = fs::remove_dir(extras.join("mediabag")).and_then(|()| fs::remove_dir(&extras));
         }
         match (result, captured) {
-            (Err(Failure::Cancelled), _) => Err(Unmade::Cancelled),
             _ if cancel.cancelled() => Err(Unmade::Cancelled),
             (_, Some(captured)) => Ok(captured),
+            (Err(Failure::Cancelled), None) => Err(Unmade::Cancelled),
             (Ok((output, console)), None) => Err(unmade(&output.problems, &console)),
             (Err(_), None) => Err(Unmade::Unable),
         }

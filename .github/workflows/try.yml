@@ -115,7 +115,7 @@ jobs:
           New-Item -ItemType Directory bin | Out-Null
           Copy-Item ../../target/release/quicktex.exe bin/
           npm ci --no-audit --no-fund
-          npm test -- quarto
+          npm test
           if ($LASTEXITCODE) { $failed += "VS Code" }
           Pop-Location
           "failed: $failed"

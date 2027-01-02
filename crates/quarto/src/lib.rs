@@ -450,7 +450,7 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
             };
         }
         result = match typesetter.borrow_mut().as_deref_mut().filter(|_| sync) {
-            Some(typesetter) => typesetter.serve(command, cancel, |command| process::run(command, cancel)),
+            Some(typesetter) => typesetter.serve(command, cancel, |command, cancel| process::run(command, cancel)),
             None => process::run(command, cancel),
         };
         if !matches!(result, Err(process::Failure::NotFound)) {
