@@ -1,11 +1,17 @@
 //! Terminals: opens R, Python and the command line, and sends code from the text to run there.
 
 use gpui_kit::component::IconName;
+use overglyph_core::language::Language;
+use overglyph_core::run::{self, Extent};
 use overglyph_terminal::program::{Kind, Program};
 
 use super::*;
 use crate::console::ConsoleEvent;
-use crate::run::{self, Extent};
+
+/// The console for code in this language.
+fn console_for(language: Language) -> Kind {
+    if language == Language::R { Kind::R } else { Kind::Python }
+}
 
 /// Which one to open.
 #[derive(Clone)]
@@ -205,7 +211,7 @@ impl Workspace {
         let Some(console) = self.consoles.last().cloned() else {
             let likely = self.active.as_ref().and_then(|tab| {
                 let tab = tab.read(cx);
-                run::likely(&tab.text(cx).to_string(), tab.language)
+                run::likely(&tab.text(cx).to_string(), tab.language).map(console_for)
             });
             return self.new_console(likely.unwrap_or(Kind::Shell), window, cx);
         };
@@ -232,10 +238,10 @@ impl Workspace {
         if let Some(line) = next {
             self.put_cursor(&tab, line, window, cx);
         }
-        let folder = self.console_folder(cx);
+        let (kind, folder) = (console_for(code.language), self.console_folder(cx));
         let fits = |console: &&Entity<Console>| {
             let console = console.read(cx);
-            console.kind() == code.kind && folder.as_deref().is_none_or(|f| f == console.folder())
+            console.kind() == kind && folder.as_deref().is_none_or(|f| f == console.folder())
         };
         let mut fitting = self.consoles.iter().rev().filter(fits);
         let found = fitting.clone().find(|console| console.read(cx).alive()).or_else(|| fitting.next()).cloned();
@@ -244,7 +250,7 @@ impl Workspace {
                 console.update(cx, |console, cx| console.run(&code.text, cx));
                 self.reveal_console(&console, false, window, cx);
             }
-            None => self.open_console(Which::Kind(code.kind), Some(code.text), window, cx),
+            None => self.open_console(Which::Kind(kind), Some(code.text), window, cx),
         }
     }
 }

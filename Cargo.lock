@@ -1309,6 +1309,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "consoles"
+version = "0.1.0"
+source = "git+https://github.com/xiaoxl/warmtex?rev=b77e548856c9e22fa5a7a2233cf26736675d2903#b77e548856c9e22fa5a7a2233cf26736675d2903"
+dependencies = [
+ "runner",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2248,7 +2256,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "foliosync"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=0720244721ecfc93a32fac6b0470bacc38fe1797#0720244721ecfc93a32fac6b0470bacc38fe1797"
+source = "git+https://github.com/xiaoxl/warmtex?rev=b77e548856c9e22fa5a7a2233cf26736675d2903#b77e548856c9e22fa5a7a2233cf26736675d2903"
 dependencies = [
  "flate2",
  "hayro",
@@ -6152,6 +6160,7 @@ name = "overglyph-terminal"
 version = "0.1.16"
 dependencies = [
  "alacritty_terminal",
+ "consoles",
  "host",
  "tempfile",
 ]
@@ -7430,7 +7439,7 @@ dependencies = [
 [[package]]
 name = "runner"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=0720244721ecfc93a32fac6b0470bacc38fe1797#0720244721ecfc93a32fac6b0470bacc38fe1797"
+source = "git+https://github.com/xiaoxl/warmtex?rev=b77e548856c9e22fa5a7a2233cf26736675d2903#b77e548856c9e22fa5a7a2233cf26736675d2903"
 dependencies = [
  "sysinfo 0.37.2",
  "win32job",
@@ -9366,7 +9375,7 @@ dependencies = [
 [[package]]
 name = "warmtex"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=0720244721ecfc93a32fac6b0470bacc38fe1797#0720244721ecfc93a32fac6b0470bacc38fe1797"
+source = "git+https://github.com/xiaoxl/warmtex?rev=b77e548856c9e22fa5a7a2233cf26736675d2903#b77e548856c9e22fa5a7a2233cf26736675d2903"
 dependencies = [
  "flate2",
  "runner",
@@ -9375,17 +9384,20 @@ dependencies = [
 [[package]]
 name = "warmtex-editing"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=0720244721ecfc93a32fac6b0470bacc38fe1797#0720244721ecfc93a32fac6b0470bacc38fe1797"
+source = "git+https://github.com/xiaoxl/warmtex?rev=b77e548856c9e22fa5a7a2233cf26736675d2903#b77e548856c9e22fa5a7a2233cf26736675d2903"
 dependencies = [
  "ignore",
  "regex",
+ "tree-sitter",
+ "tree-sitter-python",
+ "tree-sitter-r",
  "warmtex",
 ]
 
 [[package]]
 name = "warmtex-quarto"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=0720244721ecfc93a32fac6b0470bacc38fe1797#0720244721ecfc93a32fac6b0470bacc38fe1797"
+source = "git+https://github.com/xiaoxl/warmtex?rev=b77e548856c9e22fa5a7a2233cf26736675d2903#b77e548856c9e22fa5a7a2233cf26736675d2903"
 dependencies = [
  "foliosync",
  "runner",

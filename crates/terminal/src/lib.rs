@@ -4,7 +4,6 @@
 //! The screen contents are parsed by `alacritty_terminal`, which also handles the pseudoterminals of each system. Only
 //! this crate uses it directly.
 
-pub mod environment;
 pub mod keys;
 pub mod plots;
 pub mod program;
@@ -12,5 +11,6 @@ mod screen;
 mod session;
 pub mod tools;
 
+pub use consoles::environment;
 pub use screen::{Color, Cursor, CursorShape, Piece, Screen};
 pub use session::{Look, Note, Pick, Size, Start, Terminal};

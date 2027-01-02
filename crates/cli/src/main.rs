@@ -68,6 +68,7 @@ fn main() -> ExitCode {
 fn look(known: Tools, settings: &Settings, folder: PathBuf) -> Report {
     let known = finder::refresh(&known);
     tools::remember(known.clone());
+    finder::use_everywhere();
     let installed = finder::installed(&known);
     let versions = finder::versions_of(&installed);
     let own = config::read(&folder).unwrap_or_default();

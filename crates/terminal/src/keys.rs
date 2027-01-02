@@ -88,14 +88,6 @@ pub fn bytes(key: &str, typed: Option<&str>, mods: Mods, application: bool) -> O
     if alt { escape(&if shift { key.to_uppercase() } else { key.to_owned() }) } else { None }
 }
 
-/// Pastes text. `bracketed`: the program can recognize pasted text, so it won't execute it line by line.
-pub fn paste(text: &str, bracketed: bool) -> Vec<u8> {
-    // Pasted text must not hide control characters
-    let text = text.replace("\r\n", "\n").replace(|c: char| c.is_control() && c != '\n' && c != '\t', "");
-    let text = text.replace('\n', "\r");
-    if bracketed { format!("\x1b[200~{text}\x1b[201~").into_bytes() } else { text.into_bytes() }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,11 +120,5 @@ mod tests {
         }
         let both = Mods { control: true, alt: true, ..none };
         assert_eq!(bytes("q", Some("@"), both, false), None);
-    }
-
-    #[test]
-    fn pasted_text_cannot_leave_the_brackets() {
-        assert_eq!(paste("a\r\nb\x1b[201~c", true), b"\x1b[200~a\rb[201~c\x1b[201~");
-        assert_eq!(paste("a\nb\tc", false), b"a\rb\tc");
     }
 }

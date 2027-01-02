@@ -2,11 +2,11 @@
 //! pressed in, the main window carries it out.
 
 use overglyph_core::project::{Out, OutPanel, Place};
+use overglyph_core::run::Extent;
 use overglyph_terminal::program::Kind;
 
 use super::*;
 use crate::dock::OutId;
-use crate::run::Extent;
 
 /// What surrounds the tabs in a pulled-out window: the title bar and the commands.
 struct Frame {

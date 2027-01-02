@@ -6,14 +6,22 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use consoles::environment;
+use consoles::places::{Places, home, installed_r, program_in, stem, versions};
 use host::process::{Cancel, output};
 use host::tools::{Spot, Tool, Tools, is_tinytex};
 
-use crate::environment;
-use crate::program::{Places, home, installed_r, program_in, stem, versions};
-
 /// The longest to wait when asking for a version.
 const PATIENCE: Duration = Duration::from_secs(15);
+
+/// Makes the consoles and environments come from the recorded tools too. Call it once, before looking for any.
+pub fn use_everywhere() {
+    consoles::places::look_in(consoles::places::Remembered {
+        path: host::tools::path,
+        python: || host::tools::place(Tool::Python),
+        r: || host::tools::place(Tool::R),
+    });
+}
 
 /// Keeps the tools that still exist and looks again for those that are gone or were never found. It only looks at files
 /// and runs no programs.
@@ -207,7 +215,16 @@ fn short(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::program::tests::put;
+
+    fn put(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
 
     #[test]
     fn shortens_what_programs_say() {
