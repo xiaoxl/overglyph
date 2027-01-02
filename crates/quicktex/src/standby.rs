@@ -66,7 +66,7 @@ const MARK: &str = "QUICKTEX-STANDBY-READY";
 const OLD: Duration = Duration::from_secs(3600);
 
 /// Waits for a line of input, then reads the changed numbers.
-const WAIT: &str = r"\scrollmode\immediate\write16{@MARK@}\read-1 to\OGa\nonstopmode
+const WAIT: &str = r"\OGo\scrollmode\immediate\write16{@MARK@}\read-1 to\OGa\nonstopmode
 \csname @@input\expandafter\endcsname\detokenize{@NUMBERS@} %
 ";
 
@@ -88,15 +88,20 @@ const DEFERRED: &str = r"\begingroup\catcode64=11 \endlinechar=-1
 \endgroup
 ";
 
+/// Written before [`DEFER`]. With `ignorenonframetext`, which Quarto and Pandoc use, `beamer` takes the tokens between
+/// two frames one by one and throws them away, our own code too. So let it know `\OGo`, which stops that; `\OGp` and
+/// `\OGq` go on with it when the rest of the text is read. In other documents they do nothing.
+const SLIDES: &str = r"\begingroup\catcode64=11 \gdef\OGz{}\gdef\OGo{\OGz}\global\let\OGp\relax\global\let\OGq\ignorespaces\ifdefined\beamer@treat\gdef\OGy{\gdef\OGp{\expandafter\expandafter\expandafter\beamer@outsidemode}\global\let\OGq\beamer@outsidemode}\global\let\OGt\beamer@treat\gdef\beamer@treat{\ifx\beamer@nexttoken\OGo\let\next\OGy\expandafter\next\else\expandafter\OGt\fi}\fi\endgroup";
+
 /// Reads the rest of the text.
-const NEXT: &str = r"\csname @@input\expandafter\endcsname\detokenize{@TAIL@} %
+const NEXT: &str = r"\OGp\csname @@input\expandafter\endcsname\detokenize{@TAIL@} %
 ";
 
 /// Follows [`WAIT`] when stopped at the start: reads the whole main file, skipping `\begin{document}` and everything
 /// before it. Only by reading the whole file are error line numbers and SyncTeX right. A `\begin` may belong to another
 /// environment in the preamble, so they have to be checked one by one.
 const SKIP: &str = r"\long\def\OGs#1\begin#2{\def\OGa{#2}\ifx\OGa\OGb\expandafter\OGd\else\expandafter\OGs\fi}%
-\def\OGb{document}\def\OGd{\ignorespaces}%
+\def\OGb{document}\def\OGd{\OGq}%
 \expandafter\expandafter\expandafter\OGs\csname @@input\expandafter\endcsname\detokenize{@MAIN@} %
 ";
 
@@ -469,7 +474,7 @@ impl Standby {
         for (name, bytes) in &given {
             put(&own.0, name, bytes).map_err(Failure::Io)?;
         }
-        let defer = DEFER.replace("@LATER@", &format!("{folder}/{LATER}"));
+        let defer = SLIDES.to_owned() + &DEFER.replace("@LATER@", &format!("{folder}/{LATER}"));
         let later = DEFERRED.replace("@BOOKMARKS@", &format!("{folder}/{BOOKMARKS}"));
         fs::write(own.0.join(LATER), later).map_err(Failure::Io)?;
         let wait = WAIT.replace("@MARK@", MARK).replace("@NUMBERS@", &format!("{folder}/{NUMBERS}"));

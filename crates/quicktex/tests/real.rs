@@ -323,6 +323,76 @@ fn near(engine: Engine, program: &str) {
     assert!(ours == sync(&made), "{program}：SyncTeX 一样");
 }
 
+/// Slides, also when `beamer` throws away everything between them, which is how Quarto and Pandoc write them.
+fn slides(engine: Engine, program: &str) {
+    if !has("latexmk") || !has(program) || !has_file("beamer.cls") {
+        return;
+    }
+    for option in ["ignorenonframetext", "aspectratio=169"] {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("my paper.tex");
+        let save = |last: &str| {
+            let mut text = format!(
+                "\\documentclass[{option}]{{beamer}}\n\\usetheme{{Madrid}}\\title{{T}}\n\\begin{{document}}\n\
+                \\frame{{\\titlepage}}\n\n\\begin{{frame}}\\tableofcontents\\end{{frame}}\n\n"
+            );
+            for i in 0..8 {
+                text += &format!(
+                    "\\section{{S {i}}}\\label{{s{i}}}\n\n\\mode<all>\n\\mode*\n\n\
+                    \\begin{{frame}}[fragile]{{Frame {i}}}\n\\begin{{verbatim}}\n\\a{{#%\n\\end{{verbatim}}\n\
+                    One\\pause two, see \\ref{{s{i}}}.\n\\end{{frame}}\n\n"
+                );
+            }
+            text += &format!("\\begin{{frame}}{{Last}}\n{last}\n\\end{{frame}}\n\n\\end{{document}}\n");
+            if option == "ignorenonframetext" {
+                text = text.replace("\\mode*\n", "\\mode*\nThrown away, \\begin{center}this\\end{center} too.\n");
+            }
+            std::fs::write(&main, text).unwrap();
+        };
+        save("First.");
+        let mut session = session(&main, engine);
+        build(&mut session, Mode::Quick);
+        session.settle();
+        // First from the start of the body, then from just before the last slide
+        for last in ["Second.", "Third.", "Fourth."] {
+            save(last);
+            assert_eq!(build(&mut session, Mode::Quick), [true], "{program} {option} {last}");
+            assert!(!used_latexmk(&main), "{program} {option} {last}");
+            session.settle();
+        }
+        assert!(session.is_near(), "{program} {option}");
+        same_as_latexmk(&main, engine);
+        save("Fifth.\n\\oops");
+        let mut problems = vec![];
+        let mut each = |output: quicktex::Output| problems = output.problems;
+        session.build(Mode::Quick, true, &Cancel::default(), &mut each).unwrap();
+        let text = std::fs::read_to_string(&main).unwrap();
+        let line = text.lines().position(|line| line == "\\oops").unwrap() + 2;
+        let first = problems.iter().find(|p| p.level == Level::Error).unwrap();
+        // `beamer` typesets a slide once it has read all of it
+        assert_eq!((first.file.as_deref(), first.line), (Some(&*main), Some(line)), "{program} {option}");
+    }
+}
+
+fn has_file(name: &str) -> bool {
+    Command::new("kpsewhich").arg(name).output().is_ok_and(|output| output.status.success())
+}
+
+#[test]
+fn slides_lualatex() {
+    slides(Engine::LuaLatex, "lualatex");
+}
+
+#[test]
+fn slides_pdflatex() {
+    slides(Engine::PdfLatex, "pdflatex");
+}
+
+#[test]
+fn slides_xelatex() {
+    slides(Engine::XeLatex, "xelatex");
+}
+
 #[test]
 fn near_lualatex() {
     near(Engine::LuaLatex, "lualatex");

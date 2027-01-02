@@ -222,13 +222,13 @@ impl Server {
             Request::Typeset { id, wanted } => {
                 let (keep, standby) = (state.keeps(), state.settings.standby);
                 drop(state);
-                self.shared.quarto.comes();
+                let written = self.shared.quarto.comes(&wanted);
                 let (previous, shared) = (self.quarto.take(), self.shared.clone());
                 self.quarto = Some(std::thread::spawn(move || {
                     if let Some(previous) = previous {
                         let _ = previous.join();
                     }
-                    quarto(&shared, id, &wanted, standby.then_some(keep));
+                    quarto(&shared, id, &wanted, written.as_deref(), standby.then_some(keep));
                     shared.quarto.went();
                 }));
             }
@@ -554,9 +554,9 @@ fn update_quarto(shared: &Shared, place: &Place, cancel: &Cancel) {
 }
 
 /// Typesets what Quarto wants, unless no engines may stand by.
-fn quarto(shared: &Shared, id: u64, wanted: &Wanted, keep: Option<Keep>) {
+fn quarto(shared: &Shared, id: u64, wanted: &Wanted, written: Option<&[u8]>, keep: Option<Keep>) {
     let begun = Instant::now();
-    let done = keep.and_then(|keep| shared.quarto.typeset(wanted, keep));
+    let done = keep.and_then(|keep| shared.quarto.typeset(wanted, written, keep));
     let seconds = begun.elapsed().as_secs_f64();
     if let Some(done) = done.as_ref().filter(|done| !done.again) {
         done.write_lines();

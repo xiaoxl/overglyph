@@ -226,6 +226,9 @@ pub struct Typesetter {
     pub(crate) record: Option<Record>,
     /// Only the `.tex` Quarto generates is wanted, no typesetting.
     pub(crate) capture: Option<Capture>,
+    /// Where Quarto puts the `.tex` while capturing, and when that had been written as we stopped it. If it changes after
+    /// that, it belongs to a Quarto that the user started.
+    pub(crate) written_at: (PathBuf, Option<SystemTime>),
     /// Whether swapping the text is reliable for this document (file, format, settings).
     pub(crate) proven: Option<((PathBuf, String, String, crate::Tool), bool)>,
     /// The `.tex` of the document being rendered, spelled the way the user opened it.
@@ -297,6 +300,7 @@ impl Typesetter {
             last: None,
             record: None,
             capture: None,
+            written_at: Default::default(),
             proven: None,
             tex: PathBuf::new(),
             tool: None,
@@ -445,6 +449,7 @@ impl Typesetter {
             while !work.is_finished() {
                 // Once we have the `.tex`, nothing else is wanted from Quarto
                 if !inner.cancelled() && (cancel.cancelled() || capturing && matches!(self.capture, Some(Some(_)))) {
+                    self.written_at.1 = fs::metadata(&self.written_at.0).and_then(|about| about.modified()).ok();
                     inner.cancel();
                 }
                 match listener.accept() {

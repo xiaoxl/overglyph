@@ -301,7 +301,8 @@ impl Typesetter {
     ) -> Result<(Engine, Vec<u8>), Unmade> {
         let unable = |_| Unmade::Unable;
         let tex = pdf::tex_file(input, to);
-        // Quarto writes a `.tex` next to the document; if the user is keeping one there, put it back afterwards
+        // Quarto writes a `.tex` next to the document; if the user is keeping one there, put it back afterwards. But
+        // not if it has been written again since
         let kept = tex.exists().then(|| fs::read(&tex)).transpose().map_err(unable)?;
         if kept.is_some() && !pdf::generated(&tex) {
             return Err(Unmade::Unable);
@@ -327,6 +328,7 @@ impl Typesetter {
             extras.with_file_name(format!("{}_files", extras.file_name().unwrap_or_default().to_string_lossy()));
         let had = extras.exists();
         self.capture = Some(None);
+        self.written_at = (tex.clone(), None);
         let typesetter = &std::cell::RefCell::new(Some(&mut *self));
         let order = Order { input, to: Some(to), execute: false, sync: true, vars, typesetter, hook: Some(&hook) };
         // It doesn't get to clean up, because it is stopped once the `.tex` is there
@@ -343,10 +345,15 @@ impl Typesetter {
         let _ = fs::remove_dir_all(&temp);
         let (time, done) = (begun.elapsed().as_secs_f32(), captured.is_some());
         note(format!("while typing: {tool:?} converted to {to}, {done}, {time:.2} s"));
-        let _ = match kept {
-            Some(old) => fs::write(&tex, old),
-            None => fs::remove_file(&tex),
-        };
+        let now = fs::metadata(&tex).and_then(|about| about.modified()).ok();
+        if self.written_at.1.is_none_or(|ours| Some(ours) == now)
+            && !(cancel.cancelled() && self.written_at.1.is_none())
+        {
+            let _ = match kept {
+                Some(old) => fs::write(&tex, old),
+                None => fs::remove_file(&tex),
+            };
+        }
         let _ = fs::remove_dir_all(out.join("aside"));
         if !had && !cancel.cancelled() {
             // Quarto leaves empty folders behind if it can't finish
