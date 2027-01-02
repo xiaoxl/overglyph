@@ -67,7 +67,7 @@ impl Workspace {
 
     /// Keeps the LaTeX session for the next build, with the engines the settings allow now; they may have changed while
     /// it was building.
-    pub(super) fn keep_latex(&mut self, session: overglyph_tex::quicktex::Session, cx: &App) {
+    pub(super) fn keep_latex(&mut self, session: overglyph_tex::warmtex::Session, cx: &App) {
         self.latex = Some(session);
         self.follow_standby(cx);
     }

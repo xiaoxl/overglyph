@@ -8,7 +8,7 @@ import type { FromView, Lines, Setup, Shown, ToView } from "./messages";
 
 const { t } = vscode.l10n;
 
-export const VIEWER = "quicktex.pdf";
+export const VIEWER = "warmtex.pdf";
 
 /** So that different ways of writing a path can be compared. */
 function real(file: string): string {
@@ -53,7 +53,7 @@ export class Pdfs implements vscode.CustomReadonlyEditorProvider, vscode.Disposa
             vscode.window.onDidChangeTextEditorSelection((change) => this.moved(change)),
             vscode.workspace.onDidChangeTextDocument((change) => this.typed(change)),
             vscode.workspace.onDidChangeConfiguration((change) => {
-                if (change.affectsConfiguration("quicktex.darkPages")) {
+                if (change.affectsConfiguration("warmtex.darkPages")) {
                     this.views.forEach((view) => view.say({ dark: this.dark() }));
                 }
             }),
@@ -81,11 +81,11 @@ export class Pdfs implements vscode.CustomReadonlyEditorProvider, vscode.Disposa
 
     /** Whether pages are dark in a dark theme. */
     dark(): boolean {
-        return vscode.workspace.getConfiguration("quicktex").get("darkPages", true);
+        return vscode.workspace.getConfiguration("warmtex").get("darkPages", true);
     }
 
     private count(): void {
-        void vscode.commands.executeCommand("setContext", "quicktex.pdfOpen", this.views.size > 0);
+        void vscode.commands.executeCommand("setContext", "warmtex.pdfOpen", this.views.size > 0);
     }
 
     /** Opens the search bar of the window that is being used. */
@@ -307,7 +307,7 @@ class View {
                 void vscode.env.openExternal(link);
             }
         } else if ("dark" in message) {
-            const settings = vscode.workspace.getConfiguration("quicktex");
+            const settings = vscode.workspace.getConfiguration("warmtex");
             void settings.update("darkPages", message.dark, vscode.ConfigurationTarget.Global);
         } else if ("shown" in message) {
             this.shown = message.shown;

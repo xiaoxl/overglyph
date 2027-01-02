@@ -8,13 +8,13 @@ const { t } = vscode.l10n;
 
 /** What is going on, in the status bar. */
 export class Status implements vscode.Disposable {
-    private readonly item = vscode.window.createStatusBarItem("quicktex", vscode.StatusBarAlignment.Left, 0);
+    private readonly item = vscode.window.createStatusBarItem("warmtex", vscode.StatusBarAlignment.Left, 0);
     /** What it says when nothing is being done. */
     private rest = { text: "$(file-pdf) TeX", tip: t("Save to build") };
 
     constructor() {
-        this.item.name = "QuickTeX";
-        this.item.command = "quicktex.menu";
+        this.item.name = "WarmTeX";
+        this.item.command = "warmtex.menu";
         this.reset();
     }
 

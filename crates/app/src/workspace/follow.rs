@@ -2,7 +2,7 @@
 //! directly.
 
 use overglyph_tex::target;
-use quicktex_quarto::preview;
+use warmtex_quarto::preview;
 
 use super::*;
 

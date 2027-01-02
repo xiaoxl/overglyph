@@ -32,7 +32,7 @@ Overglyph 改的是 LaTeX 文档的编译流程，不是 LaTeX 本身。它用�
 
 LuaLaTeX、pdfLaTeX 和 XeLaTeX 都支持。代价是内存：同一份文档，等着的引擎要占约 100 MB（pdfLaTeX）到 400 MB（XeLaTeX），十分钟不用就会关掉。也可以把加速整个关掉，只用 `latexmk`。
 
-第一次编译和平常一样慢；改了导言区，要重新读一遍宏包。细节、限制和更多数据见[设计说明](docs/QUICKTEX.md)。这部分代码是单独的一个 crate：[`crates/quicktex`](crates/quicktex)，不依赖编辑器。
+第一次编译和平常一样慢；改了导言区，要重新读一遍宏包。细节、限制和更多数据见[设计说明](docs/WARMTEX.md)。这部分代码是单独的一个 crate：[`crates/warmtex`](crates/warmtex)，不依赖编辑器。
 
 ### Quarto 的 PDF 也一样
 

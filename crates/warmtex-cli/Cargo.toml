@@ -1,0 +1,26 @@
+[package]
+name = "warmtex-cli"
+description = "Makes LaTeX builds faster for editors: one JSON message per line over standard input and output"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "warmtex"
+path = "src/main.rs"
+
+[dependencies]
+foliosync = { path = "../foliosync" }
+warmtex-quarto = { path = "../warmtex-quarto" }
+warmtex = { path = "../warmtex" }
+runner = { path = "../runner" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

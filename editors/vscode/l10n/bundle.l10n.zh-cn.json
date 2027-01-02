@@ -1,7 +1,7 @@
 {
   "LaTeX Workshop builds automatically too, so everything is built twice.": "LaTeX Workshop 也开着自动编译，所以每次都会编译两遍。",
   "Turn It Off There": "关掉它的自动编译",
-  "QuickTeX stopped unexpectedly: {0}": "QuickTeX 意外停止：{0}",
+  "WarmTeX stopped unexpectedly: {0}": "WarmTeX 意外停止：{0}",
   "Open a LaTeX file first.": "先打开一个 LaTeX 文件。",
   "There is no PDF yet. Save or build the document first.": "还没有 PDF，先保存或编译一次。",
   "Build": "编译",
@@ -10,7 +10,7 @@
   "View PDF": "查看 PDF",
   "Show What Was Done and Why": "显示最近做了什么、为什么",
   "No main file with \\documentclass was found.": "没有找到带 \\documentclass 的主文件。",
-  "latexmk was not found. Is TeX installed and in PATH? You can also set quicktex.texFolder.": "没有找到 latexmk。TeX 装好了吗？在不在 PATH 里？也可以设置 quicktex.texFolder。",
+  "latexmk was not found. Is TeX installed and in PATH? You can also set warmtex.texFolder.": "没有找到 latexmk。TeX 装好了吗？在不在 PATH 里？也可以设置 warmtex.texFolder。",
   "latexmk needs Perl, which was not found.": "latexmk 需要 Perl，但没有找到。",
   "{0} is not closed yet": "{0} 还没有结束",
   "The PDF is not updated: {0}": "PDF 先不更新：{0}",

@@ -9,7 +9,7 @@ export interface Opened {
     lines: Lines | null;
 }
 
-/** As written by `quicktex`, see crates/quicktex-cli/src/quarto.rs. */
+/** As written by `warmtex`, see crates/warmtex-cli/src/quarto.rs. */
 export interface Lines {
     tex: string;
     files: string[];

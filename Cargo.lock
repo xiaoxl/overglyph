@@ -6090,7 +6090,6 @@ dependencies = [
  "overglyph-math",
  "overglyph-terminal",
  "overglyph-tex",
- "quicktex-quarto",
  "ratex-font",
  "ratex-katex-fonts",
  "ratex-types",
@@ -6103,6 +6102,7 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-r",
  "ttf-parser",
+ "warmtex-quarto",
  "wry",
  "zip",
 ]
@@ -6127,12 +6127,12 @@ dependencies = [
  "encoding_rs",
  "host",
  "ignore",
- "quicktex",
  "regex",
  "serde",
  "serde_json",
  "tempfile",
  "toml_edit 0.25.22+spec-1.1.0",
+ "warmtex",
 ]
 
 [[package]]
@@ -6170,8 +6170,8 @@ dependencies = [
  "foliosync",
  "host",
  "overglyph-core",
- "quicktex",
  "tempfile",
+ "warmtex",
 ]
 
 [[package]]
@@ -6850,40 +6850,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "quicktex"
-version = "0.1.16"
-dependencies = [
- "flate2",
- "runner",
- "sysinfo 0.37.2",
- "tempfile",
-]
-
-[[package]]
-name = "quicktex-cli"
-version = "0.1.16"
-dependencies = [
- "foliosync",
- "quicktex",
- "quicktex-quarto",
- "runner",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "quicktex-quarto"
-version = "0.1.16"
-dependencies = [
- "foliosync",
- "quicktex",
- "runner",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -9401,6 +9367,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
 dependencies = [
  "try-lock",
+]
+
+[[package]]
+name = "warmtex"
+version = "0.1.16"
+dependencies = [
+ "flate2",
+ "runner",
+ "sysinfo 0.37.2",
+ "tempfile",
+]
+
+[[package]]
+name = "warmtex-cli"
+version = "0.1.16"
+dependencies = [
+ "foliosync",
+ "runner",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "warmtex",
+ "warmtex-quarto",
+]
+
+[[package]]
+name = "warmtex-quarto"
+version = "0.1.16"
+dependencies = [
+ "foliosync",
+ "runner",
+ "serde_json",
+ "tempfile",
+ "warmtex",
 ]
 
 [[package]]

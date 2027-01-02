@@ -69,17 +69,17 @@ overglyph/
 ├── crates/
 │   ├── core/      文档、文件读写、编码、工作区、设置、大纲、搜索
 │   ├── math/      宏收集、公式预处理、编号与引用、RaTeX 排版、缓存
-│   ├── tex/       用哪个主文件和引擎，接到 quicktex
-│   ├── quicktex-quarto/  调用 q2、项目配置、输出定位
+│   ├── tex/       用哪个主文件和引擎，接到 warmtex
+│   ├── warmtex-quarto/  调用 q2、项目配置、输出定位
 │   ├── foliosync/ 看 PDF 的部分：hayro 渲染、文字与链接、和 LaTeX、Quarto 源文件的对应；以后单独拿出去
 │   ├── foliosync-web/ foliosync 的 WebAssembly 接口，给 VS Code 插件的 PDF 窗口用
 │   ├── git/       运行本机的 Git，解析状态，比较两个版本
 │   ├── terminal/  找到本机的 R、Python 和命令行，运行，记住屏幕内容
 │   ├── cli/       命令行程序 overglyph-cli，目前只有列出工具
 │   ├── lsp/       语言服务器的启动、通信和退出
-│   ├── quicktex/  LaTeX 加速，以后单独拿出去
-│   ├── quicktex-cli/ 给别的编辑器用的独立程序，Overglyph 自己不用
-│   ├── runner/    启动、取消外部程序，调整优先级；跟 quicktex 一起拿出去
+│   ├── warmtex/  LaTeX 加速，以后单独拿出去
+│   ├── warmtex-cli/ 给别的编辑器用的独立程序，Overglyph 自己不用
+│   ├── runner/    启动、取消外部程序，调整优先级；跟 warmtex 一起拿出去
 │   ├── host/      程序目录、原子写文件、程序状态、诊断日志
 │   ├── i18n/      中英文界面文字，编译时检查
 │   ├── theme/     颜色角色和对比度
@@ -156,7 +156,7 @@ LaTeX 和 Quarto 各实现一个 `Builder`。界面只看 `BuildOutput`：是 PD
 - **大纲**：从章节标题生成，三种格式共用一个面板
 - **补全**：由 `core` 自己提供，不启动语言服务器。LaTeX 的命令、环境、标签、文献、宏包和文件名，自己用 `\newcommand` 等定义的命令，以及 Markdown 和 Quarto 的 `@` 引用、图片路径和公式里的命令。项目里的名字在后台收集，保存和文件变化后更新，没变的文件不重读；其他标签里没保存的内容不算在内。以后需要宏包里的全部命令时再考虑 `texlab`
 - **`.qmd` 语法**：优先使用 q2 仓库里的 `tree-sitter-qmd`，与 q2 的解析规则保持一致
-- **LaTeX 编号**：大纲的标题前面有编号，补全 `\ref{` 时标签旁边写着“公式 (2.4)”。编号由 `quicktex` 扫源码数出来，没有编译、没有保存的也算。编译成功后和真的 `.aux` 对照：数得不对的那一类（例如改过 `\thesection`）只显示编译出来的，新加的先不显示，不显示猜错的
+- **LaTeX 编号**：大纲的标题前面有编号，补全 `\ref{` 时标签旁边写着“公式 (2.4)”。编号由 `warmtex` 扫源码数出来，没有编译、没有保存的也算。编译成功后和真的 `.aux` 对照：数得不对的那一类（例如改过 `\thesection`）只显示编译出来的，新加的先不显示，不显示猜错的
 - **引用**：`\cite{` 和 `@` 都从项目的 `.bib` 补全，显示作者、年份和标题
 - **图片**：粘贴截图或在文件管理器里复制的图片，存进 `assets`（设置里的 `picture_folder`）并插入对应格式的语法。有名字的文件保留名字，截图没有名字，存成 `assets/pics/日期/时间.png`。LaTeX 的位置和路径从主文件算起，Markdown 和 Quarto 从正文自己算起；项目里已经有的图片直接引用，不复制；LaTeX 用不了的格式转成 PNG
 
@@ -235,12 +235,12 @@ RaTeX 0.1.16，云端 Linux，26 个常见公式：
 - 光标在公式里时，编辑器旁边弹出小预览；LaTeX 文件也可用
 
 ### TikZ
-Markdown 里的 `tikzpicture` 还没有做。LaTeX 文档里的已有（`crates/quicktex/src/sketch.rs`、`crates/app/src/workspace/sketch.rs`）：
+Markdown 里的 `tikzpicture` 还没有做。LaTeX 文档里的已有（`crates/warmtex/src/sketch.rs`、`crates/app/src/workspace/sketch.rs`）：
 
 - `Ctrl+Alt+I` 把光标所在的图（`tikzpicture`、`tikzcd`、`circuitikz`、`forest` 等，嵌套时取最外层）放进单独的标签。做法是用文档自己的导言区，加上图前面正文里的 `\tikzset`、`\newcommand` 等，页面大小就是图的大小
 - 标签开着时跟着光标换图。光标在图里时，边写边编译只排这张图，不排整篇；离开以后整篇补上。云端 Linux 上第一次 0.4–0.7 秒，以后 0.07–0.17 秒
 - 写错时留着上一张，状态栏说是哪一行。图里常常没有空行，所以光标离开那一行就说，不等离开整段
-- 有自己等着的引擎，设置是 `latex_standby_picture`，关掉标签就结束。结果放在 `out/.quicktex/picture`，不碰整篇的结果
+- 有自己等着的引擎，设置是 `latex_standby_picture`，关掉标签就结束。结果放在 `out/.warmtex/picture`，不碰整篇的结果
 
 ## 7. LaTeX 与 PDF
 
@@ -253,15 +253,15 @@ Markdown 里的 `tikzpicture` 还没有做。LaTeX 文档里的已有（`crates/
 - **自动保存**：停止输入 2 秒后，或者切到别的窗口时保存，可以在“文件”菜单里关掉。没有名字的、磁盘上被别的程序改过的不自动存，也不弹窗
 - **自动编译**：保存后开始，不打断正在编译的，编译完再补一次，否则一直存的话，长的文档永远编译不完。LaTeX 只在用户自己保存时编译，自动保存只管存，平时由边写边编译更新 PDF。状态栏写着用了多久，完整编译时还写着为什么。自动编译出错只在状态栏里说，不弹出问题面板；写到一半只排得出前几页时，接着显示上一份完整的 PDF
 - **输出位置**：都放在主文件旁边的 `out/`（`-outdir=out`）。TeX 和 `latexmk` 不会为 `\include{ch/one}` 建 `out/ch`，所以编译前先建好。`latexmkrc` 里指定了别的文件夹就用那个
-- **`latexmkrc`**（`crates/quicktex/src/rc.rs`）：它是 Perl 程序，我们不运行，只认简单的写法：`$pdf_mode`、`$out_dir`、`$aux_dir`（要和前一个相同）、只带普通选项或 `-shell-escape` 的 `$pdflatex` 等命令、`TEXINPUTS` 这类只传给 TeX 的环境变量（`$ENV{…}` 和 `ensure_path`）、`@default_files`，以及预览、清理这些不影响结果的。全都认得时，照它的引擎和文件夹做，加速照常；有一条不认得（`add_cus_dep`、别的环境变量、条件语句等），整份就交给 `latexmk`，并在状态栏里说是哪一行。和 `latexmk` 一样先读用户自己的，再读主文件旁边的
+- **`latexmkrc`**（`crates/warmtex/src/rc.rs`）：它是 Perl 程序，我们不运行，只认简单的写法：`$pdf_mode`、`$out_dir`、`$aux_dir`（要和前一个相同）、只带普通选项或 `-shell-escape` 的 `$pdflatex` 等命令、`TEXINPUTS` 这类只传给 TeX 的环境变量（`$ENV{…}` 和 `ensure_path`）、`@default_files`，以及预览、清理这些不影响结果的。全都认得时，照它的引擎和文件夹做，加速照常；有一条不认得（`add_cus_dep`、别的环境变量、条件语句等），整份就交给 `latexmk`，并在状态栏里说是哪一行。和 `latexmk` 一样先读用户自己的，再读主文件旁边的
 - **第一次特别慢**：新装的 TeX 第一次用 LuaLaTeX 要建字体缓存，`latexmk` 还要逐个检查，在 GitHub 的 Windows 机器上约 50 秒，第二次几秒
 - **增量**：由 `latexmk` 决定要跑几遍，普通改动一遍，没有变化约 0.1 秒（云端 Linux）。试过先跑一遍就显示、其余的在后台补：`latexmk` 之后会以为已经完成，交叉引用一直是错的，所以没有采用
-- **会运行别的程序的文档**（`crates/quicktex/src/shell.rs`）：只运行 `latexminted`、`inkscape` 这类“给什么转什么”的程序时，照常加速。两种留给 `latexmk`：把整份文档再排一遍的（TikZ 的 `external`），它不知道没保存的内容，会留下错的图；照着正文执行的（`gnuplottex` 等），正文可能只写了一半。看上一次的日志和读过的宏包来判断；正文里直接写 `\write18` 之类的，边写边编译时不排，等用户保存
+- **会运行别的程序的文档**（`crates/warmtex/src/shell.rs`）：只运行 `latexminted`、`inkscape` 这类“给什么转什么”的程序时，照常加速。两种留给 `latexmk`：把整份文档再排一遍的（TikZ 的 `external`），它不知道没保存的内容，会留下错的图；照着正文执行的（`gnuplottex` 等），正文可能只写了一半。看上一次的日志和读过的宏包来判断；正文里直接写 `\write18` 之类的，边写边编译时不排，等用户保存
   - `minted` 3 的缓存每个引擎各有一份，排完写回输出文件夹。`minted` 2 把临时文件写在正文旁边，不加速
   - `TEXINPUTS` 里的文件夹，引擎先在自己那份没保存的副本里找。`.//` 会找到引擎自己的副本，这时不加速
-- **引擎待命**（`crates/quicktex`）：编译成功以后，让引擎读完导言区，做完 `\begin{document}`，停在正文前面；自动编译时只排正文。停在 `\begin{document}` 后面是因为 `unicode-math` 这类宏包到那时才加载字体：一篇 14 页的论文，等的时间从约 1.3 秒降到约 0.7 秒（云端 Linux）。代价是 `.aux` 也提前读了，它要是变了，这个引擎就不能用
+- **引擎待命**（`crates/warmtex`）：编译成功以后，让引擎读完导言区，做完 `\begin{document}`，停在正文前面；自动编译时只排正文。停在 `\begin{document}` 后面是因为 `unicode-math` 这类宏包到那时才加载字体：一篇 14 页的论文，等的时间从约 1.3 秒降到约 0.7 秒（云端 Linux）。代价是 `.aux` 也提前读了，它要是变了，这个引擎就不能用
   - 引擎、宏包都不改。它读的是导言区的副本，正文从原来的文件读，所以报错的行号和 SyncTeX 都是对的，也不会锁住正在写的文件
-  - 它的文件都在 `out/.quicktex`，排好以后才换掉 `out` 里的，出错时不动上一次的结果
+  - 它的文件都在 `out/.warmtex`，排好以后才换掉 `out` 里的，出错时不动上一次的结果
   - 排完后新旧 `.aux`、目录这些都一样，就不用再编译；不一样时先显示这一遍，再让等着的引擎排一遍；引用的文献、索引变了，自己运行 BibTeX、Biber 或 makeindex，别的程序才由 `latexmk` 处理。`latexmk` 的记录会删掉，否则它会以为以前的结果还是新的
   - **编号事先算好**：唤醒引擎之前扫一遍源码，算出变了的标签和目录，所以加了公式、小节以后，第一遍的引用就是对的。只改上一遍真的 `.aux`，不从头生成；先用同样的规则数上一次的源码，哪一类跟 `.aux` 对不上，那一类就不猜。排完再和真的比较，全都一样才省掉补编译，所以猜错只是多编译一遍
   - 算不了的：页码、新加的文献（要等 BibTeX）和图表的位置，这些要再排一遍
@@ -275,7 +275,7 @@ Markdown 里的 `tikzpicture` 还没有做。LaTeX 文档里的已有（`crates/
     - 上次保存时就有的错误不影响更新
     - 写 LaTeX 时自动补上右边的 `$`、`\]`、`\right)` 这些，少写漏；可以关掉（`auto_close`）
     - 没有上次的结果时，替用户先完整地编译一次。没有信任、PDF 没打开、`latexmkrc` 看不懂、引擎用不了时，在状态栏里说
-    - 每一步的用时和退回 `latexmk` 的原因记在内存里（`quicktex::notes`），“编译”菜单里可以复制
+    - 每一步的用时和退回 `latexmk` 的原因记在内存里（`warmtex::notes`），“编译”菜单里可以复制
     - Windows 上换文件时，别的程序（杀毒、网盘）正占着就等一等，最多三秒，不因此从头再排
     - **有多急**（`host::urgency`，只在 Windows 上改优先级）：正在打字时低；停下 1 秒后普通；保存或点了“编译”以后高一点，做完为止，最多 15 秒。固定用低优先级不行，处理器被占满时 Windows 几乎不让它运行
     - **基准**：引擎准备好以后更新一次约 0.5 秒处理器时间，再准备一个约 1.5 秒，都只用一个核（云端 Linux，一篇真实的论文）。处理器忙（90% 以上）时，边写边编译两次之间歇得跟做的一样长（1 到 8 秒），平均最多用半个核；保存不受限制
@@ -285,7 +285,7 @@ Markdown 里的 `tikzpicture` 还没有做。LaTeX 文档里的已有（`crates/
     - 更新以后 PDF 跳到正在写的地方；写完以后自己滚动过 PDF，或者正在 PDF 里搜索，就不动它
     - “编译”菜单里三选一：边写边编译、只在保存时、手动。选“只在保存时”，自动保存也不编译。更细的在设置文件里（`auto_build`、`latex_live`、`latex_standby`）
   - **打字不能卡**：界面那边只取一份文字的引用，等引擎、读写文件、比较、排版、读 PDF 都在后台。设 `OVERGLYPH_PACE=文件` 可以量每次按键到下一帧的时间和界面的停顿
-  - 接口、怎么给别的程序用、以后怎么拆，见 [QUICKTEX.md](QUICKTEX.md)
+  - 接口、怎么给别的程序用、以后怎么拆，见 [WARMTEX.md](WARMTEX.md)
   - 除了启动程序用的 `crates/runner`，不依赖别的部分，以后可以单独拿出去。`examples/watch.rs` 不用编辑器也能试
 - SyncTeX 文件头里的 `X Offset`、`Y Offset` 要加上：`latexmk` 编译的 XeLaTeX 从版心算起，不加会偏一英寸
 - 日志解析成诊断列表，点击跳到对应行；始终可以查看完整日志
@@ -345,7 +345,7 @@ Markdown 里的 `tikzpicture` 还没有做。LaTeX 文档里的已有（`crates/
 
 - **网页**：q2 的实时预览在每一段上写了 `data-loc`（源码的行列）。`page.js` 注入网页，靠它标记、滚动，并把网页里的选择和双击告诉程序。`quarto preview` 没有这个属性，所以不能对应
 - **PDF**：渲染时加上 `-synctex=1` 和 `keep-tex`，SyncTeX 记的是中间 `.tex` 的行。把 `.tex` 和 `.qmd` 的词对齐（800 行的论文约 15 毫秒），换成 `.qmd` 的行号，再删掉这两个中间文件。对应关系只在内存里，重新打开程序后要渲染一次才有
-- 排 PDF 用的是我们等着的引擎，不用改 Quarto，见 [QUICKTEX.md](QUICKTEX.md) 第 6 节。用户点“渲染”时完整地排，保存时用快的；和 LaTeX 共用一个开关
+- 排 PDF 用的是我们等着的引擎，不用改 Quarto，见 [WARMTEX.md](WARMTEX.md) 第 6 节。用户点“渲染”时完整地排，保存时用快的；和 LaTeX 共用一个开关
 - `{{< include >}}` 进来的文件有自己的行（`crates/foliosync/src/quarto/parts.rs`），网页和 PDF 都一样：双击跳到那个文件，选中、滚动也对应到它；没有打开时，标出引入它的那一行。q2 在网页里给引入的文件另外编号（按先后连续，但不从 1 开始），所以拿几段内容和文件对照，认出编号。编辑引入的文件时，页面不换成它自己的预览
 - Quarto 会覆盖并删掉和 `.qmd` 同名的 `.tex`，所以旁边有手写的同名文件时不渲染，提示用户改名
 

@@ -676,7 +676,7 @@ fn has_tex() -> bool {
 
 /// How many engines there are in this output folder.
 fn waiting(out: &Path) -> usize {
-    let all = std::fs::read_dir(out.join(".quicktex")).unwrap().flatten();
+    let all = std::fs::read_dir(out.join(".warmtex")).unwrap().flatten();
     all.filter(|entry| entry.path().is_dir()).count()
 }
 
@@ -1139,8 +1139,8 @@ fn continue_writing(out: &str, rc: &str, cx: &mut TestAppContext) {
     let main = app.file("p/main.tex", "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}\n");
     // As it was before closing last time
     let job = overglyph_tex::job(&main, overglyph_tex::target::engine(&main, None, Default::default()));
-    let mut before = overglyph_tex::quicktex::Session::new(job);
-    before.build(overglyph_tex::quicktex::Mode::Quick, false, &Default::default(), &mut |_| {}).unwrap();
+    let mut before = overglyph_tex::warmtex::Session::new(job);
+    before.build(overglyph_tex::warmtex::Mode::Quick, false, &Default::default(), &mut |_| {}).unwrap();
     app.open(cx, &[main.parent().unwrap(), &main]);
     cx.update(|cx| cx.global_mut::<Session>().trust(main.parent().unwrap())).unwrap();
     cx.run_until_parked();
@@ -1194,7 +1194,7 @@ async fn previews_one_picture(cx: &mut TestAppContext) {
     pause(cx);
     let width = |cx: &mut TestAppContext| {
         let view =
-            view(cx).unwrap_or_else(|| panic!("没有画出来：{}", overglyph_tex::quicktex::notes::all().join("\n")));
+            view(cx).unwrap_or_else(|| panic!("没有画出来：{}", overglyph_tex::warmtex::notes::all().join("\n")));
         view.read_with(cx, |view, _| view.page_width(0).unwrap())
     };
     let small = width(cx);

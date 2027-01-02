@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use foliosync::synctex::SyncTex;
 use host::process::Cancel;
 use overglyph_tex::log::Level;
-use overglyph_tex::quicktex::latexmk::{Failure, run};
-use overglyph_tex::quicktex::{Engine, Job};
+use overglyph_tex::warmtex::latexmk::{Failure, run};
+use overglyph_tex::warmtex::{Engine, Job};
 
 fn job(main: &Path, engine: Option<Engine>) -> Job {
     Job::new(main.to_owned(), engine)
@@ -98,7 +98,7 @@ fn follows_simple_settings() {
         return;
     }
     use overglyph_core::project;
-    use overglyph_tex::quicktex::{Mode, Session, Why};
+    use overglyph_tex::warmtex::{Mode, Session, Why};
     let text = "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{a}See \\ref{a}.\n\\end{document}\n";
     for (rc, engine, out, fast) in [
         ("$pdf_mode = 1;\n$out_dir = $aux_dir = 'x';\n", None, "out", false),

@@ -3,7 +3,7 @@
 
 fn main() {
     // The engine Quarto asks for is actually us.
-    if let Some(code) = quicktex_quarto::engine::stand_in() {
+    if let Some(code) = warmtex_quarto::engine::stand_in() {
         std::process::exit(code);
     }
     let mut args = std::env::args_os().skip(1).collect();
@@ -12,7 +12,7 @@ fn main() {
     }
     host::dirs::adopt_old();
     if let (Some(dirs), Ok(program)) = (host::dirs::app_dirs(), std::env::current_exe()) {
-        quicktex_quarto::jupyter::enable(&program, &dirs.cache);
+        warmtex_quarto::jupyter::enable(&program, &dirs.cache);
     }
     if let Some(dirs) = host::dirs::app_dirs()
         && let Ok(journal) = host::journal::Journal::start(&dirs.data.join("logs"), env!("CARGO_PKG_VERSION"), 10)

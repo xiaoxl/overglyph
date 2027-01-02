@@ -11,25 +11,25 @@ const { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath, runTests
 const SUITES = {
     suite: {
         extension: "James-Yu.latex-workshop",
-        logs: /(QuickTeX|LaTeX Workshop)\.log$/,
+        logs: /(WarmTeX|LaTeX Workshop)\.log$/,
         files: {
             "main.tex":
                 "\\documentclass{article}\n\\begin{document}\n\\section{One}\\label{one}\n\\input{ch/two}\n\\end{document}\n",
             "ch/two.tex": "See \\ref{one}.\n",
         },
         /** Folders in here belong to engines. */
-        engines: ".quicktex",
+        engines: ".warmtex",
     },
     quarto: {
         extension: "quarto.quarto",
-        logs: /(QuickTeX|Quarto)\.log$/,
+        logs: /(WarmTeX|Quarto)\.log$/,
         files: {
             "my paper.qmd":
                 "---\ntitle: Paper\nformat:\n  pdf:\n    pdf-engine: pdflatex\n---\n\n## One {#sec-one}\n\nWords.\n\n{{< include part.qmd >}}\n\nLast.\n",
             "part.qmd": "Included words.\n",
             ".vscode/settings.json": '{ "quarto.render.renderOnSave": true }\n',
         },
-        engines: ".quarto/overglyph/my-paper/.quicktex",
+        engines: ".quarto/overglyph/my-paper/.warmtex",
     },
 };
 
@@ -44,7 +44,7 @@ async function run(code, name, { extension, logs, files, engines }) {
     if (done.status !== 0) {
         throw new Error(`${extension} could not be installed`);
     }
-    const folder = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "quick tex "));
+    const folder = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "warm tex "));
     for (const [file, text] of Object.entries(files)) {
         fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
         fs.writeFileSync(path.join(folder, file), text);
@@ -54,7 +54,7 @@ async function run(code, name, { extension, logs, files, engines }) {
         vscodeExecutablePath: code,
         extensionDevelopmentPath: path.resolve(__dirname, ".."),
         extensionTestsPath: path.join(__dirname, `${name}.js`),
-        launchArgs: [folder, "--disable-workspace-trust", ...places, "--log", "xiaoxl.quicktex:debug"],
+        launchArgs: [folder, "--disable-workspace-trust", ...places, "--log", "xiaoxl.warmtex:debug"],
     }).finally(() => {
         const all = fs.readdirSync(path.join(data, "logs"), { recursive: true }).filter((file) => logs.test(file));
         for (const file of all) {

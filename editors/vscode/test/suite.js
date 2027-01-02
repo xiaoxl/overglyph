@@ -10,7 +10,7 @@ exports.run = async () => {
         await suite();
     } finally {
         // Its answer ends up in the log
-        await vscode.commands.executeCommand("quicktex.report");
+        await vscode.commands.executeCommand("warmtex.report");
         await sleep(1000);
     }
 };
@@ -29,7 +29,7 @@ async function suite() {
     const marks = (severity) =>
         vscode.languages.getDiagnostics(document.uri).filter((one) => one.source === "LaTeX" && one.severity === severity);
 
-    const ours = vscode.extensions.getExtension("xiaoxl.quicktex");
+    const ours = vscode.extensions.getExtension("xiaoxl.warmtex");
     await until("activated", () => ours.isActive);
     const theirs = vscode.extensions.getExtension("James-Yu.latex-workshop");
     await until("LaTeX Workshop activated", () => theirs.isActive);
@@ -39,12 +39,12 @@ async function suite() {
     // Nothing happens before the user saves
     await type("Words.\n");
     await sleep(1500);
-    assert(!fs.existsSync(file(".quicktex")) && !made());
+    assert(!fs.existsSync(file(".warmtex")) && !made());
 
     await document.save();
     await until("first build", made);
     await sleep(3000);
-    await vscode.commands.executeCommand("quicktex.view");
+    await vscode.commands.executeCommand("warmtex.view");
     const tab = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs).find((one) => one.label === "main.pdf");
     await until("PDF shown", tab);
     assert.equal(tab().input.viewType, "latex-workshop-pdf-hook");
@@ -83,19 +83,19 @@ async function suite() {
     await ourWindow();
 
     before = made();
-    await vscode.commands.executeCommand("quicktex.buildFully");
+    await vscode.commands.executeCommand("warmtex.buildFully");
     await until("built from scratch", () => made() > before);
     await sleep(2000);
 
     async function ourWindow() {
         const shown = () => ours.exports.shown()[0];
         await vscode.window.tabGroups.close(tab());
-        const settings = vscode.workspace.getConfiguration("quicktex");
-        await settings.update("pdfWindow", "quicktex", vscode.ConfigurationTarget.Workspace);
-        await vscode.commands.executeCommand("quicktex.view");
+        const settings = vscode.workspace.getConfiguration("warmtex");
+        await settings.update("pdfWindow", "warmtex", vscode.ConfigurationTarget.Workspace);
+        await vscode.commands.executeCommand("warmtex.view");
         await until("our PDF window drawn", () => shown()?.drawn.length > 0);
         console.log(JSON.stringify(shown()));
-        assert.equal(tab().input.viewType, "quicktex.pdf");
+        assert.equal(tab().input.viewType, "warmtex.pdf");
 
         // A selected line is marked in the PDF, also after an update
         const editor = await vscode.window.showTextDocument(document, vscode.ViewColumn.One);
@@ -112,7 +112,7 @@ async function suite() {
         assert.deepEqual(shown().marks, marks);
         editor.selection = new vscode.Selection(line, 0, line, 0);
         await until("mark gone with the selection", () => shown().marks.length === 0);
-        await vscode.commands.executeCommand("quicktex.showInPdf");
+        await vscode.commands.executeCommand("warmtex.showInPdf");
         await until("line shown in the PDF", () => shown().marks.length === 5);
         await document.save();
     }

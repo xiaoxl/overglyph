@@ -5,11 +5,11 @@ use std::time::{Instant, SystemTime};
 use foliosync::synctex::SyncTex;
 use overglyph_core::language::Language;
 use overglyph_tex::log::Problem;
-use overglyph_tex::quicktex::notes::note;
-use overglyph_tex::quicktex::queue::{Next, PAUSE, Work};
-use overglyph_tex::quicktex::{self, Mode, Refusal, Unsaved, Why};
-use quicktex_quarto::engine::Typesetter;
-use quicktex_quarto::{self as quarto, Later, Live};
+use overglyph_tex::warmtex::notes::note;
+use overglyph_tex::warmtex::queue::{Next, PAUSE, Work};
+use overglyph_tex::warmtex::{self, Mode, Refusal, Unsaved, Why};
+use warmtex_quarto::engine::Typesetter;
+use warmtex_quarto::{self as quarto, Later, Live};
 
 use super::*;
 
@@ -48,18 +48,18 @@ enum Stopped {
     Because(String),
 }
 
-fn stopped(failure: quicktex::Failure) -> Stopped {
+fn stopped(failure: warmtex::Failure) -> Stopped {
     match failure {
-        quicktex::Failure::NoLatexmk => Stopped::Because(t(Msg::NoticeNoLatexmk).to_owned()),
-        quicktex::Failure::NoPerl => Stopped::Because(t(Msg::NoticeNoPerl).to_owned()),
-        quicktex::Failure::Cancelled => Stopped::Cancelled,
-        quicktex::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
+        warmtex::Failure::NoLatexmk => Stopped::Because(t(Msg::NoticeNoLatexmk).to_owned()),
+        warmtex::Failure::NoPerl => Stopped::Because(t(Msg::NoticeNoPerl).to_owned()),
+        warmtex::Failure::Cancelled => Stopped::Cancelled,
+        warmtex::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
     }
 }
 
-impl From<quicktex::Output> for Built {
-    fn from(output: quicktex::Output) -> Self {
-        let quicktex::Output { ok, pdf, log, problems, why, .. } = output;
+impl From<warmtex::Output> for Built {
+    fn from(output: warmtex::Output) -> Self {
+        let warmtex::Output { ok, pdf, log, problems, why, .. } = output;
         // Typesetting may finish even with errors; the log is written last, so a PDF much older than it is from an
         // earlier build
         let time = |path: &Option<PathBuf>| std::fs::metadata(path.as_ref()?).ok()?.modified().ok();
@@ -426,7 +426,7 @@ impl Workspace {
         ];
         if let Some(main) = &main {
             lines.push(format!("trusted {}", cx.global::<Session>().trusts(main)));
-            lines.push(format!("latexmkrc {:?} · {:?}", quicktex::rc::files(main), quicktex::rc::Settings::of(main)));
+            lines.push(format!("latexmkrc {:?} · {:?}", warmtex::rc::files(main), warmtex::rc::Settings::of(main)));
         }
         let latexmk = host::tools::known().0.get(&host::tools::Tool::Latexmk).cloned();
         lines.push(format!("latexmk {:?}", latexmk.map(|spot| (spot.path, spot.version))));
@@ -441,7 +441,7 @@ impl Workspace {
             self.queue.usual()
         ));
         lines.push(String::new());
-        lines.extend(quicktex::notes::all());
+        lines.extend(warmtex::notes::all());
         cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
         self.notify_user(NotificationType::Info, t(Msg::NoticeReportCopied).to_owned(), window, cx);
     }
@@ -520,7 +520,7 @@ impl Workspace {
                     let cancel = cancel.clone();
                     async move {
                         let job = overglyph_tex::job(&main, target::engine(&main, chosen, usual));
-                        let session = quicktex::Session::go_on(session, job);
+                        let session = warmtex::Session::go_on(session, job);
                         session.wait_ready(&cancel);
                         session
                     }
@@ -688,7 +688,7 @@ impl Workspace {
     /// passes.
     async fn build_latex(
         this: &WeakEntity<Self>,
-        job: quicktex::Job,
+        job: warmtex::Job,
         asked: bool,
         cancel: Cancel,
         cx: &mut AsyncWindowContext,
@@ -704,11 +704,11 @@ impl Workspace {
             async move {
                 let session = session.filter(|session| *session.job() == job);
                 // A build requested by the user is a full one anyway
-                let start = if keep && !asked { quicktex::Session::resume } else { quicktex::Session::new };
+                let start = if keep && !asked { warmtex::Session::resume } else { warmtex::Session::new };
                 let mut session = session.unwrap_or_else(|| start(job));
                 session.keep(keeps);
                 let mut ok = false;
-                let mut each = |output: quicktex::Output| {
+                let mut each = |output: warmtex::Output| {
                     ok = output.ok;
                     let _ = sender.try_send(Ok(output));
                 };

@@ -42,7 +42,7 @@ function isPlain(document: vscode.TextDocument): boolean {
 class Builder implements vscode.Disposable {
     private server: Server | undefined;
     private crashes = 0;
-    private readonly log = vscode.window.createOutputChannel("QuickTeX", { log: true });
+    private readonly log = vscode.window.createOutputChannel("WarmTeX", { log: true });
     readonly pdfs: pdf.Pdfs;
     readonly quarto: Quarto;
     private readonly faults = new Faults();
@@ -57,7 +57,7 @@ class Builder implements vscode.Disposable {
     private readonly disposables: vscode.Disposable[];
 
     constructor(private readonly context: vscode.ExtensionContext) {
-        const command = (name: string, run: () => unknown) => vscode.commands.registerCommand(`quicktex.${name}`, run);
+        const command = (name: string, run: () => unknown) => vscode.commands.registerCommand(`warmtex.${name}`, run);
         this.pdfs = new pdf.Pdfs(context.extensionUri, this.log);
         this.quarto = new Quarto(context, () => this.program(), this.log, (id, wanted) => {
             const server = this.start();
@@ -65,7 +65,7 @@ class Builder implements vscode.Disposable {
             return server !== undefined;
         });
         // Theirs has the key that we use otherwise
-        const look = () => vscode.commands.executeCommand("setContext", "quicktex.workshop", !!workshop.workshop());
+        const look = () => vscode.commands.executeCommand("setContext", "warmtex.workshop", !!workshop.workshop());
         void look();
         this.disposables = [
             vscode.extensions.onDidChange(look),
@@ -81,9 +81,9 @@ class Builder implements vscode.Disposable {
             vscode.workspace.onDidSaveTextDocument((document) => this.saved(document)),
             vscode.workspace.onDidCloseTextDocument((document) => this.discarded(document)),
             vscode.workspace.onDidChangeConfiguration((change) => {
-                if (change.affectsConfiguration("quicktex.program")) {
+                if (change.affectsConfiguration("warmtex.program")) {
                     void this.end();
-                } else if (change.affectsConfiguration("quicktex") || change.affectsConfiguration("latex-workshop")) {
+                } else if (change.affectsConfiguration("warmtex") || change.affectsConfiguration("latex-workshop")) {
                     this.configure();
                 }
             }),
@@ -116,7 +116,7 @@ class Builder implements vscode.Disposable {
     }
 
     private settings(scope?: vscode.Uri): vscode.WorkspaceConfiguration {
-        return vscode.workspace.getConfiguration("quicktex", scope ?? vscode.window.activeTextEditor?.document.uri);
+        return vscode.workspace.getConfiguration("warmtex", scope ?? vscode.window.activeTextEditor?.document.uri);
     }
 
     private place(document: vscode.TextDocument): Place {
@@ -127,7 +127,7 @@ class Builder implements vscode.Disposable {
     }
 
     private program(): string {
-        const name = process.platform === "win32" ? "quicktex.exe" : "quicktex";
+        const name = process.platform === "win32" ? "warmtex.exe" : "warmtex";
         return this.settings().get<string>("program") || this.context.asAbsolutePath(path.join("bin", name));
     }
 
@@ -150,9 +150,9 @@ class Builder implements vscode.Disposable {
                 this.server = undefined;
                 this.sent.clear();
                 this.quarto.gone();
-                this.status.failed(t("QuickTeX stopped unexpectedly: {0}", why));
+                this.status.failed(t("WarmTeX stopped unexpectedly: {0}", why));
                 if (this.crashes >= CRASHES) {
-                    void vscode.window.showErrorMessage(t("QuickTeX stopped unexpectedly: {0}", why));
+                    void vscode.window.showErrorMessage(t("WarmTeX stopped unexpectedly: {0}", why));
                 }
             },
         );
@@ -283,7 +283,7 @@ class Builder implements vscode.Disposable {
             return;
         }
         // Theirs if it is there, unless the user wants ours
-        const theirs = workshop.workshop() && this.settings().get("pdfWindow") !== "quicktex";
+        const theirs = workshop.workshop() && this.settings().get("pdfWindow") !== "warmtex";
         const viewer = theirs ? workshop.VIEWER : pdf.VIEWER;
         await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(this.last.pdf), viewer, beside);
     }
@@ -299,11 +299,11 @@ class Builder implements vscode.Disposable {
         const item = (label: string, command: string) => ({ label, command });
         const picked = await vscode.window.showQuickPick(
             [
-                item(`$(play) ${t("Build")}`, "quicktex.build"),
-                item(`$(debug-rerun) ${t("Build from Scratch with latexmk")}`, "quicktex.buildFully"),
-                item(`$(stop-circle) ${t("Stop Building")}`, "quicktex.stop"),
-                item(`$(open-preview) ${t("View PDF")}`, "quicktex.view"),
-                item(`$(info) ${t("Show What Was Done and Why")}`, "quicktex.report"),
+                item(`$(play) ${t("Build")}`, "warmtex.build"),
+                item(`$(debug-rerun) ${t("Build from Scratch with latexmk")}`, "warmtex.buildFully"),
+                item(`$(stop-circle) ${t("Stop Building")}`, "warmtex.stop"),
+                item(`$(open-preview) ${t("View PDF")}`, "warmtex.view"),
+                item(`$(info) ${t("Show What Was Done and Why")}`, "warmtex.report"),
             ],
             { placeHolder: this.status.detail },
         );
@@ -319,7 +319,7 @@ class Builder implements vscode.Disposable {
         }
         switch (event.event) {
             case "ready":
-                this.log.info(`quicktex ${event.version}`);
+                this.log.info(`warmtex ${event.version}`);
                 break;
             case "started":
                 this.status.started(event.live);
@@ -380,7 +380,7 @@ function failure(why: string, message: string): string {
         case "no_main":
             return t("No main file with \\documentclass was found.");
         case "no_latexmk":
-            return t("latexmk was not found. Is TeX installed and in PATH? You can also set quicktex.texFolder.");
+            return t("latexmk was not found. Is TeX installed and in PATH? You can also set warmtex.texFolder.");
         case "no_perl":
             return t("latexmk needs Perl, which was not found.");
         default:

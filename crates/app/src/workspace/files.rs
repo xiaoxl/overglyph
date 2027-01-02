@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use overglyph_core::folder;
-use overglyph_tex::quicktex::Folders;
+use overglyph_tex::warmtex::Folders;
 
 use super::*;
 use crate::watch::Watch;

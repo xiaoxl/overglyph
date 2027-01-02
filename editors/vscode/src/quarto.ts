@@ -1,5 +1,5 @@
 // Lets Quarto use the engines that stand by. Quarto, or its extension, is started as always; only the terminals of VS
-// Code find our stand-ins for the engines first, and those ask here. See crates/quicktex-cli/src/quarto.rs.
+// Code find our stand-ins for the engines first, and those ask here. See crates/warmtex-cli/src/quarto.rs.
 
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -44,7 +44,7 @@ export class Quarto implements vscode.Disposable {
         this.disposables = [
             vscode.workspace.onDidOpenTextDocument((document) => isQuarto(document) && void this.start()),
             vscode.workspace.onDidChangeConfiguration((change) => {
-                if (change.affectsConfiguration("quicktex.quarto") || change.affectsConfiguration("quicktex.program")) {
+                if (change.affectsConfiguration("warmtex.quarto") || change.affectsConfiguration("warmtex.program")) {
                     this.stop();
                     void this.startIfUsed();
                 }
@@ -85,7 +85,7 @@ export class Quarto implements vscode.Disposable {
     }
 
     private async start(): Promise<void> {
-        if (this.listening || this.starting || !vscode.workspace.getConfiguration("quicktex").get("quarto", true)) {
+        if (this.listening || this.starting || !vscode.workspace.getConfiguration("warmtex").get("quarto", true)) {
             return;
         }
         this.starting = true;
@@ -99,7 +99,7 @@ export class Quarto implements vscode.Disposable {
             const everywhere = { applyAtProcessCreation: true, applyAtShellIntegration: true };
             this.terminals.description = t("Quarto makes PDFs faster");
             // The same values as last time change nothing, so terminals that are still open stay as they are
-            this.terminals.replace("QUICKTEX_STAND_IN", `${pipe}|${folder}`);
+            this.terminals.replace("WARMTEX_STAND_IN", `${pipe}|${folder}`);
             this.terminals.prepend("PATH", folder + path.delimiter, everywhere);
             this.log.info(`ready for Quarto: ${folder}`);
         } catch (error) {
@@ -117,7 +117,7 @@ export class Quarto implements vscode.Disposable {
                 id = randomBytes(12).toString("hex");
                 await this.context.workspaceState.update("pipe", id);
             }
-            const name = `quicktex-${id}`;
+            const name = `warmtex-${id}`;
             const pipe = process.platform === "win32" ? `\\\\.\\pipe\\${name}` : path.join(os.tmpdir(), `${name}.sock`);
             if (process.platform !== "win32" && !(await answers(pipe))) {
                 // Left behind after a crash

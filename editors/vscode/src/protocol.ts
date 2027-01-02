@@ -1,4 +1,4 @@
-// What `quicktex serve` understands and says; described in crates/quicktex-cli/src/message.rs.
+// What `warmtex serve` understands and says; described in crates/warmtex-cli/src/message.rs.
 
 export interface Place {
     path: string;

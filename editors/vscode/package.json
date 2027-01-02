@@ -1,6 +1,6 @@
 {
-  "name": "quicktex",
-  "displayName": "QuickTeX",
+  "name": "warmtex",
+  "displayName": "WarmTeX",
   "description": "%description%",
   "version": "0.0.1",
   "private": true,
@@ -44,80 +44,80 @@
   "contributes": {
     "commands": [
       {
-        "command": "quicktex.build",
+        "command": "warmtex.build",
         "title": "%command.build%",
-        "category": "QuickTeX"
+        "category": "WarmTeX"
       },
       {
-        "command": "quicktex.buildFully",
+        "command": "warmtex.buildFully",
         "title": "%command.buildFully%",
-        "category": "QuickTeX"
+        "category": "WarmTeX"
       },
       {
-        "command": "quicktex.stop",
+        "command": "warmtex.stop",
         "title": "%command.stop%",
-        "category": "QuickTeX"
+        "category": "WarmTeX"
       },
       {
-        "command": "quicktex.view",
+        "command": "warmtex.view",
         "title": "%command.view%",
-        "category": "QuickTeX"
+        "category": "WarmTeX"
       },
       {
-        "command": "quicktex.showInPdf",
+        "command": "warmtex.showInPdf",
         "title": "%command.showInPdf%",
-        "category": "QuickTeX"
+        "category": "WarmTeX"
       },
       {
-        "command": "quicktex.findInPdf",
+        "command": "warmtex.findInPdf",
         "title": "%command.findInPdf%",
-        "category": "QuickTeX"
+        "category": "WarmTeX"
       },
       {
-        "command": "quicktex.report",
+        "command": "warmtex.report",
         "title": "%command.report%",
-        "category": "QuickTeX"
+        "category": "WarmTeX"
       },
       {
-        "command": "quicktex.menu",
+        "command": "warmtex.menu",
         "title": "%command.menu%",
-        "category": "QuickTeX"
+        "category": "WarmTeX"
       }
     ],
     "menus": {
       "commandPalette": [
         {
-          "command": "quicktex.showInPdf",
-          "when": "quicktex.pdfOpen"
+          "command": "warmtex.showInPdf",
+          "when": "warmtex.pdfOpen"
         },
         {
-          "command": "quicktex.findInPdf",
-          "when": "activeCustomEditorId == 'quicktex.pdf'"
+          "command": "warmtex.findInPdf",
+          "when": "activeCustomEditorId == 'warmtex.pdf'"
         }
       ]
     },
     "keybindings": [
       {
-        "command": "quicktex.showInPdf",
+        "command": "warmtex.showInPdf",
         "key": "ctrl+alt+j",
         "mac": "cmd+alt+j",
-        "when": "editorTextFocus && quicktex.pdfOpen && !quicktex.workshop"
+        "when": "editorTextFocus && warmtex.pdfOpen && !warmtex.workshop"
       },
       {
-        "command": "quicktex.showInPdf",
+        "command": "warmtex.showInPdf",
         "key": "shift+alt+j",
-        "when": "editorTextFocus && quicktex.pdfOpen && quicktex.workshop"
+        "when": "editorTextFocus && warmtex.pdfOpen && warmtex.workshop"
       },
       {
-        "command": "quicktex.findInPdf",
+        "command": "warmtex.findInPdf",
         "key": "ctrl+f",
         "mac": "cmd+f",
-        "when": "activeCustomEditorId == 'quicktex.pdf'"
+        "when": "activeCustomEditorId == 'warmtex.pdf'"
       }
     ],
     "customEditors": [
       {
-        "viewType": "quicktex.pdf",
+        "viewType": "warmtex.pdf",
         "displayName": "%viewer%",
         "selector": [
           {
@@ -130,45 +130,45 @@
     "configurationDefaults": {
       "latex-workshop.latex.autoBuild.run": "never",
       "files.exclude": {
-        "**/.quicktex": true
+        "**/.warmtex": true
       }
     },
     "configuration": {
-      "title": "QuickTeX",
+      "title": "WarmTeX",
       "properties": {
-        "quicktex.buildOnSave": {
+        "warmtex.buildOnSave": {
           "type": "boolean",
           "default": true,
           "order": 1,
           "markdownDescription": "%setting.buildOnSave%"
         },
-        "quicktex.live": {
+        "warmtex.live": {
           "type": "boolean",
           "default": true,
           "order": 2,
           "markdownDescription": "%setting.live%"
         },
-        "quicktex.pdfWindow": {
+        "warmtex.pdfWindow": {
           "type": "string",
           "enum": [
             "auto",
-            "quicktex"
+            "warmtex"
           ],
           "enumDescriptions": [
             "%setting.pdfWindow.auto%",
-            "%setting.pdfWindow.quicktex%"
+            "%setting.pdfWindow.warmtex%"
           ],
           "default": "auto",
           "order": 3,
           "markdownDescription": "%setting.pdfWindow%"
         },
-        "quicktex.darkPages": {
+        "warmtex.darkPages": {
           "type": "boolean",
           "default": true,
           "order": 4,
           "description": "%setting.darkPages%"
         },
-        "quicktex.engine": {
+        "warmtex.engine": {
           "type": "string",
           "enum": [
             "pdflatex",
@@ -179,38 +179,38 @@
           "order": 5,
           "markdownDescription": "%setting.engine%"
         },
-        "quicktex.mainFile": {
+        "warmtex.mainFile": {
           "type": "string",
           "default": "",
           "scope": "resource",
           "order": 6,
           "markdownDescription": "%setting.mainFile%"
         },
-        "quicktex.outDir": {
+        "warmtex.outDir": {
           "type": "string",
           "default": "",
           "order": 7,
           "markdownDescription": "%setting.outDir%"
         },
-        "quicktex.standby": {
+        "warmtex.standby": {
           "type": "boolean",
           "default": true,
           "order": 8,
           "markdownDescription": "%setting.standby%"
         },
-        "quicktex.standbyEdit": {
+        "warmtex.standbyEdit": {
           "type": "boolean",
           "default": true,
           "order": 9,
           "markdownDescription": "%setting.standbyEdit%"
         },
-        "quicktex.standbySave": {
+        "warmtex.standbySave": {
           "type": "boolean",
           "default": true,
           "order": 10,
           "markdownDescription": "%setting.standbySave%"
         },
-        "quicktex.standbyMinutes": {
+        "warmtex.standbyMinutes": {
           "type": "integer",
           "minimum": 1,
           "maximum": 1440,
@@ -218,21 +218,21 @@
           "order": 11,
           "markdownDescription": "%setting.standbyMinutes%"
         },
-        "quicktex.texFolder": {
+        "warmtex.texFolder": {
           "type": "string",
           "default": "",
           "scope": "machine",
           "order": 12,
           "markdownDescription": "%setting.texFolder%"
         },
-        "quicktex.program": {
+        "warmtex.program": {
           "type": "string",
           "default": "",
           "scope": "machine",
           "order": 13,
           "markdownDescription": "%setting.program%"
         },
-        "quicktex.quarto": {
+        "warmtex.quarto": {
           "type": "boolean",
           "default": true,
           "order": 14,

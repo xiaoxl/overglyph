@@ -10,8 +10,8 @@ const LEVELS = {
 
 /** The problems of each document, marked in its files. */
 export class Faults implements vscode.Disposable {
-    private readonly problems = vscode.languages.createDiagnosticCollection("quicktex");
-    private readonly held = vscode.languages.createDiagnosticCollection("quicktex-held");
+    private readonly problems = vscode.languages.createDiagnosticCollection("warmtex");
+    private readonly held = vscode.languages.createDiagnosticCollection("warmtex-held");
     /** Which files have marks, for each main file. */
     private readonly marked = new Map<string, vscode.Uri[]>();
 

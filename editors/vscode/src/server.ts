@@ -3,7 +3,7 @@ import { createInterface } from "node:readline";
 
 import type { Event, Request } from "./protocol";
 
-/** Runs `quicktex serve`, which ends by itself, with all its engines, when its input is closed. */
+/** Runs `warmtex serve`, which ends by itself, with all its engines, when its input is closed. */
 export class Server {
     private readonly child: ChildProcessWithoutNullStreams;
     private closing = false;

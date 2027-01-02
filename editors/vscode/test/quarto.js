@@ -18,7 +18,7 @@ exports.run = async () => {
         throw error;
     } finally {
         // Its answer ends up in the log
-        await vscode.commands.executeCommand("quicktex.report");
+        await vscode.commands.executeCommand("warmtex.report");
         await sleep(1000);
     }
 };
@@ -26,7 +26,7 @@ exports.run = async () => {
 async function suite() {
     const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
     const file = (name) => path.join(root, name);
-    const ours = vscode.extensions.getExtension("xiaoxl.quicktex");
+    const ours = vscode.extensions.getExtension("xiaoxl.warmtex");
     const theirs = vscode.extensions.getExtension("quarto.quarto");
     const { document } = await vscode.window.showTextDocument(vscode.Uri.file(file("my paper.qmd")));
     await until("activated", () => ours.isActive && theirs.isActive);
@@ -42,7 +42,7 @@ async function suite() {
 
     const shown = () => ours.exports.shown()[0];
     let editor = await vscode.window.showTextDocument(document, vscode.ViewColumn.One);
-    await vscode.commands.executeCommand("quicktex.view");
+    await vscode.commands.executeCommand("warmtex.view");
     await until("our PDF window drawn", () => shown()?.drawn.length > 0);
 
     const line = (text, start) => text.split(/\r?\n/).findIndex((one) => one.startsWith(start));

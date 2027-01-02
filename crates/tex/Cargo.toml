@@ -1,6 +1,6 @@
 [package]
 name = "overglyph-tex"
-description = "LaTeX builds for this app on top of `quicktex`, independent of the UI"
+description = "LaTeX builds for this app on top of `warmtex`, independent of the UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 host = { path = "../host" }
 overglyph-core = { path = "../core" }
-quicktex = { path = "../quicktex" }
+warmtex = { path = "../warmtex" }
 
 [dev-dependencies]
 foliosync = { path = "../foliosync" }

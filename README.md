@@ -32,7 +32,7 @@ Times for a 37-page document with theorems, `hyperref` and `cleveref`, using Lua
 
 LuaLaTeX, pdfLaTeX and XeLaTeX are all supported. The price is memory: the waiting engines take about 100 MB (pdfLaTeX) to 400 MB (XeLaTeX) for this document, and are closed after ten idle minutes. You can turn the whole thing off and build with plain `latexmk`.
 
-The first build is as slow as usual, and changing the preamble means loading the packages again. The details, limits and more measurements are in the [design notes](docs/QUICKTEX.md) (in Chinese). The code is a separate crate, [`crates/quicktex`](crates/quicktex), which knows nothing about the editor.
+The first build is as slow as usual, and changing the preamble means loading the packages again. The details, limits and more measurements are in the [design notes](docs/WARMTEX.md) (in Chinese). The code is a separate crate, [`crates/warmtex`](crates/warmtex), which knows nothing about the editor.
 
 ### Quarto PDFs too
 
