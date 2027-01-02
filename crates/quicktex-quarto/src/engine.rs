@@ -16,11 +16,11 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 use std::{env, fs, thread};
 
-use host::process::{self, Cancel};
-use host::tools;
-use overglyph_tex::quicktex::{Engine, Job, Keep, Mode, Session, Why};
+use quicktex::{Engine, Job, Keep, Mode, Session, Why};
+use runner::process::{self, Cancel};
 
 use crate::cells::Record;
+use crate::tools;
 use crate::{Pending, Tool, jupyter};
 
 /// How the stand-in finds us, and the real engine.
@@ -528,7 +528,7 @@ impl Typesetter {
 /// output folder.
 pub(crate) fn job(tex: &Path, engine: Option<Engine>) -> Option<Job> {
     let out = format!(".quarto/overglyph/{}", tex.file_stem()?.to_str()?);
-    Some(Job::new(tex.to_owned(), engine).with_out(&out).with_path(host::tools::path()))
+    Some(Job::new(tex.to_owned(), engine).with_out(&out).with_path(tools::path()))
 }
 
 /// Puts a fresh copy in place. On Windows a copied file keeps its original time, so it wouldn't look newly generated.
@@ -591,7 +591,7 @@ fn link(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use overglyph_tex::log::{Level, Problem};
+    use quicktex::log::{Level, Problem};
 
     use super::*;
 

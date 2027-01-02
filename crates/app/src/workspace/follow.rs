@@ -1,8 +1,8 @@
 //! When a file is opened or switched to, the preview area shows its preview; results rendered earlier are shown
 //! directly.
 
-use overglyph_quarto::preview;
 use overglyph_tex::target;
+use quicktex_quarto::preview;
 
 use super::*;
 

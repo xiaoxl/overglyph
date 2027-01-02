@@ -13,11 +13,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use overglyph_quarto::{Later, Live};
 use quicktex::latexmk::Failure;
 use quicktex::notes::{self, note};
 use quicktex::queue::{LOOK, Next, PAUSE, Queue, Turn, Waiting, What, Work};
 use quicktex::{Job, Keep, Mode, Output, Refusal, Session, Unsaved, rc, target};
+use quicktex_quarto::{Later, Live};
 use runner::process::Cancel;
 use runner::urgency::{self, Load};
 

@@ -5,9 +5,9 @@
 use std::path::Path;
 use std::time::Instant;
 
-use host::process::Cancel;
-use overglyph_quarto::engine::Typesetter;
-use overglyph_quarto::{Live, Setup, Tool, Vars, prefer, run};
+use quicktex_quarto::engine::Typesetter;
+use quicktex_quarto::{Live, Setup, Tool, Vars, prefer, run};
+use runner::process::Cancel;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,5 +30,5 @@ fn main() {
         let what = if matches!(live, Live::Made { .. }) { "typeset".to_owned() } else { format!("{live:?}") };
         println!("{:.2} s {what}", begun.elapsed().as_secs_f32());
     }
-    println!("{}", overglyph_tex::quicktex::notes::all().join("\n"));
+    println!("{}", quicktex::notes::all().join("\n"));
 }

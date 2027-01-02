@@ -70,7 +70,7 @@ overglyph/
 │   ├── core/      文档、文件读写、编码、工作区、设置、大纲、搜索
 │   ├── math/      宏收集、公式预处理、编号与引用、RaTeX 排版、缓存
 │   ├── tex/       用哪个主文件和引擎，接到 quicktex
-│   ├── quarto/    调用 q2、项目配置、输出定位
+│   ├── quicktex-quarto/  调用 q2、项目配置、输出定位
 │   ├── foliosync/ 看 PDF 的部分：hayro 渲染、文字与链接、和 LaTeX、Quarto 源文件的对应；以后单独拿出去
 │   ├── foliosync-web/ foliosync 的 WebAssembly 接口，给 VS Code 插件的 PDF 窗口用
 │   ├── git/       运行本机的 Git，解析状态，比较两个版本

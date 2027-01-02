@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 use std::{env, fmt, fs};
 
 use foliosync::quarto::Map;
-use overglyph_quarto::engine::{self, Typesetter};
-use overglyph_quarto::{Later, Live};
 use quicktex::Keep;
+use quicktex_quarto::engine::{self, Typesetter};
+use quicktex_quarto::{Later, Live};
 use runner::process::{self, Cancel};
 use runner::urgency;
 use serde::{Deserialize, Serialize};

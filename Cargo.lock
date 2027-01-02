@@ -6088,9 +6088,9 @@ dependencies = [
  "overglyph-core",
  "overglyph-git",
  "overglyph-math",
- "overglyph-quarto",
  "overglyph-terminal",
  "overglyph-tex",
+ "quicktex-quarto",
  "ratex-font",
  "ratex-katex-fonts",
  "ratex-types",
@@ -6152,18 +6152,6 @@ dependencies = [
  "ratex-layout",
  "ratex-parser",
  "ratex-types",
-]
-
-[[package]]
-name = "overglyph-quarto"
-version = "0.1.16"
-dependencies = [
- "foliosync",
- "host",
- "overglyph-core",
- "overglyph-tex",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -6879,10 +6867,21 @@ name = "quicktex-cli"
 version = "0.1.16"
 dependencies = [
  "foliosync",
- "overglyph-quarto",
  "quicktex",
+ "quicktex-quarto",
  "runner",
  "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "quicktex-quarto"
+version = "0.1.16"
+dependencies = [
+ "foliosync",
+ "quicktex",
+ "runner",
  "serde_json",
  "tempfile",
 ]

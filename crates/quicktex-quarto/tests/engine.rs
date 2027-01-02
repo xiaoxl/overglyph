@@ -4,10 +4,10 @@ use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
-use host::process::Cancel;
-use overglyph_quarto::engine::Typesetter;
-use overglyph_quarto::{Output, Setup, Tool, Vars, prefer, run};
-use overglyph_tex::quicktex::Why;
+use quicktex::Why;
+use quicktex_quarto::engine::Typesetter;
+use quicktex_quarto::{Output, Setup, Tool, Vars, prefer, run};
+use runner::process::Cancel;
 
 fn has(program: &str) -> bool {
     let found = std::process::Command::new(program).arg("--version").output().is_ok();
@@ -50,7 +50,7 @@ fn quarto_uses_the_waiting_engine() {
     let output = render(&file, Some(&mut typesetter));
     assert!(output.ok, "{:?}", output.problems);
     assert!(output.sync.is_some(), "对应关系");
-    eprintln!("{}", overglyph_tex::quicktex::notes::all().join("\n"));
+    eprintln!("{}", quicktex::notes::all().join("\n"));
     assert_eq!(typesetter.why, Some(Why::First));
     typesetter.settle();
 
@@ -132,7 +132,7 @@ fn code_runs_once(lang: &str, [figure, hidden, table, output, shown]: [&str; 5])
         let unsaved = fs::read_to_string(&file).unwrap().replace("Other *words*", "Unsaved *words*");
         let pdf = file.with_extension("pdf");
         let live = typesetter.live(&file, "pdf", &unsaved, &pdf, &Vars::new(), &Cancel::default());
-        assert!(matches!(live, overglyph_quarto::Live::Later(overglyph_quarto::Later::Save)), "{live:?}");
+        assert!(matches!(live, quicktex_quarto::Live::Later(quicktex_quarto::Later::Save)), "{live:?}");
         return;
     }
     assert!(ours.reused, "改文字不用运行代码");
@@ -146,12 +146,12 @@ fn code_runs_once(lang: &str, [figure, hidden, table, output, shown]: [&str; 5])
     let begun = Instant::now();
     let live = typesetter.live(&file, "pdf", &unsaved, &pdf, &Vars::new(), &Cancel::default());
     eprintln!("{lang} 没存盘 {:.2} 秒", begun.elapsed().as_secs_f32());
-    assert!(matches!(live, overglyph_quarto::Live::Made { .. }), "{live:?} {}", notes());
+    assert!(matches!(live, quicktex_quarto::Live::Made { .. }), "{live:?} {}", notes());
     let found = text(&pdf);
     assert!(found.is_empty() || found.contains("Unsaved words") && found.contains("42"), "{found}");
     let live =
         typesetter.live(&file, "pdf", &unsaved.replace("40 + 2", "40 + 3"), &pdf, &Vars::new(), &Cancel::default());
-    assert!(matches!(live, overglyph_quarto::Live::Later(overglyph_quarto::Later::Save)), "代码改了");
+    assert!(matches!(live, quicktex_quarto::Live::Later(quicktex_quarto::Later::Save)), "代码改了");
 
     // The code was changed
     let changed = output.replace("bold", "other");
@@ -247,7 +247,7 @@ fn quarto_1_typesets_unsaved_text() {
 }
 
 fn write_unsaved(tool: Tool) {
-    use overglyph_quarto::{Later, Live};
+    use quicktex_quarto::{Later, Live};
     let dir = tempfile::tempdir().unwrap();
     let mut typesetter =
         Typesetter::new(Path::new(env!("CARGO_BIN_EXE_quarto-tex-stand-in")), &dir.path().join("cache")).unwrap();
@@ -332,5 +332,5 @@ fn write_unsaved(tool: Tool) {
 }
 
 fn notes() -> String {
-    overglyph_tex::quicktex::notes::all().join("\n")
+    quicktex::notes::all().join("\n")
 }

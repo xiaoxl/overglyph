@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use host::process::Cancel;
-use overglyph_quarto as quarto;
 use overglyph_terminal::environment::{Chosen, Environment, Sort};
 use overglyph_terminal::program::{self, Kind, Program, Wanted};
+use quicktex_quarto as quarto;
 
 fn wanted(name: &str) -> bool {
     std::env::var("OVERGLYPH_ENVIRONMENTS").is_ok_and(|all| all.split(',').any(|other| other == name))

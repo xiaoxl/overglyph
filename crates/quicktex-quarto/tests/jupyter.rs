@@ -5,8 +5,8 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::time::Instant;
 
-use host::process::Cancel;
-use overglyph_quarto::{Setup, Tool, Vars, jupyter, run};
+use quicktex_quarto::{Setup, Tool, Vars, jupyter, run};
+use runner::process::Cancel;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_quarto-tex-stand-in");
 

@@ -31,7 +31,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 overglyph-core = { path = "../core" }
 overglyph-git = { path = "../git" }
 overglyph-math = { path = "../math" }
-overglyph-quarto = { path = "../quarto" }
+quicktex-quarto = { path = "../quicktex-quarto" }
 overglyph-tex = { path = "../tex" }
 foliosync = { path = "../foliosync" }
 overglyph-terminal = { path = "../terminal" }

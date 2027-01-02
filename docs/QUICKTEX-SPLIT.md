@@ -153,7 +153,7 @@ Overglyph 也用同一个调度层，所以两边行为一致。
 
 **边界**：从“已经有了一份 PDF”开始，到“告诉你画面、文字和位置”为止。一个功能两边都用得上、又不需要知道界面长什么样，才放进来。
 
-- 不归它：怎么生成 PDF（`quicktex` 和 `crates/quarto`）；滚动、缩放、按键、颜色和窗口（各自的界面）；Quarto 的网页预览，只有 `{{< include >}}` 的行号对应是两种预览共用的。
+- 不归它：怎么生成 PDF（`quicktex` 和 `crates/quicktex-quarto`）；滚动、缩放、按键、颜色和窗口（各自的界面）；Quarto 的网页预览，只有 `{{< include >}}` 的行号对应是两种预览共用的。
 - 还没定：页面怎么排、放大时只画看得见的那一块，现在在 Overglyph 的 `preview.rs` 里。做 VS Code 的窗口时如果也用得上，再搬进来。
 
 搬的时候比过（Linux，58 页的手册，交替各 5 次，全部画完的中位数）：之前 602 毫秒，之后 492 毫秒，差别是机器抖动，没有变慢；SyncTeX 也没有变慢。
@@ -194,7 +194,8 @@ Overglyph 也用同一个调度层，所以两边行为一致。
 3. 排好以后，在 `.quarto/overglyph/文件名/` 里留一份 PDF、SyncTeX 和 `.lines.json`（中间 `.tex` 的每一行来自哪个文件的哪一行）。我们的 PDF 窗口读这三个，跳转和高亮就落在 `.qmd` 和它引入的文件上。正在渲染哪个文件，Quarto 放在环境变量 `QUARTO_DOCUMENT_FILE` 里。
 
 - **不是 Quarto 启动的引擎不接手**：用户自己在终端里运行 `pdflatex`、`latexmk` 和以前一样。排版有错、有不认识的参数、插件不在，也都交给真的引擎，所以 Quarto 的错误说明和自动装宏包照旧。
-- 排版用的是 `crates/quarto` 里的 `Typesetter`，和 Overglyph 同一份。
+- 排版用的是 `crates/quicktex-quarto` 里的 `Typesetter`，和 Overglyph 同一份。
+- **`quicktex-quarto` 管所有和 Quarto 有关的事**：PDF 加速、边写边更新、网页预览、代码运行，不再细分。它在 `quicktex` 上面，把 `.qmd` 变成 `.tex` 再交下去；只依赖 `quicktex`、`foliosync`、`runner`，不依赖 Overglyph。用户选定的程序在哪里，由 Overglyph 启动时用 `tools::look_in` 告诉它；没人告诉就按 `PATH` 找。
 - 已经开着的终端不受影响，要新开一个。管道的名字记在工作区里，重开 VS Code 后不变。
 - Quarto 自己装的 TinyTeX 它会直接用，不看 `PATH`，这时不能加速，也没有跳转。
 

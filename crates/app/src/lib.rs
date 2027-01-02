@@ -67,6 +67,11 @@ pub fn set_language(lang: Lang) {
 
 /// Sets up commands, syntaxes, themes and shared state. Call it after `gpui_kit::init`.
 pub fn init(session: Session, cx: &mut App) {
+    // The same programs as everywhere else
+    quicktex_quarto::tools::look_in(quicktex_quarto::tools::Places {
+        path: host::tools::path,
+        latexmk: || host::tools::place(host::tools::Tool::Latexmk),
+    });
     syntax::register();
     syntax::register_pairs(cx);
     cx.set_global(session);

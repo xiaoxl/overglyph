@@ -4,12 +4,12 @@ use std::time::{Instant, SystemTime};
 
 use foliosync::synctex::SyncTex;
 use overglyph_core::language::Language;
-use overglyph_quarto::engine::Typesetter;
-use overglyph_quarto::{self as quarto, Later, Live};
 use overglyph_tex::log::Problem;
 use overglyph_tex::quicktex::notes::note;
 use overglyph_tex::quicktex::queue::{Next, PAUSE, Work};
 use overglyph_tex::quicktex::{self, Mode, Refusal, Unsaved, Why};
+use quicktex_quarto::engine::Typesetter;
+use quicktex_quarto::{self as quarto, Later, Live};
 
 use super::*;
 

@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 foliosync = { path = "../foliosync" }
-overglyph-quarto = { path = "../quarto" }
+quicktex-quarto = { path = "../quicktex-quarto" }
 quicktex = { path = "../quicktex" }
 runner = { path = "../runner" }
 serde = { version = "1", features = ["derive"] }

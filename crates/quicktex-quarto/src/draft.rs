@@ -17,10 +17,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use foliosync::synctex::{Origin, SyncTex};
-use host::process::Cancel;
-use overglyph_tex::log::{Level, Problem};
-use overglyph_tex::quicktex::notes::note;
-use overglyph_tex::quicktex::{Engine, Held, Session, Unsaved};
+use quicktex::log::{Level, Problem};
+use quicktex::notes::note;
+use quicktex::{Engine, Held, Session, Unsaved};
+use runner::process::Cancel;
 
 use crate::cells::{self, Draft, Record};
 use crate::{Failure, Hook, Order, Tool, Typesetter, Vars, engine, pdf, prefer, preferred, project, render};

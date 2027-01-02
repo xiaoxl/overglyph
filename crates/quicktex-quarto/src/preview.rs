@@ -5,9 +5,9 @@ pub use foliosync::quarto::project;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use host::process::{self, Cancel};
-use host::tools;
+use runner::process::{self, Cancel};
 
+use crate::tools;
 use crate::{Failure, Tool, Vars, io_failure, plain, preferred, programs};
 
 /// Formats that aren't web pages; the preview has to make a new file every time.

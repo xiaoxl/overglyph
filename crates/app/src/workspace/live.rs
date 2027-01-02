@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use foliosync::quarto::parts::{Parts, Sample};
 use overglyph_core::language::Language;
-use overglyph_quarto::preview::{self, Preview};
-use overglyph_quarto::{Failure, Tool};
+use quicktex_quarto::preview::{self, Preview};
+use quicktex_quarto::{Failure, Tool};
 
 use super::*;
 
@@ -151,7 +151,7 @@ impl Workspace {
     }
 
     fn live_ended(&mut self, ended: Result<String, Failure>, window: &mut Window, cx: &mut Context<Self>) {
-        let no_jupyter = matches!(&ended, Ok(said) if overglyph_quarto::needs_jupyter(said));
+        let no_jupyter = matches!(&ended, Ok(said) if quicktex_quarto::needs_jupyter(said));
         if no_jupyter && self.found.environment.missing.is_empty() {
             self.offer_jupyter(window, cx);
         }
@@ -160,7 +160,7 @@ impl Workspace {
             Err(Failure::Cancelled | Failure::Overwrites(_)) => return,
             Err(Failure::NoQuarto) => {
                 let vars = self.quarto_vars(Path::new(""), cx);
-                options::no_quarto(overglyph_quarto::preferred(&vars))
+                options::no_quarto(quicktex_quarto::preferred(&vars))
             }
             Err(Failure::Io(e)) => fill(t(Msg::NoticeLiveEnded), &[("error", &e)]),
             Ok(said) => fill(t(Msg::NoticeLiveEnded), &[("error", &said)]),

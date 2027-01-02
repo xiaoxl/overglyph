@@ -103,7 +103,7 @@ drop(session);                                               // 结束等着的�
 `build` 每次都是新的程序，等着的引擎要另有程序看着。第一版的 `build` 不留引擎，只求结果正确；要快就用 `watch` 或 `serve`。
 
 ## 6. Quarto
-不改 Quarto。VS Code 插件也用这个办法，只是替身改为问插件，见 QUICKTEX-SPLIT.md 第 9 节。它做 PDF 时在文档的文件夹里按名字启动 `lualatex`，我们就在 `PATH` 最前面放一个同名的替身（`crates/quarto/src/engine.rs`）：
+不改 Quarto。VS Code 插件也用这个办法，只是替身改为问插件，见 QUICKTEX-SPLIT.md 第 9 节。它做 PDF 时在文档的文件夹里按名字启动 `lualatex`，我们就在 `PATH` 最前面放一个同名的替身（`crates/quicktex-quarto/src/engine.rs`）：
 
 1. 替身其实是 Overglyph 自己换了个名字启动。它把文件夹、文件名和参数告诉正在运行的 Overglyph，走本机回环连接，带随机口令。
 2. Overglyph 用 `Session` 编译，把 PDF、日志和 SyncTeX 放到 `.tex` 旁边，替身返回成功。
@@ -118,7 +118,7 @@ drop(session);                                               // 结束等着的�
 云端实测（q2 2.0.56，改几个字再渲染）：一段话的文档 3.3 秒变成 0.4 秒；`demo/quarto.qmd` 4.3 秒变成 0.9 秒。Quarto 1.11.10 做一段话的文档，4.7 秒变成 1.9 秒。第一次、改了设置以后，和以前一样慢。
 
 ### 没存盘的也排出来
-`crates/quarto/src/draft.rs`。停下 0.3 秒，就把编辑器里的样子做成 PDF：
+`crates/quicktex-quarto/src/draft.rs`。停下 0.3 秒，就把编辑器里的样子做成 PDF：
 
 1. 运行 q2，读的还是磁盘上的文档。它刚读完时，过滤器用 `pandoc.read` 读编辑器里的文字，换掉正文、标题、作者、摘要。文档不用另存一份，图片、参考文献和项目设置都照旧。
 2. 代码的输出用上面的记录。代码块要用磁盘上那份的结构，因为 q2 在过滤器之前就把有标签的包成了图和表。
@@ -130,7 +130,7 @@ drop(session);                                               // 结束等着的�
 - 代码、格式设置、参考文献的文件名改了，要存盘才更新。
 - q2 每次写定理声明的次序都不一样，会让导言区像是改过，等着的引擎就白等了。`steady` 把它们排成固定的次序。
 - Quarto 1 也一样，过滤器是 `quarto1.lua`：用它自己的 `readqmd` 读编辑器里的文字，换掉正文、标题、副标题和摘要（作者和日期在这以前就处理过了，改了要存盘）。一次约 0.9 秒。只限没有代码的文档，因为它不运行代码也会启动 R，过滤器又分不清哪些是代码的输出。Pandoc 不把没封口的 `$` 当错误，所以先自己看一遍，没封口就留着上一份。
-- 测量：`cargo run -p overglyph-quarto --example live`。云端三页带图的文档约 0.9 秒，改标题约 2.7 秒（要重新读导言区）。
+- 测量：`cargo run -p quicktex-quarto --example live`。云端三页带图的文档约 0.9 秒，改标题约 2.7 秒（要重新读导言区）。
 
 ### 只用本机的 TeX Live
 两代 Quarto 都先用它自己装的 TinyTeX，不管 `PATH` 里有什么，宏包和版本就会和编译 LaTeX 时不一样。
@@ -141,7 +141,7 @@ drop(session);                                               // 结束等着的�
 - 在终端里自己运行 Quarto 时不经过我们，要在 `_quarto.yml` 里写 `latex-tinytex: false`。
 
 ### 代码没有改，就不再运行
-q2 的 `freeze`、`--cache` 现在不起作用，每次都从头运行。`crates/quarto/src/cells.rs` 补上这一块，只用公开的功能：过滤器和 `--no-execute`。
+q2 的 `freeze`、`--cache` 现在不起作用，每次都从头运行。`crates/quicktex-quarto/src/cells.rs` 补上这一块，只用公开的功能：过滤器和 `--no-execute`。
 
 1. 真正运行时，用一个 `at: pre-ast` 的过滤器导出刚运行完代码的结构。用户自己的过滤器照常使用。
 2. 结果显示以后，再不运行代码导出一次（约 0.1 秒），两份对齐，多出来的就是每段代码的输出；行内代码也一样。
@@ -230,5 +230,5 @@ Windows（GitHub 的机器），同一份长文，LuaLaTeX：`latexmk` 2.75 秒�
 
 - q2 2.0.56 有 `--execute-daemon`，但是加了没有变快。
 - Python 提前载入好 ipykernel 等着，没有变快：载入只要 0.25 秒。
-- q2 先运行 `jupyter --version` 只为看装没装。在 `PATH` 前面放一个同名的程序，拿记住的回答顶替，2.2 → 0.9 秒，网页一字不差，不用留任何程序等着。**已经做了**（`crates/quarto/src/jupyter.rs`）：替身核对真的 `jupyter`、它的文件夹和 `site-packages` 的时间，变了就重新问；失败不记；找不到 Jupyter 时把记录删掉。只用于 q2，渲染和网页预览都用。
+- q2 先运行 `jupyter --version` 只为看装没装。在 `PATH` 前面放一个同名的程序，拿记住的回答顶替，2.2 → 0.9 秒，网页一字不差，不用留任何程序等着。**已经做了**（`crates/quicktex-quarto/src/jupyter.rs`）：替身核对真的 `jupyter`、它的文件夹和 `site-packages` 的时间，变了就重新问；失败不记；找不到 Jupyter 时把记录删掉。只用于 q2，渲染和网页预览都用。
 - 所以 R 和 Python 都不留着等。

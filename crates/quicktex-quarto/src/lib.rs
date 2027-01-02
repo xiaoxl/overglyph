@@ -6,6 +6,7 @@ pub mod engine;
 pub mod jupyter;
 pub mod pdf;
 pub mod preview;
+pub mod tools;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -19,10 +20,9 @@ pub use draft::{Later, Live};
 use engine::Typesetter;
 use foliosync::quarto::project;
 use foliosync::synctex::SyncTex;
-use host::process::{self, Cancel};
-use host::tools;
-use overglyph_tex::log::{Level, Problem};
-use overglyph_tex::quicktex::notes::note;
+use quicktex::log::{Level, Problem};
+use quicktex::notes::note;
+use runner::process::{self, Cancel};
 use serde_json::Value;
 
 /// Formats the result may have, looked for in this order.
@@ -384,10 +384,10 @@ fn unsupported(console: &str) -> bool {
 /// says which to use, leave that alone.
 fn prefers_tinytex(input: &Path) -> bool {
     let engine = || engine::find("lualatex", &tools::path().or_else(|| std::env::var_os("PATH"))?);
-    let Some(tex) = tools::place(tools::Tool::Latexmk).or_else(engine) else { return true };
+    let Some(tex) = tools::latexmk().or_else(engine) else { return true };
     let config = project(input).map(|(_, config)| config);
     let mut texts = [Some(input.to_owned()), config].into_iter().flatten().map(std::fs::read_to_string);
-    tools::is_tinytex(&tex) || texts.any(|text| text.is_ok_and(|text| text.contains("latex-tinytex:")))
+    runner::is_tinytex(&tex) || texts.any(|text| text.is_ok_and(|text| text.contains("latex-tinytex:")))
 }
 
 /// What the program is called; if an earlier name isn't found, the next is tried.
@@ -500,7 +500,7 @@ fn plain(text: &str) -> String {
 /// Where the generated file is. Quarto 1 says so; q2 only names the output folder, and only in projects.
 fn find_result(input: &Path, to: Option<&str>, folder: &Path, console: &str, started: SystemTime) -> Option<PathBuf> {
     let said = console.lines().rev().find_map(|l| l.trim().strip_prefix("Output created: "));
-    if let Some(path) = said.map(|name| overglyph_tex::tidy(folder, name)).filter(|path| path.is_file()) {
+    if let Some(path) = said.map(|name| quicktex::tidy(folder, name)).filter(|path| path.is_file()) {
         return Some(path);
     }
     let root =
@@ -549,7 +549,7 @@ fn parse(console: &str, folder: &Path) -> Vec<Problem> {
             let mut parts = place.rsplitn(3, ':');
             let (_, number, path) = (parts.next(), parts.next(), parts.next());
             last.line = number.and_then(|n| n.parse().ok());
-            last.file = path.map(|path| overglyph_tex::tidy(folder, path));
+            last.file = path.map(|path| quicktex::tidy(folder, path));
         } else if let Some((_, why)) = line.split_once("╰─") {
             last.message = format!("{}: {}", last.message, why.trim_start_matches('─').trim());
         } else if line.starts_with("───") || line.trim().is_empty() {
