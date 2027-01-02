@@ -11,4 +11,4 @@ pub mod render;
 pub mod search;
 pub mod settings;
 
-pub use warmtex_editing::{complete, language, outline};
+pub use warmtex_editing::{complete, language, outline, run};

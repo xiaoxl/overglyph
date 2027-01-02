@@ -18,6 +18,7 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{Config, TermMode, viewport_to_point};
 use alacritty_terminal::tty::{self, Options, Shell};
 use alacritty_terminal::vte::ansi::{NamedColor, Rgb};
+use consoles::send;
 
 use crate::keys::{self, Mods};
 use crate::program::{Kind, Program};
@@ -282,7 +283,7 @@ impl Terminal {
 
     /// Pastes text.
     pub fn paste(&self, text: &str) {
-        self.input(keys::paste(text, self.mode().contains(TermMode::BRACKETED_PASTE)));
+        self.input(send::paste(text, self.mode().contains(TermMode::BRACKETED_PASTE)));
     }
 
     /// Scrolls up or down; positive is up. Full-screen programs scroll by themselves.
@@ -355,7 +356,7 @@ impl Terminal {
         self.waiting.sent &= ready && !quiet;
         let can = if self.waiting.pastes { ready && !self.waiting.sent } else { quiet };
         if can && let Some(code) = self.waiting.code.pop_front() {
-            self.input(sent(self.kind, &code, ready));
+            self.input(send::run(self.kind, &code, ready));
             self.waiting.sent = true;
         }
         !self.waiting.code.is_empty()
@@ -364,28 +365,4 @@ impl Terminal {
 
 fn side(right: bool) -> Direction {
     if right { Direction::Right } else { Direction::Left }
-}
-
-/// The bytes to send to the program, ending with what makes it run the code.
-fn sent(kind: Kind, code: &str, ready: bool) -> Vec<u8> {
-    let lines = code.contains('\n');
-    if ready {
-        let mut out = keys::paste(code, true);
-        // With several lines in IPython, Enter only inserts a new line; Esc followed by Enter always runs. Other
-        // Pythons finish with a blank line
-        out.extend_from_slice(if lines && kind == Kind::Python { b"\x1b\r" } else { b"\r" });
-        return out;
-    }
-    if lines && kind == Kind::Python {
-        // Sent line by line, a blank line inside a function would end it early
-        let quoted: String = code.chars().flat_map(|c| if c == '\n' { vec!['\\', 'n'] } else { escaped(c) }).collect();
-        return format!("exec(compile(\"{quoted}\", \"<editor>\", \"exec\"))\r").into_bytes();
-    }
-    let mut out = keys::paste(code, false);
-    out.push(b'\r');
-    out
-}
-
-fn escaped(c: char) -> Vec<char> {
-    if matches!(c, '"' | '\\') { vec!['\\', c] } else { vec![c] }
 }

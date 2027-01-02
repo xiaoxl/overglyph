@@ -17,7 +17,6 @@ pub mod picture;
 pub mod plots;
 pub mod preview;
 pub mod problems;
-pub mod run;
 mod script;
 pub mod session;
 pub mod settings;
@@ -72,6 +71,7 @@ pub fn init(session: Session, cx: &mut App) {
         path: host::tools::path,
         latexmk: || host::tools::place(host::tools::Tool::Latexmk),
     });
+    overglyph_terminal::tools::use_everywhere();
     syntax::register();
     syntax::register_pairs(cx);
     cx.set_global(session);
