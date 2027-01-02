@@ -302,7 +302,7 @@ Markdown 里的 `tikzpicture` 还没有做。LaTeX 文档里的已有（`warmtex
 - 点链接跳到别的页以后，工具栏上有返回按钮。外部链接只打开 http、https 和 mailto
 - 搜索不分大小写，跨行也能找到。没有对应文字的字形（部分公式符号）搜不到
 - 把文件读入内存再打开，不锁定磁盘上的 PDF，避免 Windows 上编译失败
-- 重新编译或关闭文件时，连同 `hayro` 的缓存一起释放：它目前不能单独清空
+- 重新编译或关闭文件时，连同 `hayro` 的缓存一起释放：它目前不能单独清空。解码后的图片例外：下一版 PDF 接着用，整个程序最多留 48 MB，没有打开的 PDF 时放掉（`foliosync` 负责）
 - 重新编译后保持页码、位置和缩放；新文档可以显示后再替换旧画面，避免闪白
 - 编译失败时保留上一版 PDF，并标明不是最新
 
@@ -655,7 +655,7 @@ Git 的提交、推送、拉取、对比、历史和分支已有。终端、运�
 | 终端 | `alacritty_terminal` | 0.26.0 | Apache-2.0 |
 | R 语法 | `tree-sitter-r` | 1.3 | MIT |
 | 比较两个版本 | `similar` | 2.7 | Apache-2.0 |
-| PDF | `hayro` | 0.10.0 | MIT 或 Apache-2.0 |
+| PDF | `hayro`（画的那一层是 `warmtex` 里加了图片缓存的副本） | 0.10.0 | MIT 或 Apache-2.0 |
 | SyncTeX 解压 | `flate2` | 1.1 | MIT 或 Apache-2.0 |
 | 升级时解压 | `zip` | 8 | MIT |
 | 缩小图片 | `fast_image_resize` | 6 | MIT 或 Apache-2.0 |
