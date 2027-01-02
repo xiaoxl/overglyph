@@ -210,6 +210,12 @@ struct Plan {
     taking: usize,
 }
 
+impl Wanted {
+    fn tex(&self) -> Option<PathBuf> {
+        Some(self.folder.join(self.args.iter().find(|arg| !arg.starts_with('-'))?))
+    }
+}
+
 /// Something was typeset.
 pub struct Done {
     tex: PathBuf,
@@ -223,13 +229,16 @@ pub struct Done {
 }
 
 impl Documents {
-    /// Typesets what Quarto wants, unless only the real engine can.
-    pub fn typeset(&self, wanted: &Wanted, keep: Keep) -> Option<Done> {
+    /// Typesets what Quarto wants, unless only the real engine can. `written` is from [`comes`](Self::comes).
+    pub fn typeset(&self, wanted: &Wanted, written: Option<&[u8]>, keep: Keep) -> Option<Done> {
         // Quarto and the user are waiting
         let _hurry = urgency::hurry();
-        let file = wanted.args.iter().find(|arg| !arg.starts_with('-'))?;
-        let (tex, path) = (wanted.folder.join(file), wanted.path.clone());
+        let (tex, path) = (wanted.tex()?, wanted.path.clone());
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        // What was typeset while typing has ended now, and may have cleaned up in the same place
+        if let Some(written) = written.filter(|written| fs::read(&tex).ok().as_deref() != Some(written)) {
+            fs::write(&tex, written).ok()?;
+        }
         let old = known.iter().position(|known| known.tex == tex && known.path == path).map(|at| known.remove(at));
         let mut typesetter =
             old.map_or_else(|| Typesetter::outside(wanted.path.clone().into()), |known| known.typesetter);
@@ -252,12 +261,14 @@ impl Documents {
         self.plan.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Quarto has come. What it does goes first; call [`went`](Self::went) afterwards.
-    pub fn comes(&self) {
+    /// Quarto has come. What it does goes first; call [`went`](Self::went) afterwards. Returns what it wants typeset.
+    pub fn comes(&self, wanted: &Wanted) -> Option<Vec<u8>> {
+        let written = wanted.tex().and_then(|tex| fs::read(tex).ok());
         let mut plan = self.plan();
         plan.live.cancel();
         plan.alone = false;
         plan.taking += 1;
+        written
     }
 
     pub fn went(&self) {

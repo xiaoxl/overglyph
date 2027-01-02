@@ -5,6 +5,8 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -176,6 +178,8 @@ fn what_is_typed_is_typeset_between_renders() {
         }
     });
     let other = input.clone();
+    let refused = Arc::new(AtomicUsize::new(0));
+    let no = refused.clone();
     thread::spawn(move || {
         for (id, stream) in listener.incoming().map_while(Result::ok).enumerate() {
             let mut line = String::new();
@@ -185,6 +189,7 @@ fn what_is_typed_is_typeset_between_renders() {
             let Some(input) = &mut *other.lock().unwrap() else { return };
             writeln!(input, "{}", json!({ "typeset": wanted })).unwrap();
             let done = answers.recv().unwrap()["done"] == true;
+            no.fetch_add(usize::from(!done), Relaxed);
             writeln!(&stream, "{}", if done { "done" } else { "no" }).unwrap();
         }
     });
@@ -247,6 +252,21 @@ fn what_is_typed_is_typeset_between_renders() {
     render("Half $x$");
     assert_eq!(next("result")["ok"], true);
     next("idle");
+
+    // Rendering while what was typed is being converted
+    for (i, wait) in [100, 400, 700, 1000].into_iter().enumerate() {
+        typed(&format!("Typed again {i}."));
+        next("started");
+        thread::sleep(Duration::from_millis(wait));
+        refused.store(0, Relaxed);
+        say(&json!({"saved": {"path": file, "root": folder, "auto": true}}));
+        render(&format!("Typed again {i}."));
+        assert_eq!(refused.load(Relaxed), 0, "after {wait} ms");
+        say(&json!({"stop": {}}));
+        thread::sleep(Duration::from_millis(500));
+        while events.try_recv().is_ok() {}
+        assert!(!folder.join("my-talk.tex").exists(), "after {wait} ms");
+    }
 
     *input.lock().unwrap() = None;
     assert!(serve.wait().unwrap().success());
