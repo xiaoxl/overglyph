@@ -1,0 +1,132 @@
+//! The stand-ins Quarto starts in place of the engines. Plays the part of Quarto and of the editor.
+#![cfg(unix)]
+
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+
+use serde_json::{Value, json};
+
+const QUICKTEX: &str = env!("CARGO_BIN_EXE_quicktex");
+
+fn has(program: &str) -> bool {
+    Command::new(program).arg("--version").output().is_ok()
+}
+
+fn stand_ins(cache: &Path) -> PathBuf {
+    let output = Command::new(QUICKTEX).arg("stand-ins").arg(cache).output().unwrap();
+    assert!(output.status.success());
+    PathBuf::from(String::from_utf8(output.stdout).unwrap().trim_end())
+}
+
+/// Starts `pdflatex` the way Quarto does, in a terminal of the editor.
+fn start(folder: &Path, stand_ins: &Path, pipe: &Path, quarto: bool, args: &[&str]) -> Child {
+    let path = std::env::split_paths(&std::env::var_os("PATH").unwrap()).collect::<Vec<_>>();
+    let path = std::env::join_paths([stand_ins.to_owned()].into_iter().chain(path)).unwrap();
+    let mut command = Command::new(stand_ins.join("pdflatex"));
+    command.args(args).current_dir(folder).env("PATH", path).stdout(Stdio::piped());
+    command.env("QUICKTEX_STAND_IN", format!("{}|{}", pipe.display(), stand_ins.display()));
+    command.env_remove("QUARTO_SHARE_PATH").env_remove("QUARTO_BIN_PATH");
+    if quarto {
+        command.env("QUARTO_SHARE_PATH", "/x").env("QUARTO_DOCUMENT_PATH", folder).env("QUARTO_DOCUMENT_FILE", "a.qmd");
+    }
+    command.spawn().unwrap()
+}
+
+fn first_line(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).lines().next().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn others_get_the_real_engine() {
+    if !has("pdflatex") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let ours = stand_ins(&dir.path().join("cache"));
+    assert_eq!(ours, stand_ins(&dir.path().join("cache")));
+    let pipe = dir.path().join("pipe");
+    let real = first_line(&Command::new("pdflatex").arg("--version").output().unwrap());
+    // Nobody listens
+    for quarto in [true, false] {
+        let output = start(dir.path(), &ours, &pipe, quarto, &["--version"]).wait_with_output().unwrap();
+        assert_eq!(first_line(&output), real);
+    }
+    // The editor is there, but the user started it
+    let listener = UnixListener::bind(&pipe).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let output = start(dir.path(), &ours, &pipe, false, &["--version"]).wait_with_output().unwrap();
+    assert_eq!(first_line(&output), real);
+    assert!(listener.accept().is_err(), "not asked");
+    // The editor says no
+    listener.set_nonblocking(false).unwrap();
+    let child = start(dir.path(), &ours, &pipe, true, &["--version"]);
+    let mut stream = listener.accept().unwrap().0;
+    BufReader::new(&stream).read_line(&mut String::new()).unwrap();
+    writeln!(stream, "no").unwrap();
+    assert_eq!(first_line(&child.wait_with_output().unwrap()), real);
+}
+
+#[test]
+fn quarto_uses_what_stands_by() {
+    if !has("latexmk") || !has("pdflatex") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // The stand-in reports the real place
+    let folder = dir.path().canonicalize().unwrap();
+    let ours = stand_ins(&folder.join("cache"));
+    let pipe = folder.join("pipe");
+    let listener = UnixListener::bind(&pipe).unwrap();
+    let mut serve = Command::new(QUICKTEX);
+    let mut serve = serve.arg("serve").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut events = BufReader::new(serve.stdout.take().unwrap()).lines();
+    let mut render = |words: &str, passes: usize| {
+        let tex = format!("\\documentclass{{article}}\n\\begin{{document}}\n{words}\n\\end{{document}}\n");
+        std::fs::write(folder.join("a.qmd"), format!("---\ntitle: One\n---\n\n\n{words}\n")).unwrap();
+        std::fs::write(folder.join("a.tex"), tex).unwrap();
+        let mut answers = vec![];
+        for id in 0..passes {
+            let args = ["-interaction=batchmode", "-halt-on-error", "a.tex"];
+            let child = start(&folder, &ours, &pipe, true, &args);
+            let mut stream = listener.accept().unwrap().0;
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let mut wanted: Value = serde_json::from_str(&line).unwrap();
+            wanted["id"] = json!(id);
+            writeln!(serve.stdin.as_ref().unwrap(), "{}", json!({ "typeset": wanted })).unwrap();
+            let answer = events.by_ref().map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+            let answer = answer.into_iter().find(|event| event["event"] == "typeset").unwrap();
+            writeln!(stream, "{}", if answer["done"] == true { "done" } else { "no" }).unwrap();
+            answers.push((answer, child.wait_with_output().unwrap().status.success()));
+        }
+        answers
+    };
+
+    let all = render("First words.", 2);
+    for (i, (answer, ok)) in all.iter().enumerate() {
+        assert_eq!((answer["id"].as_u64(), answer["done"] == true, *ok), (Some(i as u64), true, true), "{answer}");
+        assert_eq!(answer["again"], i == 1);
+    }
+    let answer = &all[0].0;
+    assert_eq!((&answer["document"], &answer["why"]), (&json!(folder.join("a.qmd")), &json!("first")));
+    let pdf = PathBuf::from(answer["pdf"].as_str().unwrap());
+    assert!(std::fs::read(folder.join("a.pdf")).unwrap() == std::fs::read(&pdf).unwrap());
+    assert!(pdf.with_extension("synctex.gz").is_file() && !folder.join("a.synctex.gz").exists());
+    let lines: Value = serde_json::from_slice(&std::fs::read(pdf.with_extension("lines.json")).unwrap()).unwrap();
+    assert_eq!(lines["files"], json!([folder.join("a.qmd")]));
+    assert_eq!(lines["exact"].as_array().unwrap()[..3], [json!(3), json!(0), json!(6)]);
+
+    let (answer, ok) = render("Other words.", 1).pop().unwrap();
+    assert!(ok && answer["done"] == true && answer["why"].is_null(), "the one that stands by did it: {answer}");
+    // Quarto has to see what the real engine says about an error
+    let (answer, ok) = render("\\oops", 1).pop().unwrap();
+    assert!(!ok && answer["done"] == false, "{answer}");
+    assert!(std::fs::read_to_string(folder.join("a.log")).unwrap().contains("Undefined control sequence"));
+    let (answer, ok) = render("Fine again.", 1).pop().unwrap();
+    assert!(ok && answer["done"] == true, "{answer}");
+
+    drop(serve.stdin.take());
+    assert!(serve.wait().unwrap().success());
+}

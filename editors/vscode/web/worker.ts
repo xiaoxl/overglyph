@@ -8,6 +8,7 @@ interface Preview {
     find(page: number, query: string): { areas: Float32Array; counts: Uint32Array; free(): void };
     outline(): { titles: string[]; levels: Uint8Array; pages: Uint32Array; tops: Float32Array; free(): void };
     read_sync(data: Uint8Array): string[];
+    redirect(tex: number, files: string[], exact: Uint32Array, near: Uint32Array): string[];
     lines(files: Uint32Array, from: number, to: number): Float32Array;
     writing(files: Uint32Array, line: number, part: number): Float32Array;
     nearest(files: Uint32Array, line: number): Float32Array;
@@ -62,6 +63,8 @@ const calls = {
             titles.map((title, i) => ({ title, level: levels[i]!, page: pages[i]!, y: tops[i]! })),
         ),
     readSync: (data: Uint8Array) => preview.read_sync(data),
+    redirect: (tex: number, files: string[], exact: number[], near: number[]) =>
+        preview.redirect(tex, files, Uint32Array.from(exact), Uint32Array.from(near)),
     lines: (files: number[], from: number, to: number) => [...preview.lines(Uint32Array.from(files), from, to)],
     writing: (files: number[], line: number, part: number) => [...preview.writing(Uint32Array.from(files), line, part)],
     nearest: (files: number[], line: number) => [...preview.nearest(Uint32Array.from(files), line)],

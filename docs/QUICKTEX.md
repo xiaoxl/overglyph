@@ -103,7 +103,7 @@ drop(session);                                               // 结束等着的�
 `build` 每次都是新的程序，等着的引擎要另有程序看着。第一版的 `build` 不留引擎，只求结果正确；要快就用 `watch` 或 `serve`。
 
 ## 6. Quarto
-不改 Quarto。它做 PDF 时在文档的文件夹里按名字启动 `lualatex`，我们就在 `PATH` 最前面放一个同名的替身（`crates/quarto/src/engine.rs`）：
+不改 Quarto。VS Code 插件也用这个办法，只是替身改为问插件，见 QUICKTEX-SPLIT.md 第 9 节。它做 PDF 时在文档的文件夹里按名字启动 `lualatex`，我们就在 `PATH` 最前面放一个同名的替身（`crates/quarto/src/engine.rs`）：
 
 1. 替身其实是 Overglyph 自己换了个名字启动。它把文件夹、文件名和参数告诉正在运行的 Overglyph，走本机回环连接，带随机口令。
 2. Overglyph 用 `Session` 编译，把 PDF、日志和 SyncTeX 放到 `.tex` 旁边，替身返回成功。

@@ -29,6 +29,14 @@ If you have [LaTeX Workshop](https://marketplace.visualstudio.com/items?itemName
 
 To use our PDF window anyway, set `quicktex.pdfWindow` to `quicktex`. `Ctrl+Alt+J` still belongs to LaTeX Workshop then; ours is `Shift+Alt+J`.
 
+## Together with Quarto
+
+The [Quarto extension](https://marketplace.visualstudio.com/items?itemName=quarto.quarto) works as always: preview a `.qmd` as PDF with it, or run `quarto preview` in a terminal. QuickTeX does the LaTeX part with its waiting engines. Use a terminal that was opened after QuickTeX was installed.
+
+For marks and jumps between the PDF and the `.qmd`, including files it includes, run **QuickTeX: View PDF** while the `.qmd` is open. Keep Quarto's own preview open too, because Quarto renders again only while it is.
+
+This works by putting stand-ins for `pdflatex`, `lualatex` and `xelatex` first in the `PATH` of VS Code's terminals, if you use Quarto. They only do something when Quarto starts them; if you run `pdflatex` yourself, you get the real one. It doesn't work with the TinyTeX that Quarto installs itself, because Quarto doesn't look in `PATH` then. To turn it off, set `quicktex.quarto` to `false`.
+
 ## What it needs
 
 Each waiting engine needs about as much memory as a LaTeX run. They end after ten minutes without use and when VS Code closes, and every one of them can be turned off in the settings. Nothing is built just because a file is open, and nothing at all in a folder you don't trust.

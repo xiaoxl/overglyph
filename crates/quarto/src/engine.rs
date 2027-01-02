@@ -88,7 +88,7 @@ pub fn stand_in() -> Option<i32> {
 }
 
 /// Where the real program is. On Windows `tlmgr` is a `.bat`.
-pub(crate) fn find(name: &str, path: &OsStr) -> Option<PathBuf> {
+pub fn find(name: &str, path: &OsStr) -> Option<PathBuf> {
     let ends: &[&str] = if cfg!(windows) { &[".exe", ".bat", ".cmd"] } else { &[""] };
     let folders: Vec<_> = env::split_paths(path).collect();
     let files = folders.iter().flat_map(|folder| ends.iter().map(move |end| folder.join(format!("{name}{end}"))));
@@ -104,7 +104,7 @@ pub(crate) fn path_of(command: &Command) -> OsString {
 
 /// The folder in `cache` for stand-ins of this kind. After a program update they must be replaced too, so it gets a new
 /// one.
-pub(crate) fn folder(program: &Path, cache: &Path, kind: &str) -> io::Result<PathBuf> {
+pub fn folder(program: &Path, cache: &Path, kind: &str) -> io::Result<PathBuf> {
     let made = fs::metadata(program)?.modified()?.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
     let folder = cache.join(format!("{kind}-{}", made.as_millis()));
     if folder.is_dir() {
@@ -122,7 +122,7 @@ pub(crate) fn folder(program: &Path, cache: &Path, kind: &str) -> io::Result<Pat
 }
 
 /// Puts a stand-in called `name` there, unless it is there already.
-pub(crate) fn put(program: &Path, folder: &Path, name: &str) -> io::Result<()> {
+pub fn put(program: &Path, folder: &Path, name: &str) -> io::Result<()> {
     let to = folder.join(format!("{name}{}", env::consts::EXE_SUFFIX));
     if to.exists() {
         return Ok(());
@@ -147,6 +147,11 @@ fn ask(address: &str, name: &str, args: &[OsString]) -> Option<String> {
     Some(answer)
 }
 
+/// The names of the engines that can be replaced.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    ENGINES.iter().map(|(name, _)| *name)
+}
+
 /// What the stand-in asks for.
 struct Request {
     engine: Engine,
@@ -164,9 +169,17 @@ impl Request {
         if words.next()? != key {
             return None;
         }
-        let name = words.next()?;
+        let (name, folder) = (words.next()?, Path::new(words.next()?));
+        Self::of(name, folder, words, knows)
+    }
+
+    fn of<'a>(
+        name: &str,
+        folder: &Path,
+        words: impl Iterator<Item = &'a str>,
+        knows: impl Fn(&str) -> bool,
+    ) -> Option<Self> {
         let engine = ENGINES.iter().find(|(engine, _)| *engine == name)?.1;
-        let folder = Path::new(words.next()?);
         let (options, files): (Vec<_>, Vec<_>) = words.partition(|word| word.starts_with('-'));
         let [file] = files[..] else { return None };
         let plain = Path::new(file).file_name().is_some_and(|name| name == Path::new(file)) && file.ends_with(".tex");
@@ -212,6 +225,21 @@ pub struct Typesetter {
     pub why: Option<Why>,
     /// Which engines stand by.
     pub(crate) keep: Keep,
+    /// Where TeX is, if not where this program would look.
+    pub(crate) path: Option<OsString>,
+    /// When the `.tex` was written that was typeset last by [`take`](Self::take).
+    taken: Option<SystemTime>,
+}
+
+/// What [`Typesetter::take`] has done.
+#[derive(Debug)]
+pub struct Taken {
+    /// The `.tex`, still next to the document; Quarto may delete it once it goes on.
+    pub tex: PathBuf,
+    /// Our own copy of the PDF, with the SyncTeX next to it.
+    pub pdf: PathBuf,
+    /// Quarto only ran the engine once more for the same render.
+    pub again: bool,
 }
 
 impl Typesetter {
@@ -224,9 +252,15 @@ impl Typesetter {
     /// `program` is a program that calls [`stand_in`] at startup; its stand-ins go in `cache`.
     pub fn new(program: &Path, cache: &Path) -> io::Result<Self> {
         let folder = folder(program, cache, "engines")?;
-        Ok(Self {
-            program: program.to_owned(),
-            folder,
+        Ok(Self { program: program.to_owned(), folder, ..Self::outside(None) })
+    }
+
+    /// For programs with their own way of hearing from stand-ins, which only use [`take`](Self::take). `path` is the
+    /// `PATH` to find TeX with.
+    pub fn outside(path: Option<OsString>) -> Self {
+        Self {
+            program: PathBuf::new(),
+            folder: PathBuf::new(),
             session: None,
             last: None,
             record: None,
@@ -241,7 +275,27 @@ impl Typesetter {
             full: false,
             why: None,
             keep: Keep::default(),
-        })
+            path,
+            taken: None,
+        }
+    }
+
+    /// Does what Quarto wanted this engine to do in this folder. `None` if it can't be done properly and the real
+    /// engine has to do it.
+    pub fn take(&mut self, name: &str, folder: &Path, args: &[String], cancel: &Cancel) -> Option<Taken> {
+        let words = args.iter().map(String::as_str);
+        let request = Request::of(name, folder, words, |option| HARMLESS.contains(&option))?;
+        let main = request.main.clone();
+        let written = || fs::metadata(&main).and_then(|about| about.modified()).ok();
+        if written() != self.taken {
+            // Another render: even with the same text, a picture may be different
+            self.last = None;
+        }
+        let again = self.last.is_some();
+        self.typeset(request, cancel)?;
+        self.taken = written();
+        let pdf = self.session.as_ref()?.job().folder().join(main.file_name()?).with_extension("pdf");
+        Some(Taken { tex: main, pdf, again })
     }
 
     /// Chooses which engines stand by. Those no longer wanted end at once.
@@ -255,6 +309,12 @@ impl Typesetter {
         self.session.iter().for_each(Session::settle);
     }
 
+    /// How to typeset this one, with the TeX that was chosen.
+    pub(crate) fn job(&self, tex: &Path, engine: Engine) -> Option<Job> {
+        let job = job(tex, Some(engine))?;
+        Some(if self.path.is_some() { job.with_path(self.path.clone()) } else { job })
+    }
+
     /// Typesets this one and puts the results next to the `.tex`. `None` if it can't be done properly, and the real
     /// engine takes over.
     fn typeset(&mut self, request: Request, cancel: &Cancel) -> Option<()> {
@@ -262,14 +322,17 @@ impl Typesetter {
         // The stand-in reports the real location, which may have gone through a link or a Windows short name; one
         // document must have only one spelling
         let main = if same_place(&main, &self.tex) { self.tex.clone() } else { main };
-        let job = job(&main, Some(engine))?;
+        let job = self.job(&main, engine)?;
         let made = fs::read(&main).ok()?;
         let mut text = steady(made.clone());
         if text != made {
             fs::write(&main, &text).ok()?;
         }
+        // Without our own stand-ins nobody else looks for the SyncTeX there, and Quarto wouldn't remove it
+        let outside = self.program.as_os_str().is_empty();
+        let ends: &[_] = if outside { &["pdf", "log"] } else { &["pdf", "log", "synctex.gz"] };
         let put = || {
-            for end in ["pdf", "log", "synctex.gz"] {
+            for &end in ends {
                 let made = job.folder().join(main.file_name()?).with_extension(end);
                 if let Err(e) = place(&made, &main.with_extension(end))
                     && (end != "synctex.gz" || e.kind() != io::ErrorKind::NotFound)

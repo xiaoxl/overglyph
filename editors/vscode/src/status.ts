@@ -2,7 +2,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 
 import { holds } from "./faults";
-import type { Held, Off, Result } from "./protocol";
+import type { Held, Off, Result, Typeset } from "./protocol";
 
 const { t } = vscode.l10n;
 
@@ -70,6 +70,14 @@ export class Status implements vscode.Disposable {
         if (!result.last && !result.live) {
             this.say(`$(sync~spin) TeX ${time}`, t("The PDF is there; the numbers are still being worked out."));
         }
+    }
+
+    /** LaTeX's part of what Quarto does. */
+    quarto(made: Typeset): void {
+        const time = `${made.seconds.toFixed(1)} s`;
+        const done = t("Typeset for Quarto in {0}", time);
+        this.settle(`$(check) TeX ${time}`, made.why ? t("{0}, by latexmk: {1}", done, reasons(made.why)) : done);
+        this.item.show();
     }
 
     held(held: Held): void {

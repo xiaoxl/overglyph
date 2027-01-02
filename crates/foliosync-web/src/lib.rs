@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use foliosync::quarto::Map;
 use foliosync::synctex::{Spot, SyncTex};
 use foliosync::text::{Entry, PageText, Target};
 use foliosync::{Drag, Order, Painter, Paper, Part, Pdf, Want};
@@ -159,7 +160,24 @@ impl Preview {
     pub fn read_sync(&mut self, data: &[u8]) -> Result<Vec<String>, String> {
         self.sync = SyncTex::from_bytes(data, Path::new("")).map_err(|e| e.to_string())?;
         self.files = self.sync.files().map(Path::to_owned).collect();
-        Ok(self.files.iter().map(|file| file.to_string_lossy().into_owned()).collect())
+        Ok(self.names())
+    }
+
+    /// The PDF was typeset from a generated file, number `tex`: uses the files it was made from instead, whose names are
+    /// returned. `exact` and `near` are those of [`Map`], one after the other.
+    pub fn redirect(&mut self, tex: usize, files: Vec<String>, exact: &[u32], near: &[u32]) -> Vec<String> {
+        if let Some(tex) = self.files.get(tex).cloned() {
+            let places = |flat: &[u32]| flat.as_chunks::<3>().0.to_vec();
+            let files = files.into_iter().map(PathBuf::from).collect();
+            let map = Map { files, exact: places(exact), near: places(near) };
+            self.sync = map.apply(std::mem::take(&mut self.sync), &tex);
+            self.files = self.sync.files().map(Path::to_owned).collect();
+        }
+        self.names()
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.files.iter().map(|file| file.to_string_lossy().into_owned()).collect()
     }
 
     /// Where these lines of a file are; it may go by several numbers.
@@ -304,5 +322,10 @@ g1,5:1315635,3289088
         assert_eq!((selected.files, selected.lines), (vec![one], vec![3]));
         assert_eq!(selected.marks.len(), 5);
         assert!(preview.link(0, 1., 1.).is_none());
+
+        let made = preview.redirect(one as usize, vec!["/d/a.qmd".into()], &[3, 0, 12], &[3, 0, 12]);
+        assert_eq!(made, ["/d/a.qmd"]);
+        let source = preview.at(0, x + 1., y + 1.).unwrap();
+        assert_eq!((source.file, source.line), (0, 12));
     }
 }

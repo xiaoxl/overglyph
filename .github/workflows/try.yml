@@ -1,5 +1,5 @@
 # Tries something out on real Windows; runs whenever this file changes. This time: the extension in
-# VS Code, together with LaTeX Workshop, and its own PDF window.
+# VS Code, together with LaTeX Workshop, its own PDF window, and with Quarto's extension.
 name: Try
 
 on:
@@ -53,6 +53,18 @@ jobs:
             if ($n -eq 5) { throw "packages were not installed" }
             Start-Sleep 10
           }
+      - name: Quarto 1
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $asset = (Invoke-RestMethod https://api.github.com/repos/quarto-dev/quarto-cli/releases/latest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }).assets | Where-Object { $_.name -match 'win\.zip$' } | Select-Object -First 1
+          curl.exe -fsSL -o quarto.zip $asset.browser_download_url
+          7z x quarto.zip -oC:/quarto -y | Select-Object -Last 1
+          $exe = (Get-ChildItem C:/quarto -Recurse -Filter quarto.exe | Select-Object -First 1)
+          if (-not $exe) { throw "no quarto" }
+          $exe.DirectoryName >> $env:GITHUB_PATH
+          & $exe.FullName --version
       - name: q2 and Python
         if: env.QUARTO == 'true'
         shell: pwsh

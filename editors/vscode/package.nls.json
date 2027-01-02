@@ -24,5 +24,6 @@
   "setting.texFolder": "The folder with `latexmk`, `pdflatex` and so on. If empty, they are looked for in `PATH`.",
   "setting.program": "The full path of another `quicktex` program to use instead of the one that comes with this extension.",
   "viewer": "QuickTeX PDF",
-  "setting.darkPages": "In a dark theme, make the pages dark in our own PDF window. Photos stay as they are."
+  "setting.darkPages": "In a dark theme, make the pages dark in our own PDF window. Photos stay as they are.",
+  "setting.quarto": "Make the PDFs of Quarto faster when it runs in a terminal of VS Code, which is how the Quarto extension runs it. Applies to terminals opened from then on. Needs `#quicktex.standby#`."
 }

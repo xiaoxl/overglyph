@@ -3,20 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vscode = require("vscode");
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function until(what, check, seconds = 40) {
-    const begun = Date.now();
-    for (;;) {
-        const found = await check();
-        if (found) {
-            console.log(`${what}: ${((Date.now() - begun) / 1000).toFixed(2)} s`);
-            return found;
-        }
-        assert(Date.now() - begun < seconds * 1000, `timed out: ${what}`);
-        await sleep(20);
-    }
-}
+const { sleep, until } = require("./until");
 
 exports.run = async () => {
     try {

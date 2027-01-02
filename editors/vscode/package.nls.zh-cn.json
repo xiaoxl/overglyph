@@ -24,5 +24,6 @@
   "setting.texFolder": "`latexmk`、`pdflatex` 等程序所在的文件夹。留空则在 `PATH` 里找。",
   "setting.program": "改用别处的 `quicktex` 程序，写完整路径。留空则用插件自带的。",
   "viewer": "QuickTeX PDF",
-  "setting.darkPages": "用深色主题时，我们自己的 PDF 窗口里页面也是深色。照片保持原样。"
+  "setting.darkPages": "用深色主题时，我们自己的 PDF 窗口里页面也是深色。照片保持原样。",
+  "setting.quarto": "Quarto 在 VS Code 的终端里运行时（Quarto 插件就是这样运行它的），让它做 PDF 更快。对以后打开的终端起作用。需要打开 `#quicktex.standby#`。"
 }

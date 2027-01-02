@@ -187,15 +187,26 @@ Overglyph 也用同一个调度层，所以两边行为一致。
 - 预览是在 VS Code 的终端里运行 `quarto preview`，PDF 显示在它的网页窗口里，没有和源文件的对应。
 - VS Code 允许插件给所有终端设环境变量（`environmentVariableCollection`）。
 
-所以打算把 Overglyph 里给 Quarto 加速的办法（`PATH` 最前面放同名的替身，见 QUICKTEX.md）搬过来：插件把替身放进终端的 `PATH`，Quarto 插件照常预览，排 PDF 时用的就是 `quicktex` 等着的引擎。替身同时看得到中间的 `.tex`，可以当场算好和 `.qmd` 的对应，所以**不必由我们启动 Quarto，跳转和高亮也能用**。这条路还没有试过，做之前先验证：替身在它的终端里是不是真的排在最前面，Quarto 自己装的 TinyTeX 会不会绕过去。
+所以把 Overglyph 里给 Quarto 加速的办法（`PATH` 最前面放同名的替身，见 QUICKTEX.md）搬了过来，**不由我们启动 Quarto**：
+
+1. 插件把替身的文件夹放进终端的 `PATH`（`editors/vscode/src/quarto.ts`）。只在用到 Quarto 时才放：装了它的插件，或者项目里有 `.qmd`。替身就是 `quicktex` 程序，换了引擎的名字。
+2. Quarto 插件照常在终端里预览。排 PDF 时叫到替身，替身通过管道问插件，插件再交给 `quicktex serve`。插件本来就开着，所以平时不多留任何等着的程序，真有 PDF 要排才启动。
+3. 排好以后，在 `.quarto/overglyph/文件名/` 里留一份 PDF、SyncTeX 和 `.lines.json`（中间 `.tex` 的每一行来自哪个文件的哪一行）。我们的 PDF 窗口读这三个，跳转和高亮就落在 `.qmd` 和它引入的文件上。正在渲染哪个文件，Quarto 放在环境变量 `QUARTO_DOCUMENT_FILE` 里。
+
+- **不是 Quarto 启动的引擎不接手**：用户自己在终端里运行 `pdflatex`、`latexmk` 和以前一样。排版有错、有不认识的参数、插件不在，也都交给真的引擎，所以 Quarto 的错误说明和自动装宏包照旧。
+- 排版用的是 `crates/quarto` 里的 `Typesetter`，和 Overglyph 同一份。
+- 已经开着的终端不受影响，要新开一个。管道的名字记在工作区里，重开 VS Code 后不变。
+- Quarto 自己装的 TinyTeX 它会直接用，不看 `PATH`，这时不能加速，也没有跳转。
+
+实测（Linux，一页多的小文档，pdfLaTeX，从请求渲染到看见新页面）：1.9 秒变成 1.0 秒，其中排版 0.1 秒，其余是 Quarto 自己的。
 
 | 谁来做 | 什么 |
 |---|---|
 | Quarto 插件 | 语法、补全、运行代码、网页预览、启动渲染 |
-| `quicktex` | 渲染 PDF 时加速，边写边更新 |
+| `quicktex` | 渲染 PDF 时加速；边写边更新还没有做 |
 | `foliosync` | Quarto 的 PDF 窗口，和 `.qmd` 互相跳转、高亮 |
 
-顺序：先做 LaTeX 的 PDF 窗口，再验证并接上 Quarto，最后做 `.qmd` 的边写边更新。
+还剩：`.qmd` 的边写边更新（不存盘）。
 
 ## 10. 风险
 

@@ -1,9 +1,25 @@
 // What the PDF window and the extension say to each other. Files are numbers: their place in `files.names`, which are
 // the names written in the SyncTeX data. Only the extension can tell which of them mean the same file.
 
+export interface Opened {
+    version: number;
+    pdf: Uint8Array<ArrayBuffer>;
+    sync: Uint8Array<ArrayBuffer> | null;
+    /** If the .tex was generated: where its lines come from. */
+    lines: Lines | null;
+}
+
+/** As written by `quicktex`, see crates/quicktex-cli/src/quarto.rs. */
+export interface Lines {
+    tex: string;
+    files: string[];
+    exact: number[];
+    near: number[];
+}
+
 export type ToView =
     /** A new version of the PDF. */
-    | { open: { version: number; pdf: Uint8Array<ArrayBuffer>; sync: Uint8Array<ArrayBuffer> | null } }
+    | { open: Opened }
     /** Open the search bar. VS Code gives keys to the editor too, so this one has to come from there. */
     | { search: object }
     /** Whether pages are dark in a dark theme. */

@@ -10,8 +10,10 @@ use quicktex::queue::{Waiting, What};
 use quicktex::{Engine, Held, Why};
 use serde::{Deserialize, Serialize};
 
+use crate::quarto::Wanted;
+
 /// From the editor, such as `{"saved":{"path":"/d/main.tex"}}`.
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Request {
     /// How to do things from now on. Replaces all earlier settings.
@@ -40,6 +42,13 @@ pub enum Request {
     },
     /// Stop building.
     Stop {},
+    /// A stand-in asks for what Quarto wants. The answer is [`Event::Typeset`].
+    Typeset {
+        /// Given back with the answer.
+        id: u64,
+        #[serde(flatten)]
+        wanted: Wanted,
+    },
     /// Say what was done lately and why, for reporting a problem.
     Report {},
 }
@@ -163,6 +172,20 @@ pub enum Event<'a> {
     },
     /// A build couldn't be done at all. `why`: `no_main`, `no_latexmk`, `no_perl`, `request` or `other`.
     Failed { why: &'static str, message: &'a str },
+    /// The answer to [`Request::Typeset`]; if not `done`, the real engine has to do it.
+    Typeset {
+        id: u64,
+        done: bool,
+        /// Quarto only ran the engine once more for the same render, so there is nothing new.
+        again: bool,
+        /// What was rendered.
+        document: Option<&'a Path>,
+        /// A copy of the PDF that stays where it is. Next to it is the SyncTeX, and in a `.lines.json` which lines of
+        /// the document it stands for.
+        pdf: Option<&'a Path>,
+        seconds: f64,
+        why: Option<&'static str>,
+    },
     /// Nothing is being done any more.
     Idle,
     /// The answer to [`Request::Report`].

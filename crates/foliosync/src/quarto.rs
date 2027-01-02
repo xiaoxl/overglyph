@@ -36,6 +36,50 @@ pub fn sync_texts(made: &Path, parts: &Parts, tex: &Path, lines: &[Origin]) -> O
     Some(found.redirect(tex, &files, origin, |line| parts.origin(line)))
 }
 
+/// For each line of a generated `.tex`, where it comes from. [`sync`] does the same in one step; this is for when the
+/// SyncTeX is read elsewhere, where the files can't be.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Map {
+    /// The document and the files it includes.
+    pub files: Vec<PathBuf>,
+    /// The line of the `.tex`, the file and the line in it. Lines count from 1. Sorted.
+    pub exact: Vec<[u32; 3]>,
+    /// The same for the nearest line, at most one for each line of the `.tex`.
+    pub near: Vec<[u32; 3]>,
+}
+
+impl Map {
+    /// Reads the document `input` and the `.tex` made from it.
+    pub fn new(input: &Path, tex: &Path) -> Option<Self> {
+        let read = |path: &Path| std::fs::read(path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let parts = Parts::new(input, &read(input)?);
+        let mut map = Map { files: parts.files().map(Path::to_owned).collect(), ..Map::default() };
+        for (origin, number) in align(&parts.text, &read(tex)?).into_iter().zip(0..) {
+            let place = |line| parts.origin(line).map(|(part, line)| [number, part, line]);
+            map.exact.extend(origin.lines.iter().filter_map(|line| place(*line)));
+            map.near.extend(origin.near.and_then(place));
+        }
+        Some(map)
+    }
+
+    /// Converts SyncTeX, in which the `.tex` is called `tex`, to lines of [`files`](Self::files).
+    pub fn apply(&self, sync: SyncTex, tex: &Path) -> SyncTex {
+        // `redirect` asks in two steps; the places are numbered in between
+        let places: Vec<_> = self.exact.iter().chain(&self.near).collect();
+        let of = |list: &[[u32; 3]], line: u32, first: usize| {
+            let from = list.partition_point(|entry| entry[0] < line);
+            let to = list.partition_point(|entry| entry[0] <= line);
+            ((first + from) as u32..(first + to) as u32).collect::<Vec<_>>()
+        };
+        let origin = |line| Origin {
+            lines: of(&self.exact, line, 0),
+            near: of(&self.near, line, self.exact.len()).first().copied(),
+        };
+        let files: Vec<_> = self.files.iter().map(PathBuf::as_path).collect();
+        sync.redirect(tex, &files, origin, |at| places.get(at as usize).map(|entry| (entry[1], entry[2])))
+    }
+}
+
 /// The words and the line each is on, counting from 1.
 fn words(text: &str, skip: usize) -> (Vec<&str>, Vec<u32>) {
     let (mut words, mut lines) = (vec![], vec![]);
@@ -100,6 +144,36 @@ pub fn align(qmd: &str, tex: &str) -> Vec<Origin> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_map_gives_the_same_as_reading_it_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let (qmd, tex) = (path("a.qmd"), path("a.tex"));
+        std::fs::write(&qmd, "---\ntitle: One\n---\n\nFirst words.\n\n{{< include b.qmd >}}\n").unwrap();
+        std::fs::write(path("b.qmd"), "Included here.\n").unwrap();
+        let lines = "\\title{One}\n\\begin{document}\nFirst words.\n\nIncluded here.\n\n\\end{document}\n";
+        std::fs::write(&tex, lines).unwrap();
+        let line =
+            |number: u32, y: u32| format!("(1,{number}:657817,{y}:6578176,657817,0\ng1,{number}:1315635,{y}\n)\n");
+        let data = format!(
+            "SyncTeX Version:1\nInput:1:{}\nOutput:pdf\nContent:\n{{1\n[1,9:0,6578176:13156352,6578176,0\n{}{}{}]\n}}1\n",
+            tex.display(),
+            line(3, 1_315_635),
+            line(5, 3_289_088),
+            line(6, 5_000_000),
+        );
+        std::fs::write(path("a.synctex"), &data).unwrap();
+        let here = sync(&qmd, &tex).unwrap();
+        let map = Map::new(&qmd, &tex).unwrap();
+        let there = map.apply(SyncTex::from_bytes(data.as_bytes(), Path::new("")).unwrap(), &tex);
+        for (file, line) in [(&qmd, 5), (&path("b.qmd"), 1)] {
+            let spots = here.lines(file, line..=line);
+            assert!(!spots.is_empty(), "{file:?}");
+            assert_eq!(spots, there.lines(file, line..=line));
+        }
+        assert_eq!(here.lines(&path("b.qmd"), 1..=1).len(), 2, "the line after it has nothing closer");
+    }
 
     #[test]
     fn aligns_the_two_sources() {

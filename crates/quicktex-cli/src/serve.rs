@@ -21,6 +21,7 @@ use runner::process::Cancel;
 use runner::urgency::{self, Load};
 
 use crate::message::{Event, Fault, Place, Request, Settings, why};
+use crate::quarto::{Documents, Wanted};
 
 /// Engines stand by for this many documents at most.
 const MOST: usize = 2;
@@ -56,6 +57,7 @@ struct State {
 struct Shared {
     state: Mutex<State>,
     output: Mutex<Box<dyn Write + Send>>,
+    quarto: Documents,
 }
 
 impl Shared {
@@ -76,6 +78,8 @@ struct Server {
     shared: Arc<Shared>,
     wake: Sender<Wake>,
     worker: Option<JoinHandle<()>>,
+    /// Typesets for Quarto, which has files of its own and doesn't wait for the others.
+    quarto: Option<JoinHandle<()>>,
     /// Where the user typed last, and what to build next.
     place: Option<Place>,
     next: Option<(Place, Mode)>,
@@ -105,12 +109,13 @@ pub fn serve(input: impl BufRead + Send + 'static, output: impl Write + Send + '
         }
         let _ = reader.send(Wake::Closed);
     });
-    let shared = Shared { state: Mutex::default(), output: Mutex::new(Box::new(output)) };
+    let shared = Shared { state: Mutex::default(), output: Mutex::new(Box::new(output)), quarto: Documents::default() };
     shared.say(&Event::Ready { version: env!("CARGO_PKG_VERSION") });
     let mut server = Server {
         shared: Arc::new(shared),
         wake,
         worker: None,
+        quarto: None,
         place: None,
         next: None,
         pause: None,
@@ -120,10 +125,12 @@ pub fn serve(input: impl BufRead + Send + 'static, output: impl Write + Send + '
     };
     server.run(&woken);
     server.shared.state().queue.stop();
-    if let Some(worker) = server.worker.take() {
+    server.shared.quarto.cancel.cancel();
+    for worker in server.worker.take().into_iter().chain(server.quarto.take()) {
         let _ = worker.join();
     }
     server.shared.state().sessions.clear();
+    server.shared.quarto.clear();
     quicktex::wait_ended(ENDING);
 }
 
@@ -157,6 +164,7 @@ impl Server {
             Request::Settings(settings) => {
                 if !settings.standby {
                     state.sessions.clear();
+                    self.shared.quarto.clear();
                 }
                 state.settings = settings;
             }
@@ -200,6 +208,17 @@ impl Server {
             Request::Stop {} => {
                 state.queue.stop();
                 (self.next, self.pause) = (None, None);
+            }
+            Request::Typeset { id, wanted } => {
+                let (keep, standby) = (state.keeps(), state.settings.standby);
+                drop(state);
+                let (previous, shared) = (self.quarto.take(), self.shared.clone());
+                self.quarto = Some(std::thread::spawn(move || {
+                    if let Some(previous) = previous {
+                        let _ = previous.join();
+                    }
+                    quarto(&shared, id, &wanted, standby.then_some(keep));
+                }));
             }
             Request::Report {} => {
                 let mut lines = vec![
@@ -462,4 +481,25 @@ fn typeset(shared: &Shared, session: &mut Session, cancel: &Cancel) {
         Ok(Unsaved::Runs) => off("runs"),
         Ok(Unsaved::Same) | Err(_) => {}
     }
+}
+
+/// Typesets what Quarto wants, unless no engines may stand by.
+fn quarto(shared: &Shared, id: u64, wanted: &Wanted, keep: Option<Keep>) {
+    let begun = Instant::now();
+    let done = keep.and_then(|keep| shared.quarto.typeset(wanted, keep));
+    let seconds = begun.elapsed().as_secs_f64();
+    let document = done.as_ref().and_then(|done| done.document(wanted));
+    if let Some((done, document)) = done.as_ref().filter(|done| !done.again).zip(document.as_deref()) {
+        done.write_lines(document);
+    }
+    note(format!("for Quarto: {wanted}, done {}, {seconds:.2} s", done.is_some()));
+    shared.say(&Event::Typeset {
+        id,
+        done: done.is_some(),
+        again: done.as_ref().is_some_and(|done| done.again),
+        document: document.as_deref(),
+        pdf: done.as_ref().map(|done| done.pdf.as_path()),
+        seconds,
+        why: done.as_ref().and_then(|done| done.why).map(why),
+    });
 }

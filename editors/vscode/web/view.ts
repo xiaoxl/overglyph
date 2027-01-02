@@ -1,6 +1,6 @@
 // The PDF window: shows the pages and passes on what the user does. Drawing and looking things up happen in a worker.
 
-import type { FromView, Setup, ToView } from "../src/messages";
+import type { FromView, Lines, Opened, Setup, ToView } from "../src/messages";
 
 declare function acquireVsCodeApi(): {
     postMessage(message: FromView): void;
@@ -375,6 +375,7 @@ function tell(): void {
 /** The PDF shown, to start again after a crash. */
 let bytes: Uint8Array<ArrayBuffer> | undefined;
 let sync: Uint8Array<ArrayBuffer> | null = null;
+let lines: Lines | null = null;
 
 async function take(pdf: Uint8Array<ArrayBuffer>): Promise<{ engine: Engine; sizes: number[] }> {
     const engine = await prepare();
@@ -392,7 +393,7 @@ async function take(pdf: Uint8Array<ArrayBuffer>): Promise<{ engine: Engine; siz
     }
 }
 
-async function open(message: { version: number; pdf: Uint8Array<ArrayBuffer>; sync: Uint8Array<ArrayBuffer> | null }) {
+async function open(message: Opened): Promise<void> {
     const start = performance.now();
     newest = message.version;
     let found;
@@ -412,7 +413,7 @@ async function open(message: { version: number; pdf: Uint8Array<ArrayBuffer>; sy
     byId("error").hidden = true;
     engine?.end();
     ({ engine } = found);
-    ({ version, pdf: bytes, sync } = message);
+    ({ version, pdf: bytes, sync, lines } = message);
     round++;
     arrived = start;
     const { sizes } = found;
@@ -446,6 +447,12 @@ async function readSync(): Promise<void> {
     if (sync) {
         try {
             names = await mine.ask<string[]>("readSync", [sync]);
+            if (lines) {
+                const last = (file: string) => file.split(/[\\/]/).at(-1);
+                const { tex, files, exact, near } = lines;
+                const at = names.findIndex((name) => last(name) === last(tex));
+                names = at < 0 ? [] : await mine.ask<string[]>("redirect", [at, files, exact, near]);
+            }
         } catch (error) {
             say({ failed: `SyncTeX: ${error}` });
         }

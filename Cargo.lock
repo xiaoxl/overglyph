@@ -6878,6 +6878,8 @@ dependencies = [
 name = "quicktex-cli"
 version = "0.1.16"
 dependencies = [
+ "foliosync",
+ "overglyph-quarto",
  "quicktex",
  "runner",
  "serde",

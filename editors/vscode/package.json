@@ -29,7 +29,10 @@
   "activationEvents": [
     "onLanguage:latex",
     "onLanguage:tex",
-    "onLanguage:bibtex"
+    "onLanguage:bibtex",
+    "onLanguage:quarto",
+    "workspaceContains:*.qmd",
+    "workspaceContains:_quarto.yml"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -228,6 +231,12 @@
           "scope": "machine",
           "order": 13,
           "markdownDescription": "%setting.program%"
+        },
+        "quicktex.quarto": {
+          "type": "boolean",
+          "default": true,
+          "order": 14,
+          "markdownDescription": "%setting.quarto%"
         }
       }
     }

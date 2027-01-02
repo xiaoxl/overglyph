@@ -183,7 +183,7 @@ impl Typesetter {
             Some(record) => record.complete(&now).ok_or(SAVE)?,
             None => now,
         };
-        let job = engine::job(&tex, Some(engine)).ok_or(NEVER)?;
+        let job = self.job(&tex, engine).ok_or(NEVER)?;
         let session = self.session.take().filter(|session| *session.job() == job);
         let mut session = session.unwrap_or_else(|| Session::resume(job.clone()));
         session.keep(self.keep);

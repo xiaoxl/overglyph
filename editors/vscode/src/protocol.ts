@@ -24,6 +24,7 @@ export type Request =
     | { saved: Place & { auto: boolean } }
     | { build: Place & { full: boolean } }
     | { stop: object }
+    | { typeset: { id: number } & object }
     | { report: object };
 
 export interface Problem {
@@ -64,6 +65,18 @@ export interface Off {
     line?: number;
 }
 
+/** What a stand-in asked for was done, or has to be done by the real engine. */
+export interface Typeset {
+    event: "typeset";
+    id: number;
+    done: boolean;
+    again: boolean;
+    document: string | null;
+    pdf: string | null;
+    seconds: number;
+    why: string | null;
+}
+
 export type Event =
     | { event: "ready"; version: string }
     | { event: "started"; main: string; live: boolean }
@@ -71,6 +84,7 @@ export type Event =
     | Result
     | Held
     | Off
+    | Typeset
     | { event: "failed"; why: string; message: string }
     | { event: "idle" }
     | { event: "report"; text: string };

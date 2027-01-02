@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 
-import type { FromView, Setup, Shown, ToView } from "./messages";
+import type { FromView, Lines, Setup, Shown, ToView } from "./messages";
 
 const { t } = vscode.l10n;
 
@@ -253,7 +253,7 @@ class View {
     load(): Promise<void> {
         return (this.loading = this.loading.then(async () => {
             const base = this.file.replace(/\.pdf$/i, "");
-            const names = [this.file, `${base}.synctex.gz`, `${base}.synctex`];
+            const names = [this.file, `${base}.synctex.gz`, `${base}.synctex`, `${base}.lines.json`];
             const look = () =>
                 Promise.all(names.map((name) => fs.promises.stat(name).then((s) => `${s.mtimeMs}:${s.size}`, () => "")));
             const stamps = await look();
@@ -265,9 +265,10 @@ class View {
                 const read = async (name: string) => new Uint8Array(await fs.promises.readFile(name));
                 const pdf = await read(this.file);
                 const sync = stamps[1] ? await read(names[1]!) : stamps[2] ? await read(names[2]!) : null;
+                const lines = stamps[3] ? (JSON.parse(await fs.promises.readFile(names[3]!, "utf8")) as Lines) : null;
                 this.stamp = stamp;
                 this.version += 1;
-                this.say({ open: { version: this.version, pdf, sync } });
+                this.say({ open: { version: this.version, pdf, sync, lines } });
             } catch (error) {
                 this.all.log.warn(`${this.file}: ${error}`);
             }

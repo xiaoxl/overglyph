@@ -4,6 +4,7 @@ import * as vscode from "vscode";
 import { Faults } from "./faults";
 import * as pdf from "./pdf";
 import type { Event, Off, Place, Result } from "./protocol";
+import { isQuarto, Quarto } from "./quarto";
 import { Server } from "./server";
 import { Status } from "./status";
 import * as workshop from "./workshop";
@@ -21,7 +22,7 @@ let builder: Builder | undefined;
 export function activate(context: vscode.ExtensionContext): object {
     const mine = (builder = new Builder(context));
     context.subscriptions.push(mine);
-    return { shown: () => mine.pdfs.shown() };
+    return { shown: () => mine.pdfs.shown(), quarto: () => mine.quarto.ready };
 }
 
 /** VS Code waits a few seconds for this, so the engines can end and clean up. */
@@ -43,6 +44,7 @@ class Builder implements vscode.Disposable {
     private crashes = 0;
     private readonly log = vscode.window.createOutputChannel("QuickTeX", { log: true });
     readonly pdfs: pdf.Pdfs;
+    readonly quarto: Quarto;
     private readonly faults = new Faults();
     private readonly status = new Status();
     /** Unsaved texts the program knows. */
@@ -57,11 +59,17 @@ class Builder implements vscode.Disposable {
     constructor(private readonly context: vscode.ExtensionContext) {
         const command = (name: string, run: () => unknown) => vscode.commands.registerCommand(`quicktex.${name}`, run);
         this.pdfs = new pdf.Pdfs(context.extensionUri, this.log);
+        this.quarto = new Quarto(context, () => this.program(), this.log, (id, wanted) => {
+            const server = this.start();
+            server?.say({ typeset: { ...wanted, id } });
+            return server !== undefined;
+        });
         // Theirs has the key that we use otherwise
         const look = () => vscode.commands.executeCommand("setContext", "quicktex.workshop", !!workshop.workshop());
         void look();
         this.disposables = [
             vscode.extensions.onDidChange(look),
+            this.quarto,
             this.pdfs,
             this.log,
             this.faults,
@@ -103,6 +111,7 @@ class Builder implements vscode.Disposable {
         this.server = undefined;
         this.sent.clear();
         this.status.reset();
+        this.quarto.gone();
         await server?.close();
     }
 
@@ -117,13 +126,17 @@ class Builder implements vscode.Disposable {
         return { path: document.fileName, root, main: main ? path.resolve(from, main) : undefined };
     }
 
+    private program(): string {
+        const name = process.platform === "win32" ? "quicktex.exe" : "quicktex";
+        return this.settings().get<string>("program") || this.context.asAbsolutePath(path.join("bin", name));
+    }
+
     /** The running program; starts it if need be. Nothing runs before there is something to do. */
     private start(): Server | undefined {
         if (this.server || this.crashes >= CRASHES) {
             return this.server;
         }
-        const name = process.platform === "win32" ? "quicktex.exe" : "quicktex";
-        const program = this.settings().get<string>("program") || this.context.asAbsolutePath(path.join("bin", name));
+        const program = this.program();
         const server = new Server(
             program,
             (event) => this.heard(event),
@@ -136,6 +149,7 @@ class Builder implements vscode.Disposable {
                 this.crashes += 1;
                 this.server = undefined;
                 this.sent.clear();
+                this.quarto.gone();
                 this.status.failed(t("QuickTeX stopped unexpectedly: {0}", why));
                 if (this.crashes >= CRASHES) {
                     void vscode.window.showErrorMessage(t("QuickTeX stopped unexpectedly: {0}", why));
@@ -238,13 +252,26 @@ class Builder implements vscode.Disposable {
     }
 
     private async view(): Promise<void> {
+        const beside = { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true, preview: false };
+        const document = vscode.window.activeTextEditor?.document;
+        if (document && isQuarto(document)) {
+            const made = this.quarto.pdf(document.fileName);
+            if (made) {
+                // Nobody else can connect it with the .qmd
+                await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(made), pdf.VIEWER, beside);
+            } else {
+                void vscode.window.showInformationMessage(
+                    t("There is no PDF yet. Render the document as PDF with Quarto first, in a new terminal."),
+                );
+            }
+            return;
+        }
         if (!this.last?.pdf) {
             void vscode.window.showInformationMessage(t("There is no PDF yet. Save or build the document first."));
             return;
         }
         // Theirs if it is there, unless the user wants ours
         const theirs = workshop.workshop() && this.settings().get("pdfWindow") !== "quicktex";
-        const beside = { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true, preview: false };
         const viewer = theirs ? workshop.VIEWER : pdf.VIEWER;
         await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(this.last.pdf), viewer, beside);
     }
@@ -309,6 +336,14 @@ class Builder implements vscode.Disposable {
                 this.status.failed(failure(event.why, event.message));
                 if (event.why !== "no_main") {
                     void vscode.window.showErrorMessage(failure(event.why, event.message));
+                }
+                break;
+            case "typeset":
+                this.quarto.answer(event);
+                if (event.done && !event.again && event.pdf) {
+                    this.crashes = 0;
+                    this.status.quarto(event);
+                    this.pdfs.refresh(event.pdf);
                 }
                 break;
             case "idle":
