@@ -9,7 +9,7 @@ pub mod plots;
 pub mod program;
 mod screen;
 mod session;
-pub mod tools;
+pub use consoles::finder as tools;
 
 pub use consoles::environment;
 pub use screen::{Color, Cursor, CursorShape, Piece, Screen};

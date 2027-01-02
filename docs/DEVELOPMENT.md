@@ -43,7 +43,7 @@ cargo run -p overglyph-cli -- tools         # 命令行：找到了哪些工具
 | `core` | `file.rs` 读写和编码，`project.rs` 项目和参考文件夹，`settings.rs` 设置，`config.rs` 项目自己的设置（`.overglyph.toml`），`render.rs` Markdown 预览用的文字处理，`recovery.rs` 意外退出后的恢复 |
 | `tex` | 很薄：把项目设置变成 `warmtex` 要的主文件和引擎 |
 | `math` | 收集宏、编号、交给 RaTeX 排版 |
-| `terminal` | `session.rs` 运行，`screen.rs` 屏幕内容，`program.rs` 能开的程序，`tools.rs` 检查工具。项目的 Python 和 R 环境、往控制台输入什么在 `warmtex` 仓库的 `consoles` |
+| `terminal` | `session.rs` 运行，`screen.rs` 屏幕内容，`program.rs` 能开的程序。查找本机的工具、项目的 Python 和 R 环境、往控制台输入什么在 `warmtex` 仓库的 `consoles` |
 | `git` | 运行 Git、解析状态、比较两个版本 |
 | `host` | 程序目录、原子写文件、状态、日志、找 TeX、升级 |
 | `i18n` | `lang/zh.toml` 和 `lang/en.toml`，少一条就编译不过 |

@@ -423,7 +423,7 @@ Markdown 里的 `tikzpicture` 还没有做。LaTeX 文档里的已有（`warmtex
 - **以后的安装版**（定版以后再定）：Windows 问“未知发布者”，是因为网上下载的文件带着来源标记，又没有签名。安装程序自己会被问一次，它放进去的程序没有这个标记，以后启动就不再问，不签名也一样（FocusTray 用 NSIS 和 MSI，就是这样）。签名能让安装那一次也少问，可以分开决定
 - **设置页**（`crates/app/src/workspace/options.rs`）：改的就是 `settings.toml`，两边随时可以换着用。“工具”一页列出每种工具装了哪几个，可以选用哪个，或者回到自动；设置里的 `quarto` 决定用 q2、Quarto 1，还是自动（先 q2，它做不了的用 Quarto 1）。`overglyph-cli tools` 用同一套检测，只看不改
 - **找工具不搜索硬盘**：只看项目文件夹里的环境、`PATH` 和固定的几个安装位置，找不到就说找不到，由用户指定。打开设置页只看文件，点“重新检查”才逐个运行、问版本
-- **工具的位置只有一份**（`crates/host/src/tools.rs`）：Python、R、`latexmk`、`q2`、`quarto`、`git` 找到以后记在 `state.json` 里，以后只看还在不在；不在了，或者用户在“检查工具”里点了重新检查才再找。启动所有程序都从这里取，办法是调整 `PATH`：本来就先找到的不动，没有的加在最后，先找到另一个的才放到前面。怎么找在 `crates/terminal/src/tools.rs`
+- **工具的位置只有一份**（`warmtex` 仓库的 `consoles/src/tools.rs`，查找在 `finder.rs`，和 VS Code 插件共用）：Python、R、`latexmk`、`q2`、`quarto`、`git` 找到以后记在 `state.json` 里，以后只看还在不在；不在了，或者用户在“检查工具”里点了重新检查才再找。启动所有程序都从这里取，办法是调整 `PATH`：本来就先找到的不动，没有的加在最后，先找到另一个的才放到前面。怎么找在 `crates/terminal/src/tools.rs`
 - **打开终端不先找一遍**：用已经找到的直接启动，后台再看有没有变。`PATH` 里有很慢的位置（例如断开的网络盘）时，差别很大。`cargo run -p overglyph-terminal --example slow` 可以分段量
 - 一个项目一套，终端、运行代码和 Quarto 都用它，只在 `crates/terminal/src/environment.rs` 判断一次。只看文件，不运行程序
 - 顺序：`.overglyph.toml` 指定的；项目里的 `.venv`、`venv`、`env`、`.conda`、`.pixi/envs/default`；设置里的 `python`；启动时已经激活的；`PATH` 里的；常见位置装着的

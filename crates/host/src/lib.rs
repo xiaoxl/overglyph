@@ -4,7 +4,7 @@
 //! - [`files`]: writing files so that a power failure midway does no damage;
 //! - [`state`]: state the app records itself (window size, recently opened files);
 //! - [`journal`]: the diagnostic log and crash records.
-//! - [`tools`]: where external tools are, so that the same one is always started;
+//! - [`tools`]: where external tools are, so that the same one is always started, from the crate `consoles`;
 //! - [`process`] and [`urgency`]: running external programs, from the crate `runner`;
 //! - [`update`]: replacing the program with a newer version.
 //!
@@ -14,7 +14,7 @@ pub mod dirs;
 pub mod files;
 pub mod journal;
 pub mod state;
-pub mod tools;
 pub mod update;
 
+pub use consoles::tools;
 pub use runner::{process, urgency};
