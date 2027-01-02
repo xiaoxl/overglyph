@@ -9,11 +9,13 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead as _, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 use std::{env, fmt, fs};
 
 use foliosync::quarto::Map;
 use overglyph_quarto::engine::{self, Typesetter};
+use overglyph_quarto::{Later, Live};
 use quicktex::Keep;
 use runner::process::{self, Cancel};
 use runner::urgency;
@@ -47,6 +49,10 @@ impl fmt::Display for Wanted {
 
 /// If the program was started as an engine, does the work and returns the exit code.
 pub fn stand_in() -> Option<i32> {
+    // By a Quarto that we have started ourselves. This also remembers that we can do that.
+    if env::var_os(engine::ADDRESS).is_some() {
+        return engine::stand_in();
+    }
     let mut args = env::args_os();
     let name = PathBuf::from(args.next()?);
     let name = name.file_stem()?.to_str()?.to_lowercase();
@@ -133,12 +139,42 @@ pub fn arrange(cache: &Path) -> io::Result<PathBuf> {
     Ok(folder)
 }
 
-/// The documents Quarto rendered lately, the latest last.
+/// After saving, Quarto gets this long to come with the new version.
+const SAVED: Duration = Duration::from_secs(5);
+
+/// The documents Quarto rendered lately.
 #[derive(Default)]
 pub struct Documents {
-    /// By their `.tex` and the `PATH` to find TeX with.
-    known: Mutex<Vec<((PathBuf, String), Typesetter)>>,
+    /// The latest last.
+    known: Mutex<Vec<Known>>,
+    plan: Mutex<Plan>,
     pub cancel: Cancel,
+}
+
+struct Known {
+    tex: PathBuf,
+    /// The `PATH` to find TeX with.
+    path: String,
+    document: Option<PathBuf>,
+    /// Our copy.
+    pdf: PathBuf,
+    typesetter: Typesetter,
+}
+
+/// When to typeset what isn't saved. Quarto writes a `.tex` next to the document, and two at a time would mix them up, so
+/// ours has to stop when the user's Quarto is about to render.
+#[derive(Default)]
+struct Plan {
+    /// What is being written, and where.
+    text: Option<(PathBuf, String)>,
+    /// What is running.
+    live: Cancel,
+    /// Until then, Quarto may come because the document was saved.
+    hold: Option<Instant>,
+    /// It didn't the last time.
+    alone: bool,
+    /// How many others are using an engine now.
+    taking: usize,
 }
 
 /// Something was typeset.
@@ -147,6 +183,8 @@ pub struct Done {
     pub pdf: PathBuf,
     /// Only once more for the same render.
     pub again: bool,
+    /// What it was made from.
+    pub document: Option<PathBuf>,
     /// It was not fast.
     pub why: Option<quicktex::Why>,
 }
@@ -157,18 +195,116 @@ impl Documents {
         // Quarto and the user are waiting
         let _hurry = urgency::hurry();
         let file = wanted.args.iter().find(|arg| !arg.starts_with('-'))?;
-        let key = (wanted.folder.join(file), wanted.path.clone());
+        let (tex, path) = (wanted.folder.join(file), wanted.path.clone());
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        let old = known.iter().position(|(known, _)| *known == key).map(|at| known.remove(at).1);
-        let mut typesetter = old.unwrap_or_else(|| Typesetter::outside(Some(wanted.path.clone().into())));
+        let old = known.iter().position(|known| known.tex == tex && known.path == path).map(|at| known.remove(at));
+        let mut typesetter =
+            old.map_or_else(|| Typesetter::outside(wanted.path.clone().into()), |known| known.typesetter);
         typesetter.keep(keep);
-        let taken = typesetter.take(&wanted.engine, &wanted.folder, &wanted.args, &self.cancel);
+        // The document Quarto names, or else one with the same name
+        let near = ["qmd", "md", "ipynb", "Rmd"].map(|end| tex.with_extension(end));
+        let document = wanted.document.clone().into_iter().chain(near).find(|file| file.is_file());
+        let taken = typesetter.take(&wanted.engine, &wanted.folder, &wanted.args, document.as_deref(), &self.cancel);
         let why = typesetter.why;
-        known.push((key, typesetter));
+        let done = taken.map(|taken| Done { tex: taken.tex, pdf: taken.pdf, again: taken.again, document, why });
+        let (document, pdf) = done.as_ref().map(|done| (done.document.clone(), done.pdf.clone())).unwrap_or_default();
+        known.push(Known { tex, path, document, pdf, typesetter });
         if known.len() > MOST {
             known.remove(0);
         }
-        taken.map(|taken| Done { tex: taken.tex, pdf: taken.pdf, again: taken.again, why })
+        done
+    }
+
+    fn plan(&self) -> MutexGuard<'_, Plan> {
+        self.plan.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Quarto has come. What it does goes first; call [`went`](Self::went) afterwards.
+    pub fn comes(&self) {
+        let mut plan = self.plan();
+        plan.live.cancel();
+        plan.alone = false;
+        plan.taking += 1;
+    }
+
+    pub fn went(&self) {
+        let mut plan = self.plan();
+        plan.taking -= 1;
+        plan.hold = None;
+    }
+
+    /// The user typed this.
+    pub fn typed(&self, document: PathBuf, text: String) {
+        self.plan().text = Some((document, text));
+    }
+
+    /// Whether there is something to typeset for [`live`](Self::live).
+    pub fn pending(&self) -> bool {
+        self.plan().text.is_some()
+    }
+
+    /// Doesn't typeset what was typed until now.
+    pub fn forget(&self) {
+        self.plan().text = None;
+    }
+
+    /// What is on disk counts again.
+    pub fn discarded(&self, document: &Path) {
+        let mut plan = self.plan();
+        if let Some((_, text)) = plan.text.as_mut().filter(|(known, _)| known == document)
+            && let Ok(saved) = fs::read_to_string(document)
+        {
+            *text = saved;
+        }
+    }
+
+    /// The document, or one it includes, was saved, and Quarto's extension may have been told to render it then.
+    pub fn saved(&self) {
+        let mut plan = self.plan();
+        if !plan.alone {
+            plan.live.cancel();
+            plan.hold = Some(Instant::now() + SAVED);
+        }
+    }
+
+    /// Whether to wait for Quarto now.
+    pub fn holds(&self) -> bool {
+        let mut plan = self.plan();
+        if plan.hold.is_some_and(|until| until <= Instant::now()) {
+            // Whoever saves without rendering doesn't have to wait again
+            (plan.hold, plan.alone) = (None, true);
+        }
+        plan.hold.is_some() || plan.taking > 0
+    }
+
+    /// Typesets what was typed last, if Quarto has rendered that document before. Returns our copy of the PDF, too.
+    /// `cache` is the folder for stand-ins.
+    pub fn live(&self, cache: &Path, keep: Keep, cancel: &Cancel) -> Option<(PathBuf, Live, PathBuf)> {
+        let (document, text) = {
+            let mut plan = self.plan();
+            if plan.taking > 0 || plan.hold.is_some() {
+                return None;
+            }
+            plan.live = cancel.clone();
+            plan.text.clone()?
+        };
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = known.iter_mut().rev().find(|known| {
+            known.document.as_ref().is_some_and(|known| *known == document || engine::same_place(known, &document))
+        });
+        let Some(Known { pdf, typesetter, document: Some(input), .. }) = found else {
+            return Some((document, Live::Later(Later::First), PathBuf::new()));
+        };
+        typesetter.keep(keep);
+        let program = env::current_exe().and_then(|program| typesetter.with_program(&program, cache));
+        let live = match program {
+            Ok(()) => typesetter.live_outside(input, &text, pdf, cancel),
+            Err(_) => Live::Later(Later::Never),
+        };
+        if let Live::Made { map: Some(map), .. } = &live {
+            let _ = write_lines(map, &input.with_file_name(pdf.with_extension("tex").file_name()?), pdf);
+        }
+        Some((document, live, pdf.clone()))
     }
 
     /// Ends all engines.
@@ -179,8 +315,7 @@ impl Documents {
 
 /// Writes down next to our copy of the PDF which lines of the document each line of the `.tex` comes from: an object with
 /// `tex` and the fields of [`Map`], the entries one after the other.
-pub fn write_lines(document: &Path, tex: &Path, pdf: &Path) -> Option<()> {
-    let map = Map::new(document, tex)?;
+fn write_lines(map: &Map, tex: &Path, pdf: &Path) -> Option<()> {
     let flat = |places: &[[u32; 3]]| places.as_flattened().to_vec();
     let lines = serde_json::json!({
         "tex": tex, "files": map.files, "exact": flat(&map.exact), "near": flat(&map.near),
@@ -192,14 +327,8 @@ pub fn write_lines(document: &Path, tex: &Path, pdf: &Path) -> Option<()> {
 }
 
 impl Done {
-    /// The document this was made from: the one Quarto names, or else one with the same name.
-    pub fn document(&self, wanted: &Wanted) -> Option<PathBuf> {
-        let near = || ["qmd", "md", "ipynb", "Rmd"].map(|end| self.tex.with_extension(end)).into_iter();
-        wanted.document.clone().into_iter().chain(near()).find(|file| file.is_file())
-    }
-
     /// See [`write_lines`]. The `.tex` has to be still there, so this must come before Quarto goes on.
-    pub fn write_lines(&self, document: &Path) {
-        let _ = write_lines(document, &self.tex, &self.pdf);
+    pub fn write_lines(&self) -> Option<()> {
+        write_lines(&Map::new(self.document.as_ref()?, &self.tex)?, &self.tex, &self.pdf)
     }
 }

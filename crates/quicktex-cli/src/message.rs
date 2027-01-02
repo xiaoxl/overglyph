@@ -74,6 +74,8 @@ pub struct Settings {
     pub out: String,
     /// The folder with TeX's programs; looked for in `PATH` if empty.
     pub tex: String,
+    /// A folder for what only this program needs. Without it, Quarto documents aren't updated while typing.
+    pub cache: Option<PathBuf>,
     /// Update the PDF while typing.
     pub live: bool,
     /// Have engines stand by. Without them, nothing is faster and nothing is updated while typing.
@@ -92,6 +94,7 @@ impl Default for Settings {
             engine: Name::Pdf,
             out: ".".to_owned(),
             tex: String::new(),
+            cache: None,
             live: true,
             standby: true,
             standby_edit: true,

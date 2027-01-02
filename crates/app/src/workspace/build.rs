@@ -650,7 +650,7 @@ impl Workspace {
                 }
                 (this.held, this.blocked) = (None, None);
                 match live {
-                    Live::Made { sync, problems } => {
+                    Live::Made { sync, problems, .. } => {
                         this.build = if problems.is_empty() { BuildState::Done } else { BuildState::Failed };
                         let time = started.elapsed();
                         let slow = this.queue.learn(&path, time);

@@ -57,6 +57,20 @@ async function suite() {
     }
     await until("the mark moved with its line", () => shown().marks[2] > last[2]);
 
+    // Without saving
+    const result = fs.readFileSync(file("my-paper.pdf"));
+    for (const word of ["Four.", "Five.", "Six."]) {
+        const { version } = shown();
+        const edit = new vscode.WorkspaceEdit();
+        edit.insert(document.uri, new vscode.Position(line(document.getText(), "Words."), 0), `${word}\n\n`);
+        assert(await vscode.workspace.applyEdit(edit));
+        await until("updated while typing", () => shown().version > version && shown().drawn.length > 0);
+        await sleep(2000);
+    }
+    assert(document.isDirty && fs.readFileSync(file("my-paper.pdf")).equals(result), "what is saved stays");
+    assert(!fs.existsSync(file("my-paper.tex")));
+    await document.save();
+
     const part = await vscode.workspace.openTextDocument(file("part.qmd"));
     editor = await vscode.window.showTextDocument(part, vscode.ViewColumn.One);
     select(0);

@@ -21,19 +21,24 @@ export class Faults implements vscode.Disposable {
     }
 
     set(result: Result): void {
-        this.held.clear();
         const files = new Map<string, vscode.Diagnostic[]>();
         for (const problem of result.problems) {
             const file = problem.file ?? result.main;
             files.set(file, [...(files.get(file) ?? []), mark(problem)]);
         }
-        this.marked.get(result.main)?.forEach((uri) => this.problems.delete(uri));
+        this.clear(result.main);
         const uris = [...files].map(([file, marks]) => {
             const uri = vscode.Uri.file(file);
             this.problems.set(uri, marks);
             return uri;
         });
         this.marked.set(result.main, uris);
+    }
+
+    /** This document has none any more. */
+    clear(main: string | null): void {
+        this.held.clear();
+        this.marked.get(main ?? "")?.forEach((uri) => this.problems.delete(uri));
     }
 
     /** Half-written text is no error yet, so this only hints at it. */

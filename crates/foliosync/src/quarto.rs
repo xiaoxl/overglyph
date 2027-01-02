@@ -53,13 +53,19 @@ impl Map {
     pub fn new(input: &Path, tex: &Path) -> Option<Self> {
         let read = |path: &Path| std::fs::read(path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
         let parts = Parts::new(input, &read(input)?);
+        let lines = align(&parts.text, &read(tex)?);
+        Some(Self::of(&parts, &lines))
+    }
+
+    /// `lines` is the result of [`align`] for the whole text of `parts`.
+    pub fn of(parts: &Parts, lines: &[Origin]) -> Self {
         let mut map = Map { files: parts.files().map(Path::to_owned).collect(), ..Map::default() };
-        for (origin, number) in align(&parts.text, &read(tex)?).into_iter().zip(0..) {
+        for (origin, number) in lines.iter().zip(0..) {
             let place = |line| parts.origin(line).map(|(part, line)| [number, part, line]);
             map.exact.extend(origin.lines.iter().filter_map(|line| place(*line)));
             map.near.extend(origin.near.and_then(place));
         }
-        Some(map)
+        map
     }
 
     /// Converts SyncTeX, in which the `.tex` is called `tex`, to lines of [`files`](Self::files).
@@ -136,6 +142,9 @@ pub fn align(qmd: &str, tex: &str) -> Vec<Origin> {
         next = origin.lines.first().copied().or(next);
         if line.trim_start().starts_with("\\begin") {
             origin.near = next.or(origin.near);
+        } else if line.starts_with("\\end{document}") {
+            // Only the number of the last page is made there
+            origin.near = None;
         }
     }
     found
@@ -144,6 +153,12 @@ pub fn align(qmd: &str, tex: &str) -> Vec<Origin> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_end_belongs_to_nothing() {
+        let found = align("One\n\nLast\n", "\\begin{document}\nOne\n\nLast\n\n\\end{document}\n");
+        assert_eq!((&found[4].lines[..], found[5].near, &found[6]), (&[3][..], Some(3), &Origin::default()));
+    }
 
     #[test]
     fn a_map_gives_the_same_as_reading_it_here() {

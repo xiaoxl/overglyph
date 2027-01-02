@@ -324,6 +324,9 @@ impl Hook {
             Some(text) => command.env("OVERGLYPH_TEXT", text),
             None => command.env_remove("OVERGLYPH_TEXT"),
         };
+    }
+
+    fn put_aside(&self, command: &mut Command) {
         if let Some(aside) = &self.aside {
             command.args(["-M", &format!("latex-output-dir:{aside}")]);
         }
@@ -426,8 +429,11 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
         }
         // Quarto 1 starts R even when no code is run, and it can't tell which parts are code, so there it can only
         // replace the text
-        if let Some(hook) = hook.filter(|hook| tool == Tool::Q2 || hook.text.is_some()) {
-            hook.add(&mut command);
+        if let Some(hook) = hook {
+            if tool == Tool::Q2 || hook.text.is_some() {
+                hook.add(&mut command);
+            }
+            hook.put_aside(&mut command);
         }
         if let Some(to) = to
             && pdf::is_pdf(to)

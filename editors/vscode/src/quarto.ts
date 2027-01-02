@@ -30,6 +30,8 @@ export class Quarto implements vscode.Disposable {
     private next = 0;
     /** The PDFs made so far, by document, the latest last. */
     private readonly made = new Map<string, string>();
+    /** Those the running program knows. */
+    private readonly known = new Set<string>();
     private readonly disposables: vscode.Disposable[];
 
     /** `ask` hands it to the program and says whether that is running. */
@@ -173,15 +175,28 @@ export class Quarto implements vscode.Disposable {
     /** The program's answer. */
     answer(event: Typeset): void {
         if (event.document && event.pdf) {
-            this.made.delete(event.document);
-            this.made.set(event.document, event.pdf);
+            const document = same(event.document);
+            this.made.delete(document);
+            this.made.set(document, event.pdf);
+            this.known.add(document);
         }
         this.waiting.get(event.id)?.(event.done);
         this.waiting.delete(event.id);
     }
 
+    /** Whether this document was rendered, so that it can be updated while typing. */
+    follows(document: string): boolean {
+        return this.known.has(same(document));
+    }
+
+    /** Whether any was. */
+    get active(): boolean {
+        return this.known.size > 0;
+    }
+
     /** The program is gone, so Quarto has to go on without it. */
     gone(): void {
+        this.known.clear();
         this.waiting.forEach((resolve) => resolve(false));
         this.waiting.clear();
     }
@@ -192,8 +207,13 @@ export class Quarto implements vscode.Disposable {
         // The same as Quarto does for the .tex
         const stem = name.replace(/[ <>()|\\:&;#?*'/]/g, "-");
         const before = path.join(dir, ".quarto", "overglyph", stem, `${stem}.pdf`);
-        return this.made.get(document) ?? (fs.existsSync(before) ? before : [...this.made.values()].at(-1));
+        return this.made.get(same(document)) ?? (fs.existsSync(before) ? before : [...this.made.values()].at(-1));
     }
+}
+
+/** Everybody spells drive letters differently. */
+function same(file: string): string {
+    return vscode.Uri.file(file).fsPath;
 }
 
 function answers(pipe: string): Promise<boolean> {

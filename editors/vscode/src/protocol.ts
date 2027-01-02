@@ -10,6 +10,7 @@ export interface Settings {
     engine: string;
     out: string;
     tex: string;
+    cache: string;
     live: boolean;
     standby: boolean;
     standby_edit: boolean;

@@ -305,7 +305,7 @@ g1,5:1315635,3289088
         assert!(preview.outline().titles.is_empty());
 
         let files = preview.read_sync(SYNC.as_bytes()).unwrap();
-        let number = |name: &str| files.iter().position(|file| file == name).unwrap() as u32;
+        let number = |name: &str| files.iter().position(|file| Path::new(file) == Path::new(name)).unwrap() as u32;
         let (main, one) = (number("main.tex"), number("C:/work/one.tex"));
         let [page, x, y, ..] = preview.lines(&[one], 1, 4)[..] else { panic!() };
         assert_eq!(page, 0.);
@@ -324,7 +324,7 @@ g1,5:1315635,3289088
         assert!(preview.link(0, 1., 1.).is_none());
 
         let made = preview.redirect(one as usize, vec!["/d/a.qmd".into()], &[3, 0, 12], &[3, 0, 12]);
-        assert_eq!(made, ["/d/a.qmd"]);
+        assert!(made.iter().map(Path::new).eq([Path::new("/d/a.qmd")]));
         let source = preview.at(0, x + 1., y + 1.).unwrap();
         assert_eq!((source.file, source.line), (0, 12));
     }

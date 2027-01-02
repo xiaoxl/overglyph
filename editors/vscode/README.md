@@ -35,6 +35,8 @@ The [Quarto extension](https://marketplace.visualstudio.com/items?itemName=quart
 
 For marks and jumps between the PDF and the `.qmd`, including files it includes, run **QuickTeX: View PDF** while the `.qmd` is open. Keep Quarto's own preview open too, because Quarto renders again only while it is.
 
+Once Quarto has rendered a document, that window also follows what you type, without saving. This takes a few seconds, most of which Quarto needs to convert the document. Documents with code, and changes to the settings at the top, need to be rendered. To turn it off, set `quicktex.live` to `false`.
+
 This works by putting stand-ins for `pdflatex`, `lualatex` and `xelatex` first in the `PATH` of VS Code's terminals, if you use Quarto. They only do something when Quarto starts them; if you run `pdflatex` yourself, you get the real one. It doesn't work with the TinyTeX that Quarto installs itself, because Quarto doesn't look in `PATH` then. To turn it off, set `quicktex.quarto` to `false`.
 
 ## What it needs

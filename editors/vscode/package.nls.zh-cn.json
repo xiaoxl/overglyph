@@ -10,7 +10,7 @@
   "command.report": "显示最近做了什么、为什么",
   "command.menu": "显示所有操作",
   "setting.buildOnSave": "保存时编译。VS Code 自动保存的不算。",
-  "setting.live": "边写边更新 PDF，不用保存。文档保存或编译过一次以后才开始。需要打开 `#quicktex.standby#`。",
+  "setting.live": "边写边更新 PDF，不用保存。文档保存或编译过一次以后才开始；Quarto 文档要先渲染过一次 PDF。需要打开 `#quicktex.standby#`。",
   "setting.pdfWindow": "用哪个窗口显示 PDF。",
   "setting.pdfWindow.auto": "装了 LaTeX Workshop 就用它的，没装就用我们自己的。",
   "setting.pdfWindow.quicktex": "总是用我们自己的。",

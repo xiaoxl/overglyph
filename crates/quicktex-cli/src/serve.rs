@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use overglyph_quarto::{Later, Live};
 use quicktex::latexmk::Failure;
 use quicktex::notes::{self, note};
 use quicktex::queue::{LOOK, Next, PAUSE, Queue, Turn, Waiting, What, Work};
@@ -171,16 +172,24 @@ impl Server {
             Request::Changed { place, text } => {
                 urgency::typed();
                 state.queue.typed();
-                state.texts.insert(place.path.clone(), text);
+                if is_quarto(&place.path) {
+                    self.shared.quarto.typed(place.path.clone(), text);
+                } else {
+                    state.texts.insert(place.path.clone(), text);
+                }
                 self.place = Some(place);
                 self.pause = Some(Instant::now() + PAUSE);
             }
             Request::Discarded { path } => {
-                if state.texts.remove(&path).is_some() {
+                if is_quarto(&path) {
+                    self.shared.quarto.discarded(&path);
+                }
+                if state.texts.remove(&path).is_some() || is_quarto(&path) {
                     state.queue.typed();
                     self.pause = Some(Instant::now() + PAUSE);
                 }
             }
+            Request::Saved { place, .. } if is_quarto(&place.path) => self.shared.quarto.saved(),
             Request::Saved { place, auto } => {
                 state.texts.remove(&place.path);
                 if auto {
@@ -206,18 +215,21 @@ impl Server {
                 self.build();
             }
             Request::Stop {} => {
+                self.shared.quarto.forget();
                 state.queue.stop();
                 (self.next, self.pause) = (None, None);
             }
             Request::Typeset { id, wanted } => {
                 let (keep, standby) = (state.keeps(), state.settings.standby);
                 drop(state);
+                self.shared.quarto.comes();
                 let (previous, shared) = (self.quarto.take(), self.shared.clone());
                 self.quarto = Some(std::thread::spawn(move || {
                     if let Some(previous) = previous {
                         let _ = previous.join();
                     }
                     quarto(&shared, id, &wanted, standby.then_some(keep));
+                    shared.quarto.went();
                 }));
             }
             Request::Report {} => {
@@ -300,7 +312,15 @@ impl Server {
     fn update(&mut self) {
         let Some(place) = self.place.clone() else { return };
         let mut state = self.shared.state();
-        if !state.settings.live || !state.settings.standby || !state.queue.may_update() {
+        if !state.settings.live || !state.settings.standby {
+            return;
+        }
+        let quarto = is_quarto(&place.path);
+        if quarto && self.shared.quarto.holds() {
+            self.pause = Some(Instant::now() + PAUSE);
+            return;
+        }
+        if !state.queue.may_update() {
             return;
         }
         if let Some(left) = state.queue.rest() {
@@ -308,8 +328,14 @@ impl Server {
             return;
         }
         drop(state);
-        self.start(Work::Live { fresh: false }, move |shared, cancel| update(shared, &place, cancel));
+        let update = if quarto { update_quarto } else { update };
+        self.start(Work::Live { fresh: quarto }, move |shared, cancel| update(shared, &place, cancel));
     }
+}
+
+/// LaTeX doesn't read these; Quarto makes a `.tex` from them.
+fn is_quarto(path: &Path) -> bool {
+    path.extension().is_some_and(|end| end.eq_ignore_ascii_case("qmd") || end.eq_ignore_ascii_case("rmd"))
 }
 
 /// The document being written and how to build it.
@@ -483,21 +509,64 @@ fn typeset(shared: &Shared, session: &mut Session, cancel: &Cancel) {
     }
 }
 
+/// Typesets a Quarto document as it is in the editor.
+fn update_quarto(shared: &Shared, place: &Place, cancel: &Cancel) {
+    let (cache, keep) = {
+        let mut state = shared.state();
+        state.queue.took_text();
+        (state.settings.cache.clone(), state.keeps())
+    };
+    let Some(cache) = cache else { return };
+    shared.say(&Event::Started { main: &place.path, live: true });
+    let begun = Instant::now();
+    let Some((main, live, pdf)) = shared.quarto.live(&cache, keep, cancel).filter(|_| !cancel.cancelled()) else {
+        if shared.quarto.pending() {
+            // Quarto came first
+            shared.state().queue.update_later();
+        }
+        return;
+    };
+    let off = |why| shared.say(&Event::Off { main: Some(&main), why, file: None, line: None });
+    match live {
+        Live::Made { problems, .. } => {
+            let time = begun.elapsed();
+            let usual = {
+                let mut state = shared.state();
+                let usual = state.queue.learn(&main, time);
+                state.queue.updated(&main, None);
+                usual
+            };
+            let (ok, pdf) = (problems.is_empty(), Some(pdf));
+            shared.say(&result(
+                &main,
+                &Output { ok, pdf, problems, last: true, log: None, why: None },
+                true,
+                time,
+                usual,
+            ));
+        }
+        Live::Held(held) => shared.say(&Event::held(&main, held.as_ref())),
+        Live::Later(Later::First) => off("rendered"),
+        Live::Later(Later::Save) => off("code"),
+        Live::Later(Later::Never) => off("quarto"),
+        Live::Same | Live::Cancelled => {}
+    }
+}
+
 /// Typesets what Quarto wants, unless no engines may stand by.
 fn quarto(shared: &Shared, id: u64, wanted: &Wanted, keep: Option<Keep>) {
     let begun = Instant::now();
     let done = keep.and_then(|keep| shared.quarto.typeset(wanted, keep));
     let seconds = begun.elapsed().as_secs_f64();
-    let document = done.as_ref().and_then(|done| done.document(wanted));
-    if let Some((done, document)) = done.as_ref().filter(|done| !done.again).zip(document.as_deref()) {
-        done.write_lines(document);
+    if let Some(done) = done.as_ref().filter(|done| !done.again) {
+        done.write_lines();
     }
     note(format!("for Quarto: {wanted}, done {}, {seconds:.2} s", done.is_some()));
     shared.say(&Event::Typeset {
         id,
         done: done.is_some(),
         again: done.as_ref().is_some_and(|done| done.again),
-        document: document.as_deref(),
+        document: done.as_ref().and_then(|done| done.document.as_deref()),
         pdf: done.as_ref().map(|done| done.pdf.as_path()),
         seconds,
         why: done.as_ref().and_then(|done| done.why).map(why),

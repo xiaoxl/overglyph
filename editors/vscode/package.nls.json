@@ -10,7 +10,7 @@
   "command.report": "Show What Was Done and Why",
   "command.menu": "Show All Actions",
   "setting.buildOnSave": "Build when you save. Files that VS Code saves by itself don't count.",
-  "setting.live": "Update the PDF while you type, without saving. Starts after the document has been saved or built once. Needs `#quicktex.standby#`.",
+  "setting.live": "Update the PDF while you type, without saving. Starts after the document has been saved or built once; for Quarto, after it has been rendered as PDF. Needs `#quicktex.standby#`.",
   "setting.pdfWindow": "Which window shows the PDF.",
   "setting.pdfWindow.auto": "The one of LaTeX Workshop if that is installed, otherwise our own.",
   "setting.pdfWindow.quicktex": "Always our own.",

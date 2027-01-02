@@ -94,6 +94,9 @@ export class Status implements vscode.Disposable {
             settings: why ? t("only latexmk can build this, because of {0}", why) : t("only latexmk can build this"),
             elsewhere: t("another window or program is updating this document"),
             engine: t("the engine could not be used; save to build"),
+            rendered: t("render it with Quarto once first"),
+            code: t("its code or settings changed, or it has code; render it with Quarto"),
+            quarto: t("this document can only be updated by rendering it with Quarto"),
             runs: t("the text runs other programs, which is only done after saving"),
         }[off.why];
         this.settle("$(save) TeX", t("Not updated while typing: {0}", reason ?? off.why));

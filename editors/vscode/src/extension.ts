@@ -176,6 +176,7 @@ class Builder implements vscode.Disposable {
                 engine: settings.get("engine", "pdflatex"),
                 out: out ?? ".",
                 tex: settings.get("texFolder", ""),
+                cache: this.context.globalStorageUri.fsPath,
                 live: settings.get("live", true),
                 standby: settings.get("standby", true),
                 standby_edit: settings.get("standbyEdit", true),
@@ -186,14 +187,19 @@ class Builder implements vscode.Disposable {
     }
 
     private send(document: vscode.TextDocument): void {
-        if (isSource(document) && isPlain(document)) {
+        if (this.follows(document) && isPlain(document)) {
             this.sent.add(document.fileName);
             this.server?.say({ changed: { ...this.place(document), text: document.getText() } });
         }
     }
 
+    /** Whether the program wants to know what happens to this document. */
+    private follows(document: vscode.TextDocument): boolean {
+        return isSource(document) || (isQuarto(document) && this.quarto.follows(document.fileName));
+    }
+
     private changed({ document }: vscode.TextDocumentChangeEvent): void {
-        if (!isSource(document)) {
+        if (!this.follows(document)) {
             return;
         }
         // The first change after saving comes in two parts: the new text, while the document doesn't count as unsaved yet,
@@ -219,6 +225,12 @@ class Builder implements vscode.Disposable {
         const name = document.fileName;
         const reason = this.reasons.get(name) ?? vscode.TextDocumentSaveReason.Manual;
         this.reasons.delete(name);
+        if (isQuarto(document) && this.quarto.active) {
+            // Quarto may be about to render it, and another build would be in its way
+            this.sent.delete(name);
+            this.server?.say({ saved: { ...this.place(document), auto: true } });
+            return;
+        }
         if (!isSource(document)) {
             return;
         }
@@ -317,7 +329,7 @@ class Builder implements vscode.Disposable {
                 break;
             case "result":
                 this.crashes = 0;
-                this.last = event;
+                this.last = this.quarto.follows(event.main) ? this.last : event;
                 this.faults.set(event);
                 this.status.result(event);
                 if (event.pdf) {
@@ -342,6 +354,7 @@ class Builder implements vscode.Disposable {
                 this.quarto.answer(event);
                 if (event.done && !event.again && event.pdf) {
                     this.crashes = 0;
+                    this.faults.clear(event.document);
                     this.status.quarto(event);
                     this.pdfs.refresh(event.pdf);
                 }

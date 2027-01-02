@@ -59,5 +59,8 @@
   "Dark Pages": "深色页面",
   "Quarto makes PDFs faster": "让 Quarto 做 PDF 更快",
   "Typeset for Quarto in {0}": "给 Quarto 排版用了 {0}",
-  "There is no PDF yet. Render the document as PDF with Quarto first, in a new terminal.": "还没有 PDF。先在新开的终端里用 Quarto 把它渲染成 PDF。"
+  "There is no PDF yet. Render the document as PDF with Quarto first, in a new terminal.": "还没有 PDF。先在新开的终端里用 Quarto 把它渲染成 PDF。",
+  "render it with Quarto once first": "先用 Quarto 渲染一次",
+  "its code or settings changed, or it has code; render it with Quarto": "代码或设置改了，或者文档里有代码，要用 Quarto 渲染",
+  "this document can only be updated by rendering it with Quarto": "这份文档只能靠 Quarto 渲染来更新"
 }

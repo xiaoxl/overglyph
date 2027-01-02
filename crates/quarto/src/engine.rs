@@ -24,7 +24,7 @@ use crate::cells::Record;
 use crate::{Pending, Tool, jupyter};
 
 /// How the stand-in finds us, and the real engine.
-const ADDRESS: &str = "OVERGLYPH_TEX";
+pub const ADDRESS: &str = "OVERGLYPH_TEX";
 const REAL_PATH: &str = "OVERGLYPH_TEX_PATH";
 
 const ENGINES: [(&str, Engine); 3] =
@@ -225,10 +225,21 @@ pub struct Typesetter {
     pub why: Option<Why>,
     /// Which engines stand by.
     pub(crate) keep: Keep,
-    /// Where TeX is, if not where this program would look.
-    pub(crate) path: Option<OsString>,
-    /// When the `.tex` was written that was typeset last by [`take`](Self::take).
+    /// Only if Quarto was started by others.
+    pub(crate) outside: Option<Outside>,
+}
+
+/// What a typesetter knows that only does what stand-ins of others ask for.
+#[derive(Default)]
+pub(crate) struct Outside {
+    /// The `PATH` Quarto had.
+    pub(crate) path: OsString,
+    /// When the `.tex` was written that was typeset last by [`Typesetter::take`].
     taken: Option<SystemTime>,
+    /// The document as it was then, and that `.tex`.
+    pub(crate) real: Option<(String, Vec<u8>)>,
+    /// The format, once we have found out which one gives that `.tex`.
+    pub(crate) to: Option<String>,
 }
 
 /// What [`Typesetter::take`] has done.
@@ -252,12 +263,12 @@ impl Typesetter {
     /// `program` is a program that calls [`stand_in`] at startup; its stand-ins go in `cache`.
     pub fn new(program: &Path, cache: &Path) -> io::Result<Self> {
         let folder = folder(program, cache, "engines")?;
-        Ok(Self { program: program.to_owned(), folder, ..Self::outside(None) })
+        Ok(Self { program: program.to_owned(), folder, outside: None, ..Self::outside(OsString::new()) })
     }
 
-    /// For programs with their own way of hearing from stand-ins, which only use [`take`](Self::take). `path` is the
-    /// `PATH` to find TeX with.
-    pub fn outside(path: Option<OsString>) -> Self {
+    /// For programs with their own way of hearing from stand-ins, see [`take`](Self::take). `path` is the `PATH` to
+    /// find TeX and Quarto with.
+    pub fn outside(path: OsString) -> Self {
         Self {
             program: PathBuf::new(),
             folder: PathBuf::new(),
@@ -275,27 +286,50 @@ impl Typesetter {
             full: false,
             why: None,
             keep: Keep::default(),
-            path,
-            taken: None,
+            outside: Some(Outside { path, ..Outside::default() }),
         }
     }
 
+    /// Lets one that is [`outside`](Self::outside) start Quarto itself for [`live_outside`](Self::live_outside).
+    /// `program` and `cache` are as for [`new`](Self::new).
+    pub fn with_program(&mut self, program: &Path, cache: &Path) -> io::Result<()> {
+        self.folder = folder(program, cache, "typing")?;
+        self.program = program.to_owned();
+        Ok(())
+    }
+
     /// Does what Quarto wanted this engine to do in this folder. `None` if it can't be done properly and the real
-    /// engine has to do it.
-    pub fn take(&mut self, name: &str, folder: &Path, args: &[String], cancel: &Cancel) -> Option<Taken> {
+    /// engine has to do it. `document` is what Quarto was rendering, if known.
+    pub fn take(
+        &mut self,
+        name: &str,
+        folder: &Path,
+        args: &[String],
+        document: Option<&Path>,
+        cancel: &Cancel,
+    ) -> Option<Taken> {
         let words = args.iter().map(String::as_str);
         let request = Request::of(name, folder, words, |option| HARMLESS.contains(&option))?;
         let main = request.main.clone();
+        if let Some(document) = document {
+            self.tex = document.with_file_name(main.file_name()?);
+        }
         let written = || fs::metadata(&main).and_then(|about| about.modified()).ok();
-        if written() != self.taken {
+        if written() != self.outside.as_ref()?.taken {
             // Another render: even with the same text, a picture may be different
             self.last = None;
         }
         let again = self.last.is_some();
+        let text = document.and_then(|document| fs::read_to_string(document).ok());
         self.typeset(request, cancel)?;
-        self.taken = written();
+        if let Some(text) = &text {
+            self.compare(text);
+        }
+        let (tex, real) = self.last.clone()?;
+        let outside = self.outside.as_mut()?;
+        (outside.taken, outside.real) = (written(), text.map(|text| (text, real)));
         let pdf = self.session.as_ref()?.job().folder().join(main.file_name()?).with_extension("pdf");
-        Some(Taken { tex: main, pdf, again })
+        Some(Taken { tex, pdf, again })
     }
 
     /// Chooses which engines stand by. Those no longer wanted end at once.
@@ -312,7 +346,10 @@ impl Typesetter {
     /// How to typeset this one, with the TeX that was chosen.
     pub(crate) fn job(&self, tex: &Path, engine: Engine) -> Option<Job> {
         let job = job(tex, Some(engine))?;
-        Some(if self.path.is_some() { job.with_path(self.path.clone()) } else { job })
+        Some(match &self.outside {
+            Some(outside) => job.with_path(Some(outside.path.clone())),
+            None => job,
+        })
     }
 
     /// Typesets this one and puts the results next to the `.tex`. `None` if it can't be done properly, and the real
@@ -329,8 +366,7 @@ impl Typesetter {
             fs::write(&main, &text).ok()?;
         }
         // Without our own stand-ins nobody else looks for the SyncTeX there, and Quarto wouldn't remove it
-        let outside = self.program.as_os_str().is_empty();
-        let ends: &[_] = if outside { &["pdf", "log"] } else { &["pdf", "log", "synctex.gz"] };
+        let ends: &[_] = if self.outside.is_some() { &["pdf", "log"] } else { &["pdf", "log", "synctex.gz"] };
         let put = || {
             for &end in ends {
                 let made = job.folder().join(main.file_name()?).with_extension(end);
@@ -464,7 +500,8 @@ pub(crate) fn place(from: &Path, to: &Path) -> io::Result<()> {
     fs::write(to, fs::read(from)?)
 }
 
-fn same_place(one: &Path, other: &Path) -> bool {
+/// Whether both are the same file, however the folder is spelled.
+pub fn same_place(one: &Path, other: &Path) -> bool {
     let real = |path: &Path| path.parent().and_then(|folder| folder.canonicalize().ok());
     one.file_name() == other.file_name() && real(one).is_some_and(|folder| real(other) == Some(folder))
 }

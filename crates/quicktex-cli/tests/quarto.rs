@@ -5,6 +5,10 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -128,5 +132,108 @@ fn quarto_uses_what_stands_by() {
     assert!(ok && answer["done"] == true, "{answer}");
 
     drop(serve.stdin.take());
+    assert!(serve.wait().unwrap().success());
+}
+
+/// Renders with the real Quarto 1, and answers its stand-ins as the editor would.
+#[test]
+fn what_is_typed_is_typeset_between_renders() {
+    if !has("quarto") || !has("latexmk") || !has("pdflatex") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    let cache = folder.join("cache");
+    let ours = stand_ins(&cache);
+    let pipe = folder.join("pipe");
+    let listener = UnixListener::bind(&pipe).unwrap();
+    let mut serve = Command::new(QUICKTEX);
+    let mut serve = serve.arg("serve").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let input = Arc::new(Mutex::new(serve.stdin.take()));
+    let say = |message: &Value| writeln!(input.lock().unwrap().as_mut().unwrap(), "{message}").unwrap();
+    let (answer, answers) = channel();
+    let (event, events) = channel();
+    let output = BufReader::new(serve.stdout.take().unwrap());
+    thread::spawn(move || {
+        for line in output.lines().map_while(Result::ok) {
+            let value: Value = serde_json::from_str(&line).unwrap();
+            let to = if value["event"] == "typeset" { &answer } else { &event };
+            let _ = to.send(value);
+        }
+    });
+    let other = input.clone();
+    thread::spawn(move || {
+        for (id, stream) in listener.incoming().map_while(Result::ok).enumerate() {
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let mut wanted: Value = serde_json::from_str(&line).unwrap();
+            wanted["id"] = json!(id);
+            let Some(input) = &mut *other.lock().unwrap() else { return };
+            writeln!(input, "{}", json!({ "typeset": wanted })).unwrap();
+            let done = answers.recv().unwrap()["done"] == true;
+            writeln!(&stream, "{}", if done { "done" } else { "no" }).unwrap();
+        }
+    });
+    let next = |name: &str| {
+        loop {
+            let event = events.recv_timeout(Duration::from_secs(60)).unwrap();
+            if event["event"] == name {
+                return event;
+            }
+            if event["event"] == "off" {
+                say(&json!({"report": {}}));
+                let report = events.iter().find(|event| event["event"] == "report").unwrap();
+                panic!("{event}, not {name}\n{}", report["text"].as_str().unwrap());
+            }
+            assert!(event["event"] != "failed", "{event}, not {name}");
+        }
+    };
+
+    let file = folder.join("my talk.qmd");
+    // Both formats use the same `.tex`, and options of one must not get lost
+    let doc = |words: &str| {
+        format!(
+            "---\ntitle: One\nformat:\n  beamer: default\n  pdf:\n    toc: true\n    pdf-engine: pdflatex\n---\n\n\
+             ## Part {{#sec-a}}\n\nSee @sec-a.\n\n{words}\n"
+        )
+    };
+    let render = |words: &str| {
+        std::fs::write(&file, doc(words)).unwrap();
+        let path = std::env::split_paths(&std::env::var_os("PATH").unwrap()).collect::<Vec<_>>();
+        let path = std::env::join_paths([ours.clone()].into_iter().chain(path)).unwrap();
+        let mut quarto = Command::new("quarto");
+        quarto.args(["render", "my talk.qmd", "--to", "pdf", "-M", "latex-tinytex:false"]).current_dir(&folder);
+        quarto.env("PATH", path).env("QUICKTEX_STAND_IN", format!("{}|{}", pipe.display(), ours.display()));
+        let output = quarto.output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    };
+    let typed = |words: &str| say(&json!({"changed": {"path": file, "root": folder, "text": doc(words)}}));
+    say(&json!({"settings": {"cache": cache}}));
+
+    render("Saved.");
+    let result = std::fs::read(folder.join("my-talk.pdf")).unwrap();
+    typed("Typed.");
+    let made = next("result");
+    assert_eq!((&made["main"], &made["live"], &made["ok"]), (&json!(file), &json!(true), &json!(true)), "{made}");
+    let pdf = PathBuf::from(made["pdf"].as_str().unwrap());
+    let lines =
+        || -> Value { serde_json::from_slice(&std::fs::read(pdf.with_extension("lines.json")).unwrap()).unwrap() };
+    assert_eq!(lines()["files"], json!([file]));
+    assert!(std::fs::read(&pdf).unwrap() != result, "ours is new");
+    assert!(std::fs::read(folder.join("my-talk.pdf")).unwrap() == result, "Quarto's is left alone");
+    assert!(!folder.join("my-talk.tex").exists() && !folder.join("my talk_files").exists());
+    next("idle");
+
+    typed("Half $x");
+    assert_eq!(next("held")["line"], 14);
+    next("idle");
+    // Saving means that Quarto may come, so typing has to wait for it
+    say(&json!({"saved": {"path": file, "root": folder, "auto": true}}));
+    typed("Typed $x$ once more.");
+    render("Half $x$");
+    assert_eq!(next("result")["ok"], true);
+    next("idle");
+
+    *input.lock().unwrap() = None;
     assert!(serve.wait().unwrap().success());
 }
