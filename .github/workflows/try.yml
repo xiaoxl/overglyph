@@ -1,11 +1,11 @@
-# Tries something out on real Windows; runs whenever this file or the extension changes. This time: the extension in
-# VS Code, together with LaTeX Workshop, its own PDF window, and with Quarto's extension.
+# Tries something out on real Windows; runs whenever this file, the extension or what it is made of changes. This time:
+# the extension in VS Code, together with LaTeX Workshop, its own PDF window, and with Quarto's extension.
 name: Try
 
 on:
   push:
     branches: ["claude/**"]
-    paths: [".github/workflows/try.yml", ".github/try/**", "editors/vscode/**"]
+    paths: [".github/workflows/try.yml", ".github/try/**", "editors/vscode/**", "crates/quicktex*/**", "crates/quarto/**", "crates/foliosync*/**"]
 
 permissions:
   contents: read
