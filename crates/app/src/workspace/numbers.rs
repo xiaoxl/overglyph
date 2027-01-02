@@ -1,7 +1,6 @@
 //! LaTeX numbers in the outline and completion.
 
 use overglyph_core::language::Language;
-use overglyph_core::outline::Heading;
 use overglyph_tex::warmtex::{Kind as What, Named, Numbers};
 
 use super::*;
@@ -23,17 +22,6 @@ fn describe(named: &Named) -> String {
     fill(t(text), &[("number", &named.number)])
 }
 
-/// Writes the numbers onto the matching headings.
-fn number(headings: &mut [Heading], path: &Path, numbers: &Numbers) {
-    let mut here = numbers.headings.iter().filter(|heading| heading.file == path).peekable();
-    for heading in headings {
-        while here.next_if(|numbered| numbered.line < heading.line).is_some() {}
-        if let Some(numbered) = here.next_if(|numbered| numbered.line == heading.line) {
-            heading.number = numbered.number.clone();
-        }
-    }
-}
-
 impl Workspace {
     /// Recomputes the outline of `tab`; for LaTeX, also the numbering of the whole document.
     pub(super) async fn outline_now(this: &WeakEntity<Self>, tab: Entity<Tab>, cx: &mut AsyncApp) -> Result<()> {
@@ -53,7 +41,7 @@ impl Workspace {
                 let evidence = known.map_or_else(|| Evidence::from_disk(&main), |(_, evidence)| evidence);
                 let unsaved = unsaved.into_iter().map(|(path, text)| (path, text.to_string())).collect();
                 let Some(numbers) = Numbers::read(&main, unsaved, evidence.as_ref()) else { return (headings, None) };
-                number(&mut headings, &path, &numbers);
+                outline::number(&mut headings, &path, &numbers);
                 let labels: HashMap<_, _> =
                     numbers.labels.iter().map(|(key, named)| (key.clone(), describe(named))).collect();
                 (headings, Some((main, evidence, labels)))

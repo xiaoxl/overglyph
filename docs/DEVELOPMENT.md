@@ -40,7 +40,7 @@ cargo run -p overglyph-cli -- tools         # 命令行：找到了哪些工具
 | crate | 从哪里读起 |
 |---|---|
 | `app` | 见下表 |
-| `core` | `file.rs` 读写和编码，`project.rs` 项目和参考文件夹，`settings.rs` 设置，`config.rs` 项目自己的设置（`.overglyph.toml`），`complete.rs` 补全，`outline.rs` 大纲，`render.rs` Markdown 预览用的文字处理，`recovery.rs` 意外退出后的恢复 |
+| `core` | `file.rs` 读写和编码，`project.rs` 项目和参考文件夹，`settings.rs` 设置，`config.rs` 项目自己的设置（`.overglyph.toml`），`render.rs` Markdown 预览用的文字处理，`recovery.rs` 意外退出后的恢复 |
 | `tex` | 很薄：把项目设置变成 `warmtex` 要的主文件和引擎 |
 | `math` | 收集宏、编号、交给 RaTeX 排版 |
 | `terminal` | `program.rs` 运行，`screen.rs` 屏幕内容，`environment.rs` 项目的 Python 和 R 环境，`tools.rs` 检查工具 |
