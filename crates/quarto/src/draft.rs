@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use foliosync::synctex::{Origin, SyncTex};
 use host::process::Cancel;
@@ -321,8 +322,11 @@ impl Typesetter {
         self.capture = Some(None);
         let typesetter = &std::cell::RefCell::new(Some(&mut *self));
         let order = Order { input, to: Some(to), execute: false, sync: true, vars, typesetter, hook: Some(&hook) };
+        let begun = Instant::now();
         let result = render(tool, &order, cancel);
         let captured = self.capture.take().flatten();
+        let (time, done) = (begun.elapsed().as_secs_f32(), captured.is_some());
+        note(format!("while typing: {tool:?} converted to {to}, {done}, {time:.2} s"));
         let _ = match kept {
             Some(old) => fs::write(&tex, old),
             None => fs::remove_file(&tex),

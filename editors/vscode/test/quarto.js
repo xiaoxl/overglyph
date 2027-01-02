@@ -1,4 +1,5 @@
 const assert = require("node:assert");
+const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const vscode = require("vscode");
@@ -8,6 +9,13 @@ const { sleep, until } = require("./until");
 exports.run = async () => {
     try {
         await suite();
+    } catch (error) {
+        if (process.platform === "win32") {
+            // Something may be stuck
+            const list = "Get-CimInstance Win32_Process | Sort-Object CreationDate | Select-Object -Last 45 | ForEach-Object { '{0} {1} {2:HH:mm:ss} {3} {4}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate, $_.Name, $_.CommandLine }";
+            console.log(spawnSync("powershell", ["-NoProfile", "-Command", list], { encoding: "utf8" }).stdout);
+        }
+        throw error;
     } finally {
         // Its answer ends up in the log
         await vscode.commands.executeCommand("quicktex.report");
