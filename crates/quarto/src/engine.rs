@@ -27,6 +27,10 @@ use crate::{Pending, Tool, jupyter};
 pub const ADDRESS: &str = "OVERGLYPH_TEX";
 const REAL_PATH: &str = "OVERGLYPH_TEX_PATH";
 
+/// Set for a Quarto that only wants to know whether `tlmgr --version` succeeds. Quarto 1 asks three times for each PDF, and
+/// on Windows each time takes about a second.
+pub(crate) const TLMGR: &str = "OVERGLYPH_TLMGR";
+
 const ENGINES: [(&str, Engine); 3] =
     [("lualatex", Engine::LuaLatex), ("xelatex", Engine::XeLatex), ("pdflatex", Engine::PdfLatex)];
 
@@ -75,6 +79,11 @@ pub fn stand_in() -> Option<i32> {
     // Not told whom to ask, and must not open a window either
     let (Some(address), Some(path)) = (env::var(ADDRESS).ok(), env::var_os(REAL_PATH)) else { return Some(1) };
     let args: Vec<OsString> = args.collect();
+    if name == "tlmgr" && args == ["--version"] && env::var_os(TLMGR).is_some() {
+        // It has no stand-in unless it is installed
+        println!("tlmgr");
+        return Some(0);
+    }
     match if engine { ask(&address, &name, &args) } else { None }.as_deref() {
         Some(DONE) => return Some(0),
         Some(STOP) => return Some(1),
@@ -93,6 +102,18 @@ pub fn find(name: &str, path: &OsStr) -> Option<PathBuf> {
     let folders: Vec<_> = env::split_paths(path).collect();
     let files = folders.iter().flat_map(|folder| ends.iter().map(move |end| folder.join(format!("{name}{end}"))));
     files.into_iter().find(|file| file.is_file())
+}
+
+/// On Windows `tlmgr` is a `.bat`, and Quarto only recognizes that name. If `real` is one, puts a script of that name next
+/// to the stand-in.
+pub fn put_script(real: &Path, folder: &Path, name: &str) -> io::Result<()> {
+    if let Some(end) = real.extension().filter(|end| cfg!(windows) && *end != "exe") {
+        let script = folder.join(name).with_extension(end);
+        if !script.exists() {
+            fs::write(script, format!("@\"%~dp0{name}.exe\" %*\r\n"))?;
+        }
+    }
+    Ok(())
 }
 
 /// The `PATH` that `command` will get.
@@ -443,12 +464,8 @@ impl Typesetter {
         for name in ENGINES.iter().map(|(name, _)| *name).chain(COMPANIONS) {
             let to = self.folder.join(format!("{name}{}", env::consts::EXE_SUFFIX));
             let real = find(name, path);
-            // On Windows `tlmgr` is a `.bat`, and q2 only recognizes that name
-            if let Some(end) = real.as_ref().and_then(|real| real.extension()).filter(|end| *end != "exe") {
-                let script = self.folder.join(name).with_extension(end);
-                if cfg!(windows) && !script.exists() {
-                    fs::write(script, format!("@\"%~dp0{name}.exe\" %*\r\n"))?;
-                }
+            if let Some(real) = &real {
+                put_script(real, &self.folder, name)?;
             }
             match (real.is_some(), to.exists()) {
                 (true, false) => put(&self.program, &self.folder, name)?,

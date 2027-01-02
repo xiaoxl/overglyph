@@ -24,6 +24,9 @@ use serde::{Deserialize, Serialize};
 /// The pipe the editor listens on, and the folder with the stand-ins, separated by `|`.
 const ENDPOINT: &str = "QUICKTEX_STAND_IN";
 
+/// TeX Live's package manager.
+const TLMGR: &str = "tlmgr";
+
 /// Engines stand by for this many documents at most.
 const MOST: usize = 2;
 
@@ -56,23 +59,54 @@ pub fn stand_in() -> Option<i32> {
     let mut args = env::args_os();
     let name = PathBuf::from(args.next()?);
     let name = name.file_stem()?.to_str()?.to_lowercase();
-    if !engine::names().any(|engine| engine == name) {
+    if !names().any(|known| known == name) {
         return None;
     }
     let args: Vec<_> = args.collect();
+    if name == TLMGR {
+        if args == ["--version"] && by_quarto() {
+            // It asks several times for each PDF whether this succeeds, which takes long, and nothing else. There is
+            // no stand-in unless it is installed.
+            println!("{name}");
+            return Some(0);
+        }
+        return Some(run_real(&name, &args));
+    }
     let endpoint = env::var(ENDPOINT).unwrap_or_default();
-    let (pipe, ours) = endpoint.split_once('|').unwrap_or_default();
-    let path = without(&env::var_os("PATH").unwrap_or_default(), Path::new(ours));
-    if ask(pipe, &name, &args, &path).is_some() {
+    let (pipe, _) = endpoint.split_once('|').unwrap_or_default();
+    if by_quarto() && ask(pipe, &name, &args, &real_path()).is_some() {
         return Some(0);
     }
-    let Some(real) = engine::find(&name, &path).filter(|real| !is_this(real)) else {
+    Some(run_real(&name, &args))
+}
+
+/// Everything that can have a stand-in.
+fn names() -> impl Iterator<Item = &'static str> {
+    engine::names().chain([TLMGR])
+}
+
+/// Whether Quarto started this. Its launcher sets these for everything it starts.
+fn by_quarto() -> bool {
+    ["QUARTO_SHARE_PATH", "QUARTO_BIN_PATH"].iter().any(|name| env::var_os(name).is_some())
+}
+
+/// Runs the program that we stand in for.
+fn run_real(name: &str, args: &[OsString]) -> i32 {
+    let path = real_path();
+    let Some(real) = engine::find(name, &path).filter(|real| !is_this(real)) else {
         eprintln!("{name}: not found");
-        return Some(127);
+        return 127;
     };
     let mut real = Command::new(real);
     process::hide(&mut real);
-    Some(real.args(&args).env("PATH", path).status().ok().and_then(|status| status.code()).unwrap_or(1))
+    real.args(args).env("PATH", path).status().ok().and_then(|status| status.code()).unwrap_or(1)
+}
+
+/// The `PATH` without the stand-ins.
+fn real_path() -> OsString {
+    let endpoint = env::var(ENDPOINT).unwrap_or_default();
+    let ours = endpoint.split_once('|').unwrap_or_default().1;
+    without(&env::var_os("PATH").unwrap_or_default(), Path::new(ours))
 }
 
 /// Otherwise it would start itself for ever.
@@ -87,8 +121,6 @@ fn without(path: &OsStr, folder: &Path) -> OsString {
 
 /// Asks the editor. `None` means the real engine has to do it.
 fn ask(pipe: &str, name: &str, args: &[OsString], path: &OsStr) -> Option<()> {
-    // Its launcher sets this for everything it starts
-    env::var_os("QUARTO_SHARE_PATH").or_else(|| env::var_os("QUARTO_BIN_PATH"))?;
     let document = env::var_os("QUARTO_DOCUMENT_PATH").zip(env::var_os("QUARTO_DOCUMENT_FILE"));
     let wanted = Wanted {
         engine: name.to_owned(),
@@ -130,10 +162,11 @@ pub fn arrange(cache: &Path) -> io::Result<PathBuf> {
     let program = env::current_exe()?;
     let folder = engine::folder(&program, cache, "engines")?;
     let path = env::var_os("PATH").unwrap_or_default();
-    for name in engine::names() {
+    for name in names() {
         // Quarto would believe that it is there
-        if engine::find(name, &without(&path, &folder)).is_some() {
+        if let Some(real) = engine::find(name, &without(&path, &folder)) {
             engine::put(&program, &folder, name)?;
+            engine::put_script(&real, &folder, name)?;
         }
     }
     Ok(folder)

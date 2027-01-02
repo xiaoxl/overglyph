@@ -26,9 +26,13 @@ fn stand_ins(cache: &Path) -> PathBuf {
 
 /// Starts `pdflatex` the way Quarto does, in a terminal of the editor.
 fn start(folder: &Path, stand_ins: &Path, pipe: &Path, quarto: bool, args: &[&str]) -> Child {
+    start_as("pdflatex", folder, stand_ins, pipe, quarto, args)
+}
+
+fn start_as(name: &str, folder: &Path, stand_ins: &Path, pipe: &Path, quarto: bool, args: &[&str]) -> Child {
     let path = std::env::split_paths(&std::env::var_os("PATH").unwrap()).collect::<Vec<_>>();
     let path = std::env::join_paths([stand_ins.to_owned()].into_iter().chain(path)).unwrap();
-    let mut command = Command::new(stand_ins.join("pdflatex"));
+    let mut command = Command::new(stand_ins.join(name));
     command.args(args).current_dir(folder).env("PATH", path).stdout(Stdio::piped());
     command.env("QUICKTEX_STAND_IN", format!("{}|{}", pipe.display(), stand_ins.display()));
     command.env_remove("QUARTO_SHARE_PATH").env_remove("QUARTO_BIN_PATH");
@@ -56,6 +60,16 @@ fn others_get_the_real_engine() {
     for quarto in [true, false] {
         let output = start(dir.path(), &ours, &pipe, quarto, &["--version"]).wait_with_output().unwrap();
         assert_eq!(first_line(&output), real);
+    }
+    // Quarto only asks whether it is there; everybody else gets the real one
+    if has("tlmgr") {
+        let real = first_line(&Command::new("tlmgr").arg("--version").output().unwrap());
+        for (quarto, says) in [(true, "tlmgr"), (false, &*real)] {
+            let child = start_as("tlmgr", dir.path(), &ours, &pipe, quarto, &["--version"]);
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success());
+            assert_eq!(first_line(&output), says);
+        }
     }
     // The editor is there, but the user started it
     let listener = UnixListener::bind(&pipe).unwrap();

@@ -415,6 +415,9 @@ fn render(tool: Tool, order: &Order, cancel: &Cancel) -> Result<(Output, String)
     for program in programs(tool) {
         let mut command = tools::command(program);
         command.arg("render").current_dir(folder).envs(vars).env("NO_COLOR", "1");
+        if tool == Tool::Quarto1 {
+            command.env(engine::TLMGR, "1");
+        }
         if let Some(name) = input.file_name().filter(|_| !input.is_dir()) {
             // A file name starting with - must not be taken for an option
             command.arg(Path::new(".").join(name));
