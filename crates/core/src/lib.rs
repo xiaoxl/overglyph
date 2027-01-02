@@ -4,11 +4,10 @@ pub mod comment;
 pub mod config;
 pub mod file;
 pub mod folder;
-pub mod picture;
 pub mod project;
 pub mod recovery;
 pub mod render;
 pub mod search;
 pub mod settings;
 
-pub use warmtex_editing::{complete, language, outline, run};
+pub use warmtex_editing::{complete, language, outline, picture, run};

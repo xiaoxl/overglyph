@@ -1,5 +1,6 @@
 //! Pasting pictures: saves them in the project, then writes them into the body.
 
+use foliosync::quarto::parts::includer;
 use overglyph_core::language::Language;
 use overglyph_core::picture;
 
@@ -21,21 +22,26 @@ impl Workspace {
         let root = self.root(cx).map(Path::to_owned);
         let latex = root.clone().filter(|_| self.kind() == Kind::Latex);
         let (entry, last) = (self.entry.clone(), self.main.clone());
-        let folder = cx.global::<Session>().settings().picture_folder.clone();
+        let settings = cx.global::<Session>().settings();
+        let latex_text = language == Language::Latex;
+        let folder = if latex_text { &settings.picture_folder_latex } else { &settings.picture_folder };
+        let rules = crate::picture::rules(folder, &settings.picture_name);
         // The main file may be open and not saved yet
         let open: HashMap<_, _> =
             self.tabs.iter().filter_map(|tab| Some((tab.read(cx).path.clone()?, tab.read(cx).text(cx)))).collect();
         let work = cx.background_spawn(async move {
-            // LaTeX paths are relative to the main file, all others to the document itself
-            let main = (language == Language::Latex)
+            // Both LaTeX and Quarto see paths from the main document
+            let main = latex_text
                 .then(|| target::main_file(entry.as_deref(), Some(&path), latex.as_deref(), last.as_deref()))
                 .flatten();
-            let base = main.as_deref().unwrap_or(&path).parent().unwrap_or(Path::new("")).to_owned();
-            let project = root.unwrap_or_else(|| base.clone());
+            let outer = root.as_deref().filter(|_| !latex_text);
+            let outer = outer.and_then(|root| includer(&path, &picture::documents(root)));
+            let base =
+                main.as_deref().or(outer.as_deref()).unwrap_or(&path).parent().unwrap_or(Path::new("")).to_owned();
             let mut names = vec![];
             let mut failed = None;
             for pasted in pictures {
-                match crate::picture::store(pasted, language, &base.join(&folder), &project) {
+                match crate::picture::store(pasted, language, &rules, &base, root.as_deref()) {
                     Ok(file) => names.push(picture::relative(&base, &file)),
                     Err(e) => failed = Some(e),
                 }

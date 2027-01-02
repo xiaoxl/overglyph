@@ -47,7 +47,7 @@ Quarto uses LaTeX to make PDFs, so Overglyph hands that step to the same waiting
 - **Quarto** – live web preview and PDF, both in sync with the source
 - **R and Python consoles** – run the current statement, selection or chunk with `Ctrl+Enter`; no Jupyter needed. Plots appear beside the text
 - **Project environments** – finds the project's `.venv`, conda environment or `renv` and uses it for the consoles and Quarto alike
-- **Images** – paste a screenshot and it is saved into the project with the right syntax inserted
+- **Images** – paste a screenshot and it is saved into the project with the right syntax inserted; where it goes and what it is called can be changed
 - **Git** – clone, commit, push and pull; create, switch, merge and delete branches; review changes; compare a file with any earlier version and bring it back; changed lines are marked beside the line numbers
 - **Two sides kept apart** – source files on the left, previews on the right; each side can be split, and tabs move into their own windows
 - Command palette, project-wide search, a terminal, autosave and crash recovery

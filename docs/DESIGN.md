@@ -164,7 +164,7 @@ LaTeX 和 Quarto 各实现一个 `Builder`。界面只看 `BuildOutput`：是 PD
 - **`.qmd` 语法**：优先使用 q2 仓库里的 `tree-sitter-qmd`，与 q2 的解析规则保持一致
 - **LaTeX 编号**：大纲的标题前面有编号，补全 `\ref{` 时标签旁边写着“公式 (2.4)”。编号由 `warmtex` 扫源码数出来，没有编译、没有保存的也算。编译成功后和真的 `.aux` 对照：数得不对的那一类（例如改过 `\thesection`）只显示编译出来的，新加的先不显示，不显示猜错的
 - **引用**：`\cite{` 和 `@` 都从项目的 `.bib` 补全，显示作者、年份和标题
-- **图片**：粘贴截图或在文件管理器里复制的图片，存进 `assets`（设置里的 `picture_folder`）并插入对应格式的语法。有名字的文件保留名字，截图没有名字，存成 `assets/pics/日期/时间.png`。LaTeX 的位置和路径从主文件算起，Markdown 和 Quarto 从正文自己算起；项目里已经有的图片直接引用，不复制；LaTeX 用不了的格式转成 PNG
+- **图片**：粘贴截图或在文件管理器里复制的图片，存好并插入对应格式的语法。LaTeX 的图默认放在 `{workspace}/assets/pics/{date}`（`picture_folder_latex`），Quarto 和 Markdown 的放在文档旁边的 `assets/pics/{date}`（`picture_folder`）。有名字的文件保留名字，截图叫 `{time}`（`picture_name`），重名才加 `-1`、`-2`。路径从主文档算起：LaTeX 是主文件，被 `{{< include >}}` 的文件是引入它的那一份，因为 Quarto 这样找图片；项目里已经有的图片直接引用，不复制；LaTeX 用不了的格式转成 PNG
 
 文件安全：
 - 先写临时文件再替换原文件，避免写到一半时损坏
