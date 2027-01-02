@@ -1,8 +1,8 @@
 //! What a build is waiting for: why it is slow when the machine is busy and how much longer it will take, shown in the
-//! status bar. What happens when is decided by [`Queue`](overglyph_tex::warmtex::queue::Queue).
+//! status bar. What happens when is decided by [`Desk`](overglyph_tex::warmtex::desk::Desk).
 
 use host::urgency::Load;
-use overglyph_tex::warmtex::Keep;
+use overglyph_tex::warmtex::desk::When;
 use overglyph_tex::warmtex::queue::{LOOK, What};
 
 use super::*;
@@ -16,19 +16,8 @@ impl Workspace {
     /// The user saved a LaTeX file, or a Quarto document shown as a PDF, and is waiting for the result.
     pub(super) fn hurry_saved(&mut self, path: &Path, cx: &App) {
         if is_tex_source(path) || self.wants_pdf(path, cx) {
-            self.queue.hurry();
+            self.desk.queue.hurry();
         }
-    }
-
-    /// Which LaTeX engines may stand by, according to the settings and to how busy the machine was lately.
-    pub(super) fn keeps(&self, cx: &App) -> Keep {
-        let settings = cx.global::<Session>().settings();
-        self.queue.keep(Keep {
-            near: settings.latex_standby_edit,
-            saving: settings.latex_standby_save,
-            busy: false,
-            rest: Duration::from_secs(settings.latex_standby_minutes as u64 * 60),
-        })
     }
 
     /// Watches whether the machine is busy during the work that has just started.
@@ -46,11 +35,11 @@ impl Workspace {
                 (load, cpu) = looked.await;
                 let going = this.update(cx, |this, cx| {
                     let before = (this.wait_label(), this.building_label());
-                    this.queue.look(cpu);
-                    if before != (this.wait_label(), this.building_label()) || this.queue.rests() {
+                    this.desk.queue.look(cpu);
+                    if before != (this.wait_label(), this.building_label()) || this.desk.queue.rests() {
                         cx.notify();
                     }
-                    this.queue.watches()
+                    this.desk.queue.watches()
                 });
                 if !going.unwrap_or(false) {
                     return;
@@ -59,32 +48,36 @@ impl Workspace {
         });
     }
 
-    /// Whether to rest because the machine is busy and there was an update just now; it continues by itself after the
-    /// rest.
-    pub(super) fn must_rest(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(left) = self.queue.rest() else { return false };
+    /// Whether to typeset unsaved text now. If it has to rest because the machine is busy and there was an update just
+    /// now, it continues by itself after the rest.
+    pub(super) fn updates_now(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let left = match self.desk.when() {
+            When::Now => return true,
+            When::Later | When::Never => return false,
+            When::After(left) => left,
+        };
         self.pause = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(left).await;
             let _ = this.update_in(cx, |this, window, cx| this.build_unsaved(window, cx));
         });
-        true
+        false
     }
 
     /// Pretends the machine is this busy and the work has taken this long, for tests.
     pub fn pretend_wait(&mut self, cpu: f32, time: Duration, live: bool, typing: bool) {
-        self.queue.pretend(cpu, time, live, typing);
+        self.desk.queue.pretend(cpu, time, live, typing);
     }
 
     /// What to say while building a saved file.
     pub(super) fn building_label(&self) -> String {
-        let Some((time, hurry)) = self.queue.building() else { return t(Msg::StatusBuilding).to_owned() };
+        let Some((time, hurry)) = self.desk.queue.building() else { return t(Msg::StatusBuilding).to_owned() };
         let what = if hurry { Msg::StatusWaitHurry } else { Msg::StatusWaitBuild };
         fill(t(what), &[("time", &seconds(time))])
     }
 
     /// What the build while typing is waiting for; `None` when there is nothing to say.
     pub fn wait_label(&self) -> Option<String> {
-        let waiting = self.queue.waiting()?;
+        let waiting = self.desk.queue.waiting()?;
         let what = match waiting.what {
             What::Rest => Msg::StatusWaitRest,
             What::Saved => Msg::StatusWaitHurry,

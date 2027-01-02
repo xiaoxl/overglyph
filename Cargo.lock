@@ -2248,7 +2248,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "foliosync"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=0720244721ecfc93a32fac6b0470bacc38fe1797#0720244721ecfc93a32fac6b0470bacc38fe1797"
+source = "git+https://github.com/xiaoxl/warmtex?rev=240db62525e7af590e53fcdf36f8092a6d4e2ab1#240db62525e7af590e53fcdf36f8092a6d4e2ab1"
 dependencies = [
  "flate2",
  "hayro",
@@ -7430,7 +7430,7 @@ dependencies = [
 [[package]]
 name = "runner"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=0720244721ecfc93a32fac6b0470bacc38fe1797#0720244721ecfc93a32fac6b0470bacc38fe1797"
+source = "git+https://github.com/xiaoxl/warmtex?rev=240db62525e7af590e53fcdf36f8092a6d4e2ab1#240db62525e7af590e53fcdf36f8092a6d4e2ab1"
 dependencies = [
  "sysinfo 0.37.2",
  "win32job",
@@ -9366,7 +9366,7 @@ dependencies = [
 [[package]]
 name = "warmtex"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=0720244721ecfc93a32fac6b0470bacc38fe1797#0720244721ecfc93a32fac6b0470bacc38fe1797"
+source = "git+https://github.com/xiaoxl/warmtex?rev=240db62525e7af590e53fcdf36f8092a6d4e2ab1#240db62525e7af590e53fcdf36f8092a6d4e2ab1"
 dependencies = [
  "flate2",
  "runner",
@@ -9375,7 +9375,7 @@ dependencies = [
 [[package]]
 name = "warmtex-editing"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=0720244721ecfc93a32fac6b0470bacc38fe1797#0720244721ecfc93a32fac6b0470bacc38fe1797"
+source = "git+https://github.com/xiaoxl/warmtex?rev=240db62525e7af590e53fcdf36f8092a6d4e2ab1#240db62525e7af590e53fcdf36f8092a6d4e2ab1"
 dependencies = [
  "ignore",
  "regex",
@@ -9385,7 +9385,7 @@ dependencies = [
 [[package]]
 name = "warmtex-quarto"
 version = "0.1.0"
-source = "git+https://github.com/xiaoxl/warmtex?rev=0720244721ecfc93a32fac6b0470bacc38fe1797#0720244721ecfc93a32fac6b0470bacc38fe1797"
+source = "git+https://github.com/xiaoxl/warmtex?rev=240db62525e7af590e53fcdf36f8092a6d4e2ab1#240db62525e7af590e53fcdf36f8092a6d4e2ab1"
 dependencies = [
  "foliosync",
  "runner",

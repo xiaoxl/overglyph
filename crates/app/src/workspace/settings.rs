@@ -1,6 +1,8 @@
 //! Operations in the window that concern settings.
 
 use overglyph_core::settings::{Key, MAX_FONT, MIN_FONT, Problem, Settings};
+use overglyph_tex::warmtex::Keep;
+use overglyph_tex::warmtex::desk::Allowed;
 
 use super::*;
 use crate::settings;
@@ -65,22 +67,23 @@ impl Workspace {
         self.change_settings(&[Key::EditorFontSize], change, window, cx);
     }
 
-    /// Keeps the LaTeX session for the next build, with the engines the settings allow now; they may have changed while
-    /// it was building.
-    pub(super) fn keep_latex(&mut self, session: overglyph_tex::warmtex::Session, cx: &App) {
-        self.latex = Some(session);
-        self.follow_standby(cx);
-    }
-
-    /// Ends the standby engines the settings no longer allow.
+    /// Passes on which standby engines the settings allow; the others end.
     pub(super) fn follow_standby(&mut self, cx: &App) {
-        if !Self::speeds_latex(cx) {
+        let settings = cx.global::<Session>().settings();
+        let (standby, live) = (Self::speeds_latex(cx), settings.latex_live);
+        let keep = Keep {
+            near: settings.latex_standby_edit,
+            saving: settings.latex_standby_save,
+            busy: false,
+            rest: Duration::from_secs(settings.latex_standby_minutes as u64 * 60),
+        };
+        self.desk.allow(Allowed { standby, live, keep });
+        if !standby {
             // This also ends the standby engines inside
-            (self.latex, self.typesetter) = (None, None);
+            self.typesetter = None;
         }
-        let keeps = self.keeps(cx);
-        self.latex.iter_mut().for_each(|session| session.keep(keeps));
-        self.typesetter.iter_mut().for_each(|typesetter| typesetter.keep(keeps));
+        let keep = self.desk.keep();
+        self.typesetter.iter_mut().for_each(|typesetter| typesetter.keep(keep));
     }
 
     /// The settings changed; makes this window follow.

@@ -14,11 +14,11 @@ publish = false
 
 # The parts without a user interface. They always have to be the same commit; docs/DEVELOPMENT.md says how to change it.
 [workspace.dependencies]
-foliosync = { git = "https://github.com/xiaoxl/warmtex", rev = "0720244721ecfc93a32fac6b0470bacc38fe1797" }
-runner = { git = "https://github.com/xiaoxl/warmtex", rev = "0720244721ecfc93a32fac6b0470bacc38fe1797" }
-warmtex = { git = "https://github.com/xiaoxl/warmtex", rev = "0720244721ecfc93a32fac6b0470bacc38fe1797" }
-warmtex-editing = { git = "https://github.com/xiaoxl/warmtex", rev = "0720244721ecfc93a32fac6b0470bacc38fe1797" }
-warmtex-quarto = { git = "https://github.com/xiaoxl/warmtex", rev = "0720244721ecfc93a32fac6b0470bacc38fe1797" }
+foliosync = { git = "https://github.com/xiaoxl/warmtex", rev = "240db62525e7af590e53fcdf36f8092a6d4e2ab1" }
+runner = { git = "https://github.com/xiaoxl/warmtex", rev = "240db62525e7af590e53fcdf36f8092a6d4e2ab1" }
+warmtex = { git = "https://github.com/xiaoxl/warmtex", rev = "240db62525e7af590e53fcdf36f8092a6d4e2ab1" }
+warmtex-editing = { git = "https://github.com/xiaoxl/warmtex", rev = "240db62525e7af590e53fcdf36f8092a6d4e2ab1" }
+warmtex-quarto = { git = "https://github.com/xiaoxl/warmtex", rev = "240db62525e7af590e53fcdf36f8092a6d4e2ab1" }
 
 [workspace.lints.rust]
 missing_docs = "warn"

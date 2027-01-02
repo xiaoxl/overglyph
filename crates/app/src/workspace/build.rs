@@ -5,9 +5,10 @@ use std::time::{Instant, SystemTime};
 use foliosync::synctex::SyncTex;
 use overglyph_core::language::Language;
 use overglyph_tex::log::Problem;
+use overglyph_tex::warmtex::desk::{Begin, Off};
 use overglyph_tex::warmtex::notes::note;
 use overglyph_tex::warmtex::queue::{Next, PAUSE, Work};
-use overglyph_tex::warmtex::{self, Mode, Refusal, Unsaved, Why};
+use overglyph_tex::warmtex::{self, Mode, Unsaved, Why};
 use warmtex_quarto::engine::Typesetter;
 use warmtex_quarto::{self as quarto, Later, Live};
 
@@ -40,6 +41,8 @@ struct Built {
     why: Option<Why>,
     /// The code in the Quarto document was not run; the previous output was used.
     reused: bool,
+    /// How long it usually takes, if this was much slower because the machine is busy.
+    slow: Option<Duration>,
 }
 
 /// It could not start, or was cancelled.
@@ -65,7 +68,7 @@ impl From<warmtex::Output> for Built {
         let time = |path: &Option<PathBuf>| std::fs::metadata(path.as_ref()?).ok()?.modified().ok();
         let early = |(pdf, log): (SystemTime, SystemTime)| pdf + Duration::from_secs(1) < log;
         let old = !ok && time(&pdf).zip(time(&log)).is_none_or(early);
-        Built { ok, result: pdf, log, problems, sync: None, no_jupyter: false, old, why, reused: false }
+        Built { ok, result: pdf, log, problems, sync: None, no_jupyter: false, old, why, reused: false, slow: None }
     }
 }
 
@@ -97,6 +100,7 @@ fn render(
         old: !ok,
         why: typesetter.and_then(|typesetter| typesetter.why),
         reused,
+        slow: None,
     })
 }
 
@@ -140,6 +144,18 @@ impl Blocked {
             Blocked::Quarto => t(Msg::StatusLiveQuarto).to_owned(),
         };
         fill(t(Msg::StatusLiveOff), &[("why", &why)])
+    }
+}
+
+impl From<Off> for Blocked {
+    fn from(off: Off) -> Self {
+        match off {
+            Off::Settings(odd) => Blocked::Settings(odd.map(|odd| (display_name(&odd.file), odd.line))),
+            Off::First => Blocked::First,
+            Off::Elsewhere => Blocked::Elsewhere,
+            Off::Engine => Blocked::Engine,
+            Off::Runs => Blocked::Runs,
+        }
     }
 }
 
@@ -215,11 +231,11 @@ impl Workspace {
             }
             return;
         };
-        if !asked && !self.queue.saved() {
+        if !asked && !self.desk.queue.saved() {
             return;
         }
         if asked && matches!(job, Job::Latex) {
-            self.queue.hurry();
+            self.desk.queue.hurry();
         }
         // The code may take a long time: only run it again on save if the user has rendered it once and it was fast
         let has_code = |tab: &Entity<Tab>| {
@@ -308,7 +324,7 @@ impl Workspace {
             }
             let page = matches!(job, Job::Quarto { .. }).then(|| main.clone());
             let kept =
-                this.update(cx, |this, cx| Self::speeds_latex(cx).then(|| (this.typesetter.take(), this.keeps(cx))));
+                this.update(cx, |this, cx| Self::speeds_latex(cx).then(|| (this.typesetter.take(), this.desk.keep())));
             let kept = kept.ok().flatten();
             let keeps = kept.as_ref().map(|(_, keeps)| *keeps).unwrap_or_default();
             let result = cx.background_spawn({
@@ -330,7 +346,7 @@ impl Workspace {
                 // Otherwise a new build is already waiting, and it will update the state
                 if !cancel.cancelled() {
                     // What follows only prepares for later
-                    this.queue.hurry_ends();
+                    this.desk.queue.hurry_ends();
                     if let Some(path) = page.filter(|_| result.as_ref().is_ok_and(|r| r.ok)) {
                         // The user asked for a web page again, so saving no longer updates the PDF
                         match result.as_ref().ok().and_then(|r| r.result.clone()).filter(|made| is_pdf(made)) {
@@ -360,7 +376,7 @@ impl Workspace {
                 let tab = this.active.as_ref().map(|tab| tab.read(cx)).filter(|tab| tab.dirty());
                 let path = tab.and_then(|tab| tab.path.clone());
                 if path.is_some_and(|path| this.updates_quarto(&path, cx)) {
-                    this.queue.update_later();
+                    this.desk.queue.update_later();
                 }
             });
         });
@@ -381,7 +397,7 @@ impl Workspace {
         cx: &mut Context<Self>,
         run: impl AsyncFnOnce(WeakEntity<Self>, Cancel, &mut AsyncWindowContext) + 'static,
     ) {
-        let (cancel, turn) = self.queue.start(work);
+        let (cancel, turn) = self.desk.queue.start(work);
         self.watch_load(cx);
         let previous = std::mem::replace(&mut self.build_task, Task::ready(()));
         self.build_task = cx.spawn_in(window, async move |this, cx| {
@@ -390,7 +406,7 @@ impl Workspace {
             run(this.clone(), cancel, cx).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // The next one can only start once the task for this one has ended
-                match this.queue.finish(turn) {
+                match this.desk.queue.finish(turn) {
                     Some(Next::Build) => cx.defer_in(window, |this, window, cx| this.build(false, window, cx)),
                     Some(Next::Live) => cx.defer_in(window, |this, window, cx| this.build_unsaved(window, cx)),
                     None => {}
@@ -438,7 +454,7 @@ impl Workspace {
             load.look(),
             host::urgency::level(),
             if host::urgency::refused() { " (refused)" } else { "" },
-            self.queue.usual()
+            self.desk.queue.usual()
         ));
         lines.push(String::new());
         lines.extend(warmtex::notes::all());
@@ -448,7 +464,7 @@ impl Workspace {
 
     /// After a short pause, typesets the unsaved LaTeX as well. Called on every key press.
     pub(super) fn build_after_pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.queue.typed();
+        self.desk.queue.typed();
         let settings = cx.global::<Session>().settings();
         if !settings.latex_live && self.sketching.is_none() {
             return;
@@ -474,118 +490,86 @@ impl Workspace {
             return;
         }
         let Some(path) = self.active.as_ref().and_then(|tab| tab.read(cx).path.clone()) else { return };
-        if !self.queue.may_update() {
-            return;
-        }
         if self.wants_pdf(&path, cx) {
             return self.build_unsaved_quarto(path, window, cx);
         }
-        if !is_tex_source(&path) || !Self::speeds_latex(cx) || self.must_rest(window, cx) {
+        if !is_tex_source(&path) || !Self::speeds_latex(cx) || !self.updates_now(window, cx) {
             return;
         }
         let search = self.root(cx).filter(|_| self.kind() == Kind::Latex).map(Path::to_owned);
-        let (entry, last) = (self.entry.clone(), self.main.clone());
+        let (entry, last, chosen) = (self.entry.clone(), self.main.clone(), self.engine);
+        let usual = cx.global::<Session>().settings().latex_engine;
         self.start_work(Work::Live { fresh: false }, window, cx, async move |this, cancel, cx| {
-            let main = cx.background_spawn(async move {
-                target::main_file(entry.as_deref(), Some(&path), search.as_deref(), last.as_deref())
+            let job = cx.background_spawn(async move {
+                let main = target::main_file(entry.as_deref(), Some(&path), search.as_deref(), last.as_deref())?;
+                let job = overglyph_tex::job(&main, target::engine(&main, chosen, usual));
+                Some((job.folder().join(main.with_extension("pdf").file_name()?), job))
             });
-            let Some(main) = main.await else { return note("while typing: no main file") };
-            let out = cx.background_spawn({
-                let main = main.clone();
-                async move { overglyph_tex::job(&main, None).folder() }
-            });
-            let out = out.await;
-            let taken = this.update(cx, |this, cx| {
-                let made = out.join(main.with_extension("pdf").file_name()?);
+            let Some((made, job)) = job.await else { return note("while typing: no main file") };
+            let begun = this.update(cx, |this, cx| {
                 // Only worth typesetting if the PDF is being viewed; if there is no PDF yet, make one
                 let shown = this.pdfs.iter().any(|pdf| same_file(pdf.read(cx).path(), &made)) || !made.is_file();
-                let trusted = cx.global::<Session>().trusts(&main);
+                let trusted = cx.global::<Session>().trusts(&job.main);
                 this.blocked = match (trusted, shown) {
                     (false, _) => Some(Blocked::Untrusted),
                     (_, false) => Some(Blocked::Closed(display_name(&made))),
                     _ => None,
                 };
                 if let Some(blocked) = &this.blocked {
-                    note(format!("while typing: {blocked:?}, {}", main.display()));
+                    note(format!("while typing: {blocked:?}, {}", job.main.display()));
                     cx.notify();
                 }
-                let usual = cx.global::<Session>().settings().latex_engine;
-                (trusted && shown && !cancel.cancelled()).then(|| (this.latex.take(), this.engine, usual))
+                (trusted && shown && !cancel.cancelled()).then(|| this.desk.update(job))
             });
-            let Ok(Some((session, chosen, usual))) = taken else { return };
-            let _ = this.update(cx, |this, _| this.queue.prepares());
+            let Ok(Some(mut update)) = begun else { return };
+            let prepared = cx.background_spawn({
+                let cancel = cancel.clone();
+                async move {
+                    update.prepare(&cancel);
+                    update
+                }
+            });
+            let mut update = prepared.await;
             // Look at the text only once the engine is ready, so anything typed in the meantime is typeset too
-            let mut session = cx
-                .background_spawn({
-                    let cancel = cancel.clone();
-                    async move {
-                        let job = overglyph_tex::job(&main, target::engine(&main, chosen, usual));
-                        let session = warmtex::Session::go_on(session, job);
-                        session.wait_ready(&cancel);
-                        session
-                    }
-                })
-                .await;
-            if let Some(refusal) = session.refuses() {
-                let _ = this.update(cx, |this, cx| {
-                    match refusal {
-                        Refusal::Settings(odd) => {
-                            note(format!("while typing: only latexmk can build this: {odd:?}"));
-                            this.blocked = Some(Blocked::Settings(odd.map(|odd| (display_name(&odd.file), odd.line))));
-                        }
-                        Refusal::First if this.queue.begins(&session.job().main) => {
-                            note("while typing: no earlier result, building first");
-                            this.queue.build_later();
-                        }
-                        Refusal::Elsewhere => this.blocked = Some(Blocked::Elsewhere),
-                        Refusal::First => this.blocked = Some(Blocked::First),
-                    }
-                    this.keep_latex(session, cx);
-                    cx.notify();
-                });
-                return;
-            }
-            let texts = this.update(cx, |this, cx| {
-                this.queue.took_text();
-                session.keep(this.keeps(cx));
-                this.unsaved_latex(cx)
+            let begun = this.update(cx, |this, cx| {
+                let begin = if cancel.cancelled() { Begin::Built } else { this.desk.begin(&mut update) };
+                match begin {
+                    Begin::Go => return Ok((update, this.unsaved_latex(cx))),
+                    Begin::Built => {}
+                    Begin::Off(off) => this.blocked = Some(off.into()),
+                }
+                drop(this.desk.updated(update, None).retired);
+                cx.notify();
+                Err(())
             });
-            let texts = texts.ok().filter(|_| !cancel.cancelled());
-            let started = Instant::now();
-            let (session, result, evidence) = cx
-                .background_spawn({
-                    let cancel = cancel.clone();
-                    async move {
-                        let mut session = session;
-                        let texts = texts.map(|texts| texts.into_iter().map(|(p, t)| (p, t.to_string())).collect());
-                        let result = texts.and_then(|texts| session.build_unsaved(texts, &cancel).ok());
-                        let made = matches!(result, Some(Unsaved::Made(_)));
-                        let evidence = session.evidence().filter(|_| made);
-                        (session, result, evidence)
-                    }
-                })
-                .await;
+            let Ok(Ok((mut update, texts))) = begun else { return };
+            let work = cx.background_spawn({
+                let cancel = cancel.clone();
+                async move {
+                    let texts = texts.into_iter().map(|(path, text)| (path, text.to_string())).collect();
+                    let result = update.typeset(texts, &cancel);
+                    let made = matches!(result, Some(Unsaved::Made(_)));
+                    let evidence = update.session().filter(|_| made).and_then(|session| session.evidence());
+                    (update, result, evidence)
+                }
+            });
+            let (update, result, evidence) = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Some(evidence) = evidence {
-                    this.numbers_built(session.job().main.clone(), evidence, cx);
+                    this.numbers_built(update.job().main.clone(), evidence, cx);
                 }
-                let (main, ready) = (session.job().main.clone(), session.ready_time());
-                this.keep_latex(session, cx);
+                let result = result.filter(|_| !cancel.cancelled());
+                let time = update.time();
+                let updated = this.desk.updated(update, result.as_ref());
+                drop(updated.retired);
                 if cancel.cancelled() {
                     return;
                 }
-                this.held = None;
-                this.blocked = match result {
-                    Some(Unsaved::Unable) => Some(Blocked::Engine),
-                    Some(Unsaved::Runs) => Some(Blocked::Runs),
-                    _ => None,
-                };
+                (this.held, this.blocked) = (None, updated.off.map(Blocked::from));
                 match result {
                     Some(Unsaved::Made(output)) => {
                         this.build = if output.ok { BuildState::Done } else { BuildState::Failed };
-                        let time = started.elapsed();
-                        let slow = this.queue.learn(&main, time);
-                        this.queue.updated(&main, ready);
+                        let slow = updated.usual;
                         this.spent = Some(Spent { time, saved: false, old: false, why: None, slow, reused: false });
                         this.problems.update(cx, |list, cx| list.set(output.problems, output.log, cx));
                         this.mark_faults(&this.tabs, cx);
@@ -610,7 +594,7 @@ impl Workspace {
 
     /// Same as [`build_unsaved`](Self::build_unsaved), where `path` is a Quarto document that was made into a PDF.
     fn build_unsaved_quarto(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if !Self::speeds_latex(cx) || self.saved_only.contains(&path) || self.must_rest(window, cx) {
+        if self.saved_only.contains(&path) || !self.updates_now(window, cx) {
             return;
         }
         let Some(Job::Quarto { to: Some(to), .. }) = self.job(true, cx) else { return };
@@ -625,7 +609,7 @@ impl Workspace {
         let Some(text) = tab.map(|tab| tab.text(cx)) else { return };
         let vars = self.quarto_vars(&path, cx);
         self.start_work(Work::Live { fresh: true }, window, cx, async move |this, cancel, cx| {
-            let Ok((kept, keeps)) = this.update(cx, |this, cx| (this.typesetter.take(), this.keeps(cx))) else {
+            let Ok((kept, keeps)) = this.update(cx, |this, _| (this.typesetter.take(), this.desk.keep())) else {
                 return;
             };
             let started = Instant::now();
@@ -653,8 +637,7 @@ impl Workspace {
                     Live::Made { sync, problems, .. } => {
                         this.build = if problems.is_empty() { BuildState::Done } else { BuildState::Failed };
                         let time = started.elapsed();
-                        let slow = this.queue.learn(&path, time);
-                        this.queue.updated(&path, None);
+                        let slow = this.desk.queue.updated(&path, time, None);
                         this.spent = Some(Spent { time, saved: false, old: false, why: None, slow, reused: false });
                         this.problems.update(cx, |list, cx| list.set(problems, None, cx));
                         this.mark_faults(&this.tabs, cx);
@@ -663,7 +646,7 @@ impl Workspace {
                     Live::Held(held) => this.held = held,
                     // There is no earlier result, so render the saved version once first; do this only once on the
                     // user's behalf
-                    Live::Later(Later::First) if this.queue.begins(&path) => this.queue.build_later(),
+                    Live::Later(Later::First) if this.desk.queue.begins(&path) => this.desk.queue.build_later(),
                     Live::Later(Later::First) => this.blocked = Some(Blocked::First),
                     Live::Later(Later::Save) => this.blocked = Some(Blocked::Code),
                     Live::Later(Later::Never) => {
@@ -693,31 +676,26 @@ impl Workspace {
         cancel: Cancel,
         cx: &mut AsyncWindowContext,
     ) {
-        let taken = this.update(cx, |this, cx| (this.latex.take(), Self::speeds_latex(cx), this.keeps(cx)));
-        let Ok((session, keep, keeps)) = taken else { return };
         // A build requested by the user is always a full one
         let mode = if asked { Mode::Full } else { Mode::Quick };
+        let Ok(mut build) = this.update(cx, |this, _| this.desk.build(job, mode)) else { return };
+        let main = build.job().main.clone();
         let started = Instant::now();
         let (sender, results) = async_channel::unbounded();
         let work = cx.background_spawn({
             let cancel = cancel.clone();
             async move {
-                let session = session.filter(|session| *session.job() == job);
-                // A build requested by the user is a full one anyway
-                let start = if keep && !asked { warmtex::Session::resume } else { warmtex::Session::new };
-                let mut session = session.unwrap_or_else(|| start(job));
-                session.keep(keeps);
                 let mut ok = false;
-                let mut each = |output: warmtex::Output| {
+                let done = build.run(&cancel, &mut |output| {
                     ok = output.ok;
                     let _ = sender.try_send(Ok(output));
-                };
-                if let Err(e) = session.build(mode, keep, &cancel, &mut each) {
+                });
+                if let Err(e) = done {
                     ok = false;
                     let _ = sender.try_send(Err(stopped(e)));
                 }
-                let evidence = session.evidence().filter(|_| ok);
-                (session, evidence)
+                let evidence = build.session().filter(|_| ok).and_then(|session| session.evidence());
+                (build, evidence)
             }
         });
         while let Ok(result) = results.recv().await {
@@ -726,24 +704,24 @@ impl Workspace {
                 if cancel.cancelled() {
                     return;
                 }
+                let time = started.elapsed();
                 let last = result.as_ref().map_or(true, |output| output.last);
-                this.built(result.map(Built::from), asked, started.elapsed(), window, cx);
+                let slow = result.as_ref().ok().and_then(|output| this.desk.shows(&main, output, time));
+                let result = result.map(|output| Built { slow, ..Built::from(output) });
+                this.built(result, asked, time, window, cx);
                 if !last {
                     this.build = BuildState::Running;
                 }
             });
         }
-        let (session, evidence) = work.await;
-        // The speedup may have been turned off while building
+        let (build, evidence) = work.await;
         let _ = this.update(cx, |this, cx| {
             if let Some(evidence) = evidence {
-                this.numbers_built(session.job().main.clone(), evidence, cx);
+                this.numbers_built(build.job().main.clone(), evidence, cx);
             }
-            this.keep_latex(session, cx);
             // Other files are still unsaved, and what was just typeset was their saved version
-            if cx.global::<Session>().settings().latex_live && !this.unsaved_latex(cx).is_empty() {
-                this.queue.update_later();
-            }
+            let unsaved = cx.global::<Session>().settings().latex_live && !this.unsaved_latex(cx).is_empty();
+            drop(this.desk.built(build, unsaved));
         });
     }
 
@@ -831,8 +809,7 @@ impl Workspace {
             self.offer_jupyter(window, cx);
         }
         self.build = if output.ok { BuildState::Done } else { BuildState::Failed };
-        let main = self.main.clone().filter(|_| latex && output.why.is_none());
-        let slow = main.and_then(|main| self.queue.learn(&main, time));
+        let slow = output.slow;
         self.spent = Some(Spent { time, saved: true, old: output.old, why: output.why, slow, reused: output.reused });
         let failed = output.problems.iter().any(|p| p.level == Level::Error);
         self.problems.update(cx, |problems, cx| problems.set(output.problems, output.log, cx));
@@ -916,7 +893,7 @@ impl Workspace {
     }
 
     pub(super) fn cancel_build(&mut self, cx: &mut Context<Self>) {
-        self.queue.stop();
+        self.desk.queue.stop();
         self.build = BuildState::Idle;
         cx.notify();
     }
