@@ -68,7 +68,7 @@ impl Project {
         let output = quarto::run(
             &path,
             None,
-            quarto::Setup { execute: true, vars: &vars, typesetter: None },
+            quarto::Setup { execute: true, vars: &vars, typesetter: None, copy: false },
             &Cancel::default(),
         )
         .unwrap();

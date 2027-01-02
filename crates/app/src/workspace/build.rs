@@ -79,16 +79,20 @@ fn render(
     mut typesetter: Option<&mut Typesetter>,
     cancel: &Cancel,
 ) -> Result<Built, Stopped> {
-    let output =
-        quarto::run(input, to, quarto::Setup { execute: true, vars, typesetter: typesetter.as_deref_mut() }, cancel)
-            .map_err(|e| match e {
-                quarto::Failure::NoQuarto => Stopped::Because(options::no_quarto(quarto::preferred(vars))),
-                quarto::Failure::Cancelled => Stopped::Cancelled,
-                quarto::Failure::Overwrites(tex) => {
-                    Stopped::Because(fill(t(Msg::NoticeTexInTheWay), &[("name", &display_name(&tex))]))
-                }
-                quarto::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
-            })?;
+    let output = quarto::run(
+        input,
+        to,
+        quarto::Setup { execute: true, vars, typesetter: typesetter.as_deref_mut(), copy: false },
+        cancel,
+    )
+    .map_err(|e| match e {
+        quarto::Failure::NoQuarto => Stopped::Because(options::no_quarto(quarto::preferred(vars))),
+        quarto::Failure::Cancelled => Stopped::Cancelled,
+        quarto::Failure::Overwrites(tex) => {
+            Stopped::Because(fill(t(Msg::NoticeTexInTheWay), &[("name", &display_name(&tex))]))
+        }
+        quarto::Failure::Io(e) => Stopped::Because(fill(t(Msg::NoticeBuildError), &[("error", &e)])),
+    })?;
     let quarto::Output { ok, result, problems, sync, no_jupyter, reused, .. } = output;
     Ok(Built {
         ok,
@@ -163,9 +167,6 @@ fn same_file(one: &Path, other: &Path) -> bool {
     one == other || matches!((one.canonicalize(), other.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-/// If rendering is faster than this, the code in the document is run again automatically on save.
-const QUICK: Duration = Duration::from_secs(5);
-
 impl Workspace {
     /// Decides what to do from the file being written and the project type. `pdf`: a PDF is wanted, whatever format the
     /// document itself specifies.
@@ -178,11 +179,7 @@ impl Workspace {
             let names = tab.map(|tab| live::formats(&path, &tab.text(cx).to_string())).unwrap_or_default();
             let is_pdf = |name: &&String| quarto::pdf::is_pdf(name);
             // Name the format even if it is already PDF, or there is no sync data
-            let to = if pdf {
-                Some(names.iter().find(is_pdf).cloned().unwrap_or_else(|| "pdf".to_owned()))
-            } else {
-                names.first().filter(is_pdf).cloned()
-            };
+            let to = if pdf { Some(quarto::pdf::choose(&names)) } else { names.first().filter(is_pdf).cloned() };
             Job::Quarto { path, to }
         };
         Some(match (language, path) {
@@ -238,11 +235,9 @@ impl Workspace {
             self.desk.queue.hurry();
         }
         // The code may take a long time: only run it again on save if the user has rendered it once and it was fast
-        let has_code = |tab: &Entity<Tab>| {
-            let text = tab.read(cx).text(cx).to_string();
-            text.lines().any(|line| line.trim_start().starts_with("```{"))
-        };
-        let quick = |path: &Path| self.render_time.as_ref().is_some_and(|(last, time)| last == path && *time < QUICK);
+        let has_code = |tab: &Entity<Tab>| quarto::has_code(&tab.read(cx).text(cx).to_string());
+        let quick =
+            |path: &Path| self.render_time.as_ref().is_some_and(|(last, time)| last == path && *time < quarto::QUICK);
         if !asked
             && let Job::Quarto { path, .. } = &job
             && !quick(path)
