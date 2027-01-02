@@ -674,9 +674,9 @@ fn has_tex() -> bool {
     found
 }
 
-/// How many engines there are in this output folder.
+/// How many engines there are for the document with this output folder.
 fn waiting(out: &Path) -> usize {
-    let all = std::fs::read_dir(out.join(".warmtex")).unwrap().flatten();
+    let all = std::fs::read_dir(out.with_file_name(".warmtex/latex/out")).unwrap().flatten();
     all.filter(|entry| entry.path().is_dir()).count()
 }
 
